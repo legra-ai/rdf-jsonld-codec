@@ -19,8 +19,20 @@ processing and refuses remote contexts. Its quad API represents graph
 membership on statements. Empty named graph declarations require a
 dataset-item API. A read can return successful quads before a later error.
 Treat EOF as the success boundary, and discard the reader if an in-progress
-read is cancelled. Full W3C suite qualification, caller-supplied remote
-context resolution, additional conversion modes, and writing remain ahead.
+read is cancelled.
+
+`JsonLdWriter` emits one expanded JSON-LD array item per RDF 1.1 quad. It
+checks the caller's output-item byte limit before touching the sink and
+awaits all writes. It retains no index of earlier subjects, predicates, or
+graphs. The writer uses one caller-selected blank-node scope to prevent
+collisions and encodes labels without including the scope IRI in the output.
+A different scope or RDF 1.2 term is an explicit error. Finish closes the
+array and flushes the caller's sink without shutting it down. An I/O
+failure or cancelled write may leave partial output and makes the writer
+unusable.
+
+Full W3C suite qualification, caller-supplied remote context resolution,
+compaction, flattening, and additional RDF conversion modes remain ahead.
 
 ## Standards and conformance targets
 
