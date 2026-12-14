@@ -1,8 +1,26 @@
 # rdf-jsonld-codec
 
-Planned Rust reader and writer for JSON-LD.
+Rust JSON-LD dataset codec. The first implementation provides an offline
+Tokio reader that yields shared RDF quads through `next_quad`. It uses the
+public `oxjsonld` expansion engine and preserves IRI and blank-node graph
+names on emitted quads. The caller supplies a per-document blank-node scope,
+an optional base IRI, a byte cap, and a maximum number of output quads.
 
-Development is at the repository setup stage. The goal is a reusable codec with explicit resource limits and documented streaming behavior.
+`InputForm::General` handles inline contexts and may buffer object data to
+handle members that appear later. `InputForm::Streaming` accepts the key order
+described by the [Streaming JSON-LD Working Group Note](https://www.w3.org/TR/2020/NOTE-json-ld11-streaming-20200507/).
+A streaming fixture checks that a quad arrives while the source remains open.
+Each call advances the source on demand. The byte cap limits input and the
+output cap limits delivered quads. Internal expansion state has no separate
+byte budget yet.
+
+The reader uses RDF 1.1 conversion with the engine's default direction
+processing and refuses remote contexts. Its quad API represents graph
+membership on statements. Empty named graph declarations require a
+dataset-item API. A read can return successful quads before a later error.
+Treat EOF as the success boundary, and discard the reader if an in-progress
+read is cancelled. Full W3C suite qualification, caller-supplied remote
+context resolution, additional conversion modes, and writing remain ahead.
 
 ## Standards and conformance targets
 

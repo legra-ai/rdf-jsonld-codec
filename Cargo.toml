@@ -1,0 +1,20 @@
+[package]
+name = "rdf-jsonld-codec"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.99.1"
+description = "Asynchronous JSON-LD dataset codec"
+repository = "https://github.com/legra-ai/rdf-jsonld-codec"
+license = "Apache-2.0"
+publish = false
+
+[dependencies]
+iri-rfc3987 = "=0.3.20"
+oxjsonld = { version = "=0.2.8", features = ["async-tokio"] }
+oxrdf = { version = "=0.3.6", features = ["rdf-12"] }
+rdf-structural-model = "=0.7.28"
+thiserror = "2"
+tokio = { version = "1", features = ["io-util"] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt", "time"] }
