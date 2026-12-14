@@ -4,3 +4,6 @@ mod limit;
 mod reader;
 
 pub use reader::{DecodeError, InputForm, JsonLdReader, ReadOptions};
+
+mod writer;
+pub use writer::{EncodeError, JsonLdWriter, WriteOptions};
