@@ -6,6 +6,8 @@ Development is at the repository setup stage. The goal is a reusable codec with 
 
 ## Standards and conformance targets
 
+Support [JSON-LD 1.1 syntax](https://www.w3.org/TR/json-ld11/), its [Processing Algorithms and API](https://www.w3.org/TR/json-ld11-api/) including expansion, compaction, flattening and conversion to and from RDF, and [JSON-LD 1.2](https://www.w3.org/TR/json-ld12/) with its applicable processing and RDF conversion specifications. Remote context loading is caller controlled.
+
 The shared RDF stack targets full [RDF 1.1](https://www.w3.org/TR/rdf11-concepts/) and
 [RDF 1.2](https://www.w3.org/TR/rdf12-concepts/) support. Each RDF codec will
 track applicable syntax, processing and round-trip evidence separately by
