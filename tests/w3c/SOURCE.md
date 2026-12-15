@@ -8,10 +8,10 @@ The fixture files are byte-for-byte upstream inputs and expected outputs.
 Their distribution terms are in [LICENSE.md](LICENSE.md).
 
 The selected manifest retains original order and unmodified records. It
-contains the first 64 entries, the first 16 negative evaluation entries,
+contains the first 96 entries, the first 16 negative evaluation entries,
 every positive syntax entry, every entry with `rdfDirection` or
 `expandContext`, and the first entry with each of `base` and `useJCS`.
-This selects 104 of 468 upstream entries. The other 364 entries are outside
+This selects 132 of 468 upstream entries. The other 336 entries are outside
 this batch.
 
 The public Tokio reader must reach EOF for a positive case. Positive
@@ -27,17 +27,25 @@ fails the qualification run.
 
 | Result | Cases |
 | --- | ---: |
-| Pass | 92 |
+| Pass | 117 |
 | Unsupported option | 8 |
-| Dataset mismatch | 2 |
+| Unsupported remote context | 1 |
+| Dataset mismatch | 3 |
 | Unexpected acceptance | 2 |
+| Unexpected syntax error | 1 |
 
-The dataset mismatches are IRI resolution cases `t0122` and `t0123`.
+The IRI resolution cases `t0122` and `t0123` retain dot segments from
+the active base path in relative resolutions. For example, `t0123`
+produces `http://a/bb/ccc/../g` where the expected object is
+`http://a/bb/g`. The other dataset mismatch is scoped-context case
+`tc013`. Scoped-context case `tc034` reports an invalid scoped context
+instead of producing its expected RDF dataset.
+
 Cases `te115` and `te116` expect invalid vocabulary mapping errors for
 JSON-LD 1.0 specification cases that omit an explicit processing mode.
-The reader reaches EOF with the suite's default 1.1 mode. The checked-in
-[to-rdf.tsv](to-rdf.tsv) records these four failures and the eight
-unsupported option cases individually.
+A separate regression forces JSON-LD 1.0 mode and observes the same
+unexpected acceptance. These failures remain visible in
+[to-rdf.tsv](to-rdf.tsv).
 
 Run the locked qualification with `cargo test --locked --test to_rdf`.
 The tests read local fixtures only.

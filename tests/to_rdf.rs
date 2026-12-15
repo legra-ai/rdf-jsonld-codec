@@ -16,7 +16,7 @@ const LIMIT: usize = 8 * 1024 * 1024;
 async fn qualifies_the_pinned_to_rdf_batch() {
     let manifest: Value = serde_json::from_str(include_str!("w3c/toRdf-manifest.jsonld")).unwrap();
     let entries = manifest["sequence"].as_array().unwrap();
-    assert_eq!(entries.len(), 104);
+    assert_eq!(entries.len(), 132);
     let manifest_base = string(&manifest, "baseIri");
     let mut report = String::new();
     let mut ids = std::collections::HashSet::new();
@@ -211,4 +211,21 @@ fn as_oxrdf(quad: &model::Quad) -> Quad {
         model::GraphName::Extension(never) => match *never {},
     };
     Quad::new(subject, name(triple.predicate()), object, graph_name)
+}
+
+#[tokio::test]
+async fn explicitly_selecting_jsonld_1_0_still_exposes_invalid_vocab_acceptance() {
+    let manifest: Value = serde_json::from_str(include_str!("w3c/toRdf-manifest.jsonld")).unwrap();
+    let base = string(&manifest, "baseIri");
+    for id in ["#te115", "#te116"] {
+        let mut entry = manifest["sequence"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|entry| string(entry, "@id") == id)
+            .unwrap()
+            .clone();
+        entry["option"]["processingMode"] = Value::String("json-ld-1.0".into());
+        assert_eq!(qualify(&entry, base).await, "unexpected-accept", "{id}");
+    }
 }
