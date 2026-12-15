@@ -12,6 +12,7 @@ use tokio::time::timeout;
 fn options(form: InputForm, max_bytes: usize, max_quads: usize) -> ReadOptions {
     ReadOptions {
         form,
+        processing_mode: rdf_jsonld_codec::ProcessingMode::JsonLd1_1,
         scope: Iri::parse_owned("urn:scope:one".to_owned()).unwrap(),
         base: None,
         max_bytes,
@@ -173,4 +174,23 @@ async fn rejects_bad_streaming_member_order() {
             other => panic!("expected a streaming order error, got {other:?}"),
         }
     }
+}
+
+#[tokio::test]
+async fn explicit_jsonld_10_mode_rejects_propagate_from_w3c_tc029() {
+    // W3C ToRDF tc029, json-ld-api revision fd4f7eb41f679fb73a54923143c473c3a1d06093.
+    let input = br#"{"@context":{"@propagate":true}}"#;
+    let mut configuration = options(InputForm::General, 512, 4);
+    configuration.processing_mode = rdf_jsonld_codec::ProcessingMode::JsonLd1_0;
+    let mut reader = JsonLdReader::new(&input[..], configuration).unwrap();
+    assert!(matches!(
+        reader.next_quad().await,
+        Err(DecodeError::Syntax(error))
+            if matches!(error.code(), Some(oxjsonld::JsonLdErrorCode::InvalidContextEntry))
+    ));
+
+    let mut configuration = options(InputForm::General, 512, 4);
+    configuration.processing_mode = rdf_jsonld_codec::ProcessingMode::JsonLd1_1;
+    let mut reader = JsonLdReader::new(&input[..], configuration).unwrap();
+    assert!(reader.next_quad().await.unwrap().is_none());
 }

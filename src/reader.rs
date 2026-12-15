@@ -2,8 +2,8 @@ use std::io;
 
 use iri_rfc3987::Iri;
 use oxjsonld::{
-    JsonLdErrorCode, JsonLdParseError, JsonLdParser, JsonLdProfile, JsonLdSyntaxError,
-    TokioAsyncReaderJsonLdParser,
+    JsonLdErrorCode, JsonLdParseError, JsonLdParser, JsonLdProcessingMode, JsonLdProfile,
+    JsonLdSyntaxError, TokioAsyncReaderJsonLdParser,
 };
 use rdf_structural_model::{
     BlankNodeId, GraphName, LanguageTag, Literal, Quad, Subject, Term, Triple,
@@ -21,10 +21,19 @@ pub enum InputForm {
     Streaming,
 }
 
+/// JSON-LD expansion processing mode, independent of the input form.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProcessingMode {
+    JsonLd1_0,
+    JsonLd1_1,
+}
+
 /// Caller-selected identity, interpretation, and resource policy for a document.
 #[derive(Debug, Clone)]
 pub struct ReadOptions {
     pub form: InputForm,
+    /// Select the context and expansion rules for the document.
+    pub processing_mode: ProcessingMode,
     /// Use a distinct scope for each independently sourced document.
     pub scope: Iri<String>,
     pub base: Option<Iri<String>>,
@@ -82,7 +91,11 @@ pub struct JsonLdReader<R: AsyncRead + Unpin> {
 
 impl<R: AsyncRead + Unpin> JsonLdReader<R> {
     pub fn new(input: R, options: ReadOptions) -> Result<Self, DecodeError> {
-        let mut parser = JsonLdParser::new();
+        let mode = match options.processing_mode {
+            ProcessingMode::JsonLd1_0 => JsonLdProcessingMode::JsonLd1_0,
+            ProcessingMode::JsonLd1_1 => JsonLdProcessingMode::JsonLd1_1,
+        };
+        let mut parser = JsonLdParser::new().with_processing_mode(mode);
         if let Some(base) = &options.base {
             parser = parser
                 .with_base_iri(base.as_str())

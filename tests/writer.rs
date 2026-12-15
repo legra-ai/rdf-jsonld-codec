@@ -61,6 +61,7 @@ async fn round_trips_expanded_quads_and_does_not_serialize_blank_scope() {
         bytes.as_slice(),
         ReadOptions {
             form: InputForm::Streaming,
+            processing_mode: rdf_jsonld_codec::ProcessingMode::JsonLd1_1,
             scope: iri("urn:read:scope"),
             base: None,
             max_bytes: 1024,
@@ -191,6 +192,7 @@ async fn round_trips_language_and_typed_lexical_value() {
     let bytes = writer.finish().await.unwrap();
     let settings = ReadOptions {
         form: InputForm::Streaming,
+        processing_mode: rdf_jsonld_codec::ProcessingMode::JsonLd1_1,
         scope: iri("urn:read:scope"),
         base: None,
         max_bytes: 1024,
