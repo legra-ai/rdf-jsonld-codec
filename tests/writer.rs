@@ -7,7 +7,9 @@ use iri_rfc3987::Iri;
 use rdf_jsonld_codec::{
     EncodeError, InputForm, JsonLdReader, JsonLdWriter, ReadOptions, WriteOptions,
 };
-use rdf_structural_model::{BlankNodeId, GraphName, Literal, Quad, Subject, Term, Triple};
+use rdf_structural_model::{
+    BlankNodeId, DatasetItem, GraphName, Literal, Quad, Subject, Term, Triple,
+};
 use tokio::io::{AsyncWrite, duplex};
 use tokio::time::timeout;
 
@@ -372,4 +374,89 @@ async fn can_preserve_the_rdf_type_property_explicitly() {
         document,
         serde_json::json!([{"@id":"urn:s",(RDF_TYPE):[{"@id":"urn:Class"}]}])
     );
+}
+
+#[tokio::test]
+async fn writes_empty_named_graphs_and_reuses_the_blank_graph_identity() {
+    let mut writer = JsonLdWriter::new(Vec::new(), options(256));
+    let blank = GraphName::BlankNode(
+        BlankNodeId::try_new(iri("urn:private:scope"), "empty".to_owned()).unwrap(),
+    );
+    let named = GraphName::Iri(iri("urn:empty"));
+    for graph in [GraphName::Default, named, blank.clone()] {
+        writer
+            .write_dataset_item(&DatasetItem::Graph(graph))
+            .await
+            .unwrap();
+    }
+    let quad = Quad::new(triple(Term::Iri(iri("urn:o"))), blank);
+    writer
+        .write_dataset_item(&DatasetItem::Quad(quad))
+        .await
+        .unwrap();
+    let bytes = writer.finish().await.unwrap();
+    assert!(
+        !std::str::from_utf8(&bytes)
+            .unwrap()
+            .contains("urn:private:scope")
+    );
+    let document: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(document.as_array().unwrap().len(), 3);
+    assert_eq!(
+        document[0],
+        serde_json::json!({"@id":"urn:empty","@graph":[]})
+    );
+    let blank = document[1]["@id"].as_str().unwrap();
+    assert!(blank.starts_with("_:"));
+    assert_eq!(document[1]["@graph"], serde_json::json!([]));
+    assert_eq!(document[2]["@id"], blank);
+    assert_eq!(
+        document[2]["@graph"][0]["urn:p"],
+        serde_json::json!([{"@id":"urn:o"}])
+    );
+}
+
+#[tokio::test]
+async fn graph_declarations_obey_the_item_byte_cap_and_blank_scope() {
+    let item = br#"{"@id":"urn:g","@graph":[]}"#;
+    let graph = DatasetItem::Graph(GraphName::Iri(iri("urn:g")));
+    let mut short = JsonLdWriter::new(Vec::new(), options(item.len() - 1));
+    assert!(matches!(
+        short.write_dataset_item(&graph).await,
+        Err(EncodeError::ItemLimit { limit }) if limit == item.len() - 1
+    ));
+    assert_eq!(short.finish().await.unwrap(), b"[]");
+
+    let mut exact = JsonLdWriter::new(Vec::new(), options(item.len()));
+    let foreign = BlankNodeId::try_new(iri("urn:foreign"), "g".to_owned()).unwrap();
+    assert!(matches!(
+        exact
+            .write_dataset_item(&DatasetItem::Graph(GraphName::BlankNode(foreign)))
+            .await,
+        Err(EncodeError::ForeignBlankScope)
+    ));
+    exact.write_dataset_item(&graph).await.unwrap();
+    assert_eq!(&exact.finish().await.unwrap()[1..=item.len()], item);
+}
+
+#[tokio::test]
+async fn a_blocked_graph_declaration_obeys_backpressure_and_cancellation() {
+    let (output, _sink) = duplex(8);
+    let mut writer = JsonLdWriter::new(output, options(256));
+    let graph = DatasetItem::Graph(GraphName::Iri(iri("urn:g")));
+    assert!(
+        timeout(Duration::from_millis(10), writer.write_dataset_item(&graph))
+            .await
+            .is_err()
+    );
+    assert!(matches!(
+        writer
+            .write_dataset_item(&DatasetItem::Graph(GraphName::Default))
+            .await,
+        Err(EncodeError::Interrupted)
+    ));
+    assert!(matches!(
+        writer.finish().await,
+        Err(EncodeError::Interrupted)
+    ));
 }
