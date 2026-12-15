@@ -6,9 +6,13 @@ use rdf_structural_model::{
 };
 use serde_json::value::RawValue;
 use tokio::io::{AsyncWrite, AsyncWriteExt};
+use xsd_datatypes::XsdNumericDatatype;
 
 const RDF_TYPE: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type";
 const RDF_JSON: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#JSON";
+const XSD_BOOLEAN: &str = "http://www.w3.org/2001/XMLSchema#boolean";
+const XSD_INTEGER: &str = XsdNumericDatatype::Integer.iri();
+const XSD_DOUBLE: &str = XsdNumericDatatype::Double.iri();
 
 /// Caller-selected resource and identity constraints for one RDF document.
 #[derive(Debug, Clone)]
@@ -20,6 +24,9 @@ pub struct WriteOptions {
     /// Keep RDF type statements as ordinary properties when true. False is
     /// the JSON-LD 1.1 default and uses `@type` for named or blank node objects.
     pub use_rdf_type: bool,
+    /// Convert supported XML Schema literals to native JSON values.
+    /// False keeps typed lexical values, which is the JSON-LD default.
+    pub use_native_types: bool,
 }
 
 /// Failure to encode or deliver JSON-LD output.
@@ -181,7 +188,7 @@ impl Record {
             Subject::Extension(never) => match *never {},
         }
         if !keyword_type {
-            self.property(predicate, object, scope)?;
+            self.property(predicate, object, options)?;
         }
         self.raw(b"}")?;
         if named {
@@ -211,7 +218,7 @@ impl Record {
         &mut self,
         predicate: &str,
         object: &Term,
-        scope: &Iri<String>,
+        options: &WriteOptions,
     ) -> Result<(), EncodeError> {
         self.raw(b",")?;
         self.string(predicate)?;
@@ -223,16 +230,16 @@ impl Record {
             }
             Term::BlankNode(id) => {
                 self.raw(br#""@id":"#)?;
-                self.blank(id, scope)?;
+                self.blank(id, &options.scope)?;
             }
-            Term::Literal(literal) => self.literal(literal)?,
+            Term::Literal(literal) => self.literal(literal, options.use_native_types)?,
             Term::Triple(_) => return Err(EncodeError::UnsupportedTerm),
             Term::Extension(never) => match *never {},
         }
         self.raw(b"}]")
     }
 
-    fn literal(&mut self, literal: &Literal) -> Result<(), EncodeError> {
+    fn literal(&mut self, literal: &Literal, use_native_types: bool) -> Result<(), EncodeError> {
         match literal.metadata().facets() {
             LiteralFacets::Language(tag) => {
                 self.raw(br#""@language":"#)?;
@@ -242,6 +249,9 @@ impl Record {
             LiteralFacets::Directional { .. } => return Err(EncodeError::UnsupportedTerm),
             LiteralFacets::None => {
                 let datatype = literal.metadata().datatype().as_str();
+                if use_native_types && self.native_literal(datatype, literal.lexical())? {
+                    return Ok(());
+                }
                 if datatype == RDF_JSON {
                     self.raw(br#""@type":"@json","@value":"#)?;
                     // Apply the staging byte cap before validating or writing the
@@ -261,6 +271,39 @@ impl Record {
         }
         self.raw(br#""@value":"#)?;
         self.string(literal.lexical())
+    }
+
+    fn native_literal(&mut self, datatype: &str, lexical: &str) -> Result<bool, EncodeError> {
+        let mut number = ryu_js::Buffer::new();
+        let value = match datatype {
+            XSD_BOOLEAN if matches!(lexical, "true" | "false") => lexical,
+            XSD_INTEGER | XSD_DOUBLE => {
+                // Keep the lexical validator's temporary allocation bounded
+                // even if the resulting JSON number has a small spelling.
+                if lexical.len() > self.max {
+                    return Err(EncodeError::ItemLimit { limit: self.max });
+                }
+                let datatype = if datatype == XSD_INTEGER {
+                    XsdNumericDatatype::Integer
+                } else {
+                    XsdNumericDatatype::Double
+                };
+                if datatype.parse_lexical(lexical).is_err() {
+                    return Ok(false);
+                }
+                let Ok(value) = lexical.parse::<f64>() else {
+                    return Ok(false);
+                };
+                if !value.is_finite() {
+                    return Ok(false);
+                }
+                number.format_finite(value)
+            }
+            _ => return Ok(false),
+        };
+        self.raw(br#""@value":"#)?;
+        self.raw(value.as_bytes())?;
+        Ok(true)
     }
 
     fn blank(&mut self, id: &BlankNodeId, scope: &Iri<String>) -> Result<(), EncodeError> {

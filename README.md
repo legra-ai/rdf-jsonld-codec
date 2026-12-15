@@ -33,8 +33,13 @@ A different scope or RDF 1.2 term is an explicit error. Set `use_rdf_type`
 to false for the JSON-LD 1.1 default, which emits an RDF type statement as
 `@type` when the object is an IRI or blank node. Set it to true to keep the
 RDF type predicate explicitly. Literal objects always use the ordinary
-predicate. The writer validates
-the lexical form of an RDF JSON literal within the item byte limit and emits
+predicate. Leave `use_native_types` false to keep typed lexical strings.
+Enabling it emits canonical XSD booleans and finite XSD integer and double
+values as native JSON. Numeric lexical interpretation and the encoded
+item both use the item byte budget. Invalid lexical forms, nonfinite values,
+and other datatypes retain typed strings. Converting to native numbers can
+round large integers and lose the original lexical form or datatype.
+The writer validates the lexical form of an RDF JSON literal within the item byte limit and emits
 it as a native JSON value with type `@json`. An invalid value fails before
 any bytes for that item reach the sink. Reading the result back can canonicalize
 the RDF JSON lexical form, so JSON value round trips can change that spelling.
@@ -42,8 +47,8 @@ Finish closes the array and flushes the caller's sink without shutting it down.
 An I/O failure or cancelled write may leave partial output and makes the writer
 unusable.
 
-Writer regressions exercise the RDF type projections of `t0001` and `t0019`
-and the RDF JSON literal cases `tjs01` through `tjs11`
+Writer regressions exercise the RDF type projections of `t0001` and `t0019`,
+the native literal projection of `t0018`, and the RDF JSON literal cases `tjs01` through `tjs11`
 from the [W3C FromRDF manifest](https://github.com/w3c/json-ld-api/blob/fd4f7eb41f679fb73a54923143c473c3a1d06093/tests/fromRdf-manifest.jsonld).
 
 Full W3C suite qualification, caller-supplied remote context resolution,

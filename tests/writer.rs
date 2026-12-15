@@ -22,6 +22,7 @@ fn options(max_item_bytes: usize) -> WriteOptions {
         scope: iri("urn:private:scope"),
         max_item_bytes,
         use_rdf_type: false,
+        use_native_types: false,
     }
 }
 
@@ -459,4 +460,109 @@ async fn a_blocked_graph_declaration_obeys_backpressure_and_cancellation() {
         writer.finish().await,
         Err(EncodeError::Interrupted)
     ));
+}
+
+const XSD_BOOLEAN: &str = "http://www.w3.org/2001/XMLSchema#boolean";
+const XSD_INTEGER: &str = "http://www.w3.org/2001/XMLSchema#integer";
+const XSD_DECIMAL: &str = "http://www.w3.org/2001/XMLSchema#decimal";
+const XSD_DOUBLE: &str = "http://www.w3.org/2001/XMLSchema#double";
+
+fn typed_quad(lexical: &str, datatype: &str) -> Quad {
+    let literal = Literal::typed(lexical, iri(datatype)).unwrap();
+    Quad::new(triple(Term::Literal(literal)), GraphName::Default)
+}
+
+#[tokio::test]
+async fn native_type_mode_serializes_the_w3c_boolean_and_number_cases() {
+    // W3C FromRDF t0018, json-ld-api fd4f7eb41f679fb73a54923143c473c3a1d06093.
+    let mut configuration = options(256);
+    configuration.use_native_types = true;
+    let mut writer = JsonLdWriter::new(Vec::new(), configuration);
+    for (lexical, datatype) in [
+        ("true", XSD_BOOLEAN),
+        ("false", XSD_BOOLEAN),
+        ("1", XSD_INTEGER),
+        ("1.1", XSD_DECIMAL),
+        ("1.1E-1", XSD_DOUBLE),
+        ("+00042", XSD_INTEGER),
+        ("9007199254740993", XSD_INTEGER),
+    ] {
+        writer
+            .write_quad(&typed_quad(lexical, datatype))
+            .await
+            .unwrap();
+    }
+    let expanded: serde_json::Value =
+        serde_json::from_slice(&writer.finish().await.unwrap()).unwrap();
+    let values: Vec<_> = expanded
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| &item["urn:p"][0])
+        .collect();
+    assert_eq!(
+        values,
+        [
+            &serde_json::json!({"@value":true}),
+            &serde_json::json!({"@value":false}),
+            &serde_json::json!({"@value":1}),
+            &serde_json::json!({"@value":"1.1","@type":XSD_DECIMAL}),
+            &serde_json::json!({"@value":0.11}),
+            &serde_json::json!({"@value":42}),
+            &serde_json::json!({"@value":9007199254740992_u64}),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn typed_output_preserves_non_native_and_invalid_lexical_forms() {
+    let mut configuration = options(256);
+    configuration.use_native_types = true;
+    let mut writer = JsonLdWriter::new(Vec::new(), configuration);
+    let inputs = [
+        ("1", XSD_BOOLEAN),
+        (" 1 ", XSD_INTEGER),
+        ("1e2", XSD_INTEGER),
+        ("NaN", XSD_DOUBLE),
+        ("1e9999", XSD_DOUBLE),
+        ("INF", XSD_DOUBLE),
+    ];
+    for (lexical, datatype) in inputs {
+        writer
+            .write_quad(&typed_quad(lexical, datatype))
+            .await
+            .unwrap();
+    }
+    let expanded: serde_json::Value =
+        serde_json::from_slice(&writer.finish().await.unwrap()).unwrap();
+    for (item, (lexical, datatype)) in expanded.as_array().unwrap().iter().zip(inputs) {
+        assert_eq!(
+            item["urn:p"][0],
+            serde_json::json!({"@value":lexical,"@type":datatype})
+        );
+    }
+    let mut default = JsonLdWriter::new(Vec::new(), options(256));
+    default
+        .write_quad(&typed_quad("true", XSD_BOOLEAN))
+        .await
+        .unwrap();
+    let expanded: serde_json::Value =
+        serde_json::from_slice(&default.finish().await.unwrap()).unwrap();
+    assert_eq!(
+        expanded[0]["urn:p"][0],
+        serde_json::json!({"@value":"true","@type":XSD_BOOLEAN})
+    );
+}
+
+#[tokio::test]
+async fn native_lexical_interpretation_obeys_the_byte_budget() {
+    let mut configuration = options(64);
+    configuration.use_native_types = true;
+    let mut writer = JsonLdWriter::new(Vec::new(), configuration);
+    let oversized = typed_quad(&"0".repeat(1024), XSD_INTEGER);
+    assert!(matches!(
+        writer.write_quad(&oversized).await,
+        Err(EncodeError::ItemLimit { limit: 64 })
+    ));
+    assert_eq!(writer.finish().await.unwrap(), b"[]");
 }
