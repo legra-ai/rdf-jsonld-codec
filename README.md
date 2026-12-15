@@ -17,14 +17,16 @@ byte budget yet.
 
 The reader uses RDF 1.1 conversion with the engine's default direction
 processing and refuses remote contexts. Its quad API represents graph
-membership on statements. Empty named graph declarations require a
-dataset-item API. A read can return successful quads before a later error.
+membership on statements. It does not report empty named graph declarations.
+A read can return successful quads before a later error.
 Treat EOF as the success boundary, and discard the reader if an in-progress
 read is cancelled.
 
-`JsonLdWriter` emits one expanded JSON-LD array item per RDF 1.1 quad. It
-checks the caller's output-item byte limit before touching the sink and
-awaits all writes. It retains no index of earlier subjects, predicates, or
+`JsonLdWriter` emits one expanded JSON-LD array item per RDF 1.1 quad.
+`write_dataset_item` also emits explicit named graph declarations as named
+graph objects with an empty `@graph` array. The default graph is implicit.
+The writer checks the caller's output-item byte limit before touching the
+sink and awaits all writes. It retains no index of earlier subjects, predicates, or
 graphs. The writer uses one caller-selected blank-node scope to prevent
 collisions and encodes labels without including the scope IRI in the output.
 A different scope or RDF 1.2 term is an explicit error. Set `use_rdf_type`

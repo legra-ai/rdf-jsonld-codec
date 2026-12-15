@@ -2,7 +2,7 @@ use std::io::{self, Write};
 
 use iri_rfc3987::Iri;
 use rdf_structural_model::{
-    BlankNodeId, GraphName, Literal, LiteralFacets, Quad, Subject, Term, XSD_STRING,
+    BlankNodeId, DatasetItem, GraphName, Literal, LiteralFacets, Quad, Subject, Term, XSD_STRING,
 };
 use serde_json::value::RawValue;
 use tokio::io::{AsyncWrite, AsyncWriteExt};
@@ -53,6 +53,7 @@ enum State {
 /// Write expanded JSON-LD in RDF 1.1 conversion mode.
 ///
 /// Each quad becomes one array item. Named graph items carry a graph wrapper.
+/// A named graph declaration becomes a wrapper with an empty graph array.
 /// The writer retains one bounded item and no registry of earlier statements.
 /// Blank labels are mapped injectively within the selected document scope
 /// without writing the scope IRI.
@@ -86,6 +87,29 @@ impl<W: AsyncWrite + Unpin> JsonLdWriter<W> {
         self.record.bytes.clear();
         self.record.quad(quad, &self.options)?;
 
+        self.write_staged_item().await
+    }
+
+    /// Write one shared dataset item, preserving named graph declarations
+    /// even when a graph contains no statements. The default graph is
+    /// implicit and consumes no output item. Graph declarations use the
+    /// same item limit, blank scope and delivery contract as quads.
+    pub async fn write_dataset_item(&mut self, item: &DatasetItem) -> Result<(), EncodeError> {
+        match item {
+            DatasetItem::Quad(quad) => self.write_quad(quad).await,
+            DatasetItem::Graph(graph) => {
+                self.ensure_ready()?;
+                self.record.bytes.clear();
+                if !self.record.begin_graph(graph, &self.options.scope)? {
+                    return Ok(());
+                }
+                self.record.raw(b"]}")?;
+                self.write_staged_item().await
+            }
+        }
+    }
+
+    async fn write_staged_item(&mut self) -> Result<(), EncodeError> {
         self.state = State::Writing;
         let separator = if self.started { b"," } else { b"[" };
         let result = async {
@@ -129,17 +153,7 @@ struct Record {
 impl Record {
     fn quad(&mut self, quad: &Quad, options: &WriteOptions) -> Result<(), EncodeError> {
         let scope = &options.scope;
-        let named = !matches!(quad.graph(), GraphName::Default);
-        if named {
-            self.raw(br#"{"@id":"#)?;
-            match quad.graph() {
-                GraphName::Iri(iri) => self.string(iri.as_str())?,
-                GraphName::BlankNode(id) => self.blank(id, scope)?,
-                GraphName::Default => unreachable!("guarded by named graph check"),
-                GraphName::Extension(never) => match *never {},
-            }
-            self.raw(br#","@graph":["#)?;
-        }
+        let named = self.begin_graph(quad.graph(), scope)?;
         let triple = quad.triple();
         let predicate = triple.predicate().as_str();
         let object = triple.object();
@@ -174,6 +188,23 @@ impl Record {
             self.raw(b"]}")?;
         }
         Ok(())
+    }
+
+    fn begin_graph(&mut self, graph: &GraphName, scope: &Iri<String>) -> Result<bool, EncodeError> {
+        match graph {
+            GraphName::Default => return Ok(false),
+            GraphName::Iri(iri) => {
+                self.raw(br#"{"@id":"#)?;
+                self.string(iri.as_str())?;
+            }
+            GraphName::BlankNode(id) => {
+                self.raw(br#"{"@id":"#)?;
+                self.blank(id, scope)?;
+            }
+            GraphName::Extension(never) => match *never {},
+        }
+        self.raw(br#","@graph":["#)?;
+        Ok(true)
     }
 
     fn property(
