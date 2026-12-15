@@ -7,6 +7,7 @@ use rdf_structural_model::{
 use serde_json::value::RawValue;
 use tokio::io::{AsyncWrite, AsyncWriteExt};
 
+const RDF_TYPE: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type";
 const RDF_JSON: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#JSON";
 
 /// Caller-selected resource and identity constraints for one RDF document.
@@ -16,6 +17,9 @@ pub struct WriteOptions {
     pub scope: Iri<String>,
     /// Maximum UTF-8 bytes in one expanded JSON-LD item, before framing.
     pub max_item_bytes: usize,
+    /// Keep RDF type statements as ordinary properties when true. False is
+    /// the JSON-LD 1.1 default and uses `@type` for named or blank node objects.
+    pub use_rdf_type: bool,
 }
 
 /// Failure to encode or deliver JSON-LD output.
@@ -80,7 +84,7 @@ impl<W: AsyncWrite + Unpin> JsonLdWriter<W> {
     pub async fn write_quad(&mut self, quad: &Quad) -> Result<(), EncodeError> {
         self.ensure_ready()?;
         self.record.bytes.clear();
-        self.record.quad(quad, &self.options.scope)?;
+        self.record.quad(quad, &self.options)?;
 
         self.state = State::Writing;
         let separator = if self.started { b"," } else { b"[" };
@@ -123,7 +127,8 @@ struct Record {
 }
 
 impl Record {
-    fn quad(&mut self, quad: &Quad, scope: &Iri<String>) -> Result<(), EncodeError> {
+    fn quad(&mut self, quad: &Quad, options: &WriteOptions) -> Result<(), EncodeError> {
+        let scope = &options.scope;
         let named = !matches!(quad.graph(), GraphName::Default);
         if named {
             self.raw(br#"{"@id":"#)?;
@@ -136,16 +141,51 @@ impl Record {
             self.raw(br#","@graph":["#)?;
         }
         let triple = quad.triple();
-        self.raw(br#"{"@id":"#)?;
+        let predicate = triple.predicate().as_str();
+        let object = triple.object();
+        self.raw(b"{")?;
+        // Streaming JSON-LD requires @type to precede @id.
+        let keyword_type = match (options.use_rdf_type, predicate, object) {
+            (false, RDF_TYPE, Term::Iri(iri)) => {
+                self.raw(br#""@type":["#)?;
+                self.string(iri.as_str())?;
+                self.raw(b"],")?;
+                true
+            }
+            (false, RDF_TYPE, Term::BlankNode(id)) => {
+                self.raw(br#""@type":["#)?;
+                self.blank(id, scope)?;
+                self.raw(b"],")?;
+                true
+            }
+            _ => false,
+        };
+        self.raw(br#""@id":"#)?;
         match triple.subject() {
             Subject::Iri(iri) => self.string(iri.as_str())?,
             Subject::BlankNode(id) => self.blank(id, scope)?,
             Subject::Extension(never) => match *never {},
         }
+        if !keyword_type {
+            self.property(predicate, object, scope)?;
+        }
+        self.raw(b"}")?;
+        if named {
+            self.raw(b"]}")?;
+        }
+        Ok(())
+    }
+
+    fn property(
+        &mut self,
+        predicate: &str,
+        object: &Term,
+        scope: &Iri<String>,
+    ) -> Result<(), EncodeError> {
         self.raw(b",")?;
-        self.string(triple.predicate().as_str())?;
+        self.string(predicate)?;
         self.raw(b":[{")?;
-        match triple.object() {
+        match object {
             Term::Iri(iri) => {
                 self.raw(br#""@id":"#)?;
                 self.string(iri.as_str())?;
@@ -158,11 +198,7 @@ impl Record {
             Term::Triple(_) => return Err(EncodeError::UnsupportedTerm),
             Term::Extension(never) => match *never {},
         }
-        self.raw(b"}]}")?;
-        if named {
-            self.raw(b"]}")?;
-        }
-        Ok(())
+        self.raw(b"}]")
     }
 
     fn literal(&mut self, literal: &Literal) -> Result<(), EncodeError> {
