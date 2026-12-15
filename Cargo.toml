@@ -10,8 +10,8 @@ publish = false
 
 [dependencies]
 iri-rfc3987 = "0.3.20"
-oxjsonld = { version = "=0.2.8", features = ["async-tokio"] }
-oxrdf = { version = "=0.3.6", features = ["rdf-12"] }
+oxjsonld = { version = "0.2.8", features = ["async-tokio"] }
+oxrdf = { version = "0.3.6", features = ["rdf-12"] }
 rdf-structural-model = "0.7.29"
 serde_json = "1"
 thiserror = "2"
