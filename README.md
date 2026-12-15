@@ -51,6 +51,10 @@ Writer regressions exercise the RDF type projections of `t0001` and `t0019`,
 the native literal projection of `t0018`, and the RDF JSON literal cases `tjs01` through `tjs11`
 from the [W3C FromRDF manifest](https://github.com/w3c/json-ld-api/blob/fd4f7eb41f679fb73a54923143c473c3a1d06093/tests/fromRdf-manifest.jsonld).
 
+The [pinned W3C ToRDF qualification](tests/w3c/SOURCE.md) runs 104 cases
+through the public reader. It records 92 passes, eight unsupported options,
+and four failures.
+
 Full W3C suite qualification, caller-supplied remote context resolution,
 compaction, flattening, and additional RDF conversion modes remain ahead.
 
