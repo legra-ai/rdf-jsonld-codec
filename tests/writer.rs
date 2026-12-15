@@ -205,3 +205,87 @@ async fn round_trips_language_and_typed_lexical_value() {
     }
     assert!(reader.next_quad().await.unwrap().is_none());
 }
+
+fn json_quad(lexical: &str) -> Quad {
+    let datatype = iri("http://www.w3.org/1999/02/22-rdf-syntax-ns#JSON");
+    let literal = Literal::typed(lexical, datatype).unwrap();
+    Quad::new(triple(Term::Literal(literal)), GraphName::Default)
+}
+
+#[tokio::test]
+async fn emits_native_json_values_for_rdf_json_literals() {
+    // W3C FromRDF tjs01–tjs07, tjs10 and tjs11, json-ld-api fd4f7eb41f679fb73a54923143c473c3a1d06093.
+    for lexical in [
+        "true",
+        "false",
+        "1.23",
+        "0",
+        "123",
+        r#"{"foo":"bar"}"#,
+        r#"[{"foo":"bar"}]"#,
+        r#""string""#,
+        "null",
+    ] {
+        let quad = json_quad(lexical);
+        let mut writer = JsonLdWriter::new(Vec::new(), options(256));
+        writer.write_quad(&quad).await.unwrap();
+        let bytes = writer.finish().await.unwrap();
+        let value: serde_json::Value = serde_json::from_str(lexical).unwrap();
+        let document: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(
+            document,
+            serde_json::json!([{"@id":"urn:s","urn:p":[{"@type":"@json","@value":value}]}])
+        );
+
+        let mut reader = JsonLdReader::new(
+            bytes.as_slice(),
+            ReadOptions {
+                form: InputForm::Streaming,
+                processing_mode: rdf_jsonld_codec::ProcessingMode::JsonLd1_1,
+                scope: iri("urn:read:scope"),
+                base: None,
+                max_bytes: 256,
+                max_quads: 1,
+            },
+        )
+        .unwrap();
+        assert_eq!(reader.next_quad().await.unwrap(), Some(quad));
+        assert!(reader.next_quad().await.unwrap().is_none());
+    }
+}
+
+#[tokio::test]
+async fn invalid_json_literal_leaves_the_output_unchanged() {
+    // W3C FromRDF tjs08 and tjs09 plus a trailing-token guard.
+    for lexical in ["bareword", "[{]", "null null"] {
+        let invalid = json_quad(lexical);
+        let mut writer = JsonLdWriter::new(Vec::new(), options(256));
+        assert!(
+            matches!(
+                writer.write_quad(&invalid).await,
+                Err(EncodeError::InvalidJsonLiteral(_))
+            ),
+            "{lexical:?}"
+        );
+        writer.write_quad(&json_quad("true")).await.unwrap();
+        assert_eq!(
+            writer.finish().await.unwrap(),
+            br#"[{"@id":"urn:s","urn:p":[{"@type":"@json","@value":true}]}]"#
+        );
+    }
+}
+
+#[tokio::test]
+async fn json_literal_is_bounded_by_the_staged_item_byte_limit() {
+    let item = br#"{"@id":"urn:s","urn:p":[{"@type":"@json","@value":{"key":[1,2,3]}}]}"#;
+    let quad = json_quad(r#"{"key":[1,2,3]}"#);
+    let mut exact = JsonLdWriter::new(Vec::new(), options(item.len()));
+    exact.write_quad(&quad).await.unwrap();
+    assert_eq!(&exact.finish().await.unwrap()[1..=item.len()], item);
+    let mut short = JsonLdWriter::new(Vec::new(), options(item.len() - 1));
+    assert!(matches!(
+        short.write_quad(&quad).await,
+        Err(EncodeError::ItemLimit { limit }) if limit == item.len() - 1
+    ));
+    assert_eq!(short.finish().await.unwrap(), b"[]");
+}

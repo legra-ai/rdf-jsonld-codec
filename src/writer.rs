@@ -2,9 +2,12 @@ use std::io::{self, Write};
 
 use iri_rfc3987::Iri;
 use rdf_structural_model::{
-    BlankNodeId, GraphName, LiteralFacets, Quad, Subject, Term, XSD_STRING,
+    BlankNodeId, GraphName, Literal, LiteralFacets, Quad, Subject, Term, XSD_STRING,
 };
+use serde_json::value::RawValue;
 use tokio::io::{AsyncWrite, AsyncWriteExt};
+
+const RDF_JSON: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#JSON";
 
 /// Caller-selected resource and identity constraints for one RDF document.
 #[derive(Debug, Clone)]
@@ -24,6 +27,8 @@ pub enum EncodeError {
     ForeignBlankScope,
     #[error("the term requires RDF 1.2 output")]
     UnsupportedTerm,
+    #[error("invalid rdf:JSON literal: {0}")]
+    InvalidJsonLiteral(#[source] serde_json::Error),
     #[error("could not escape a JSON string: {0}")]
     Escaping(#[source] serde_json::Error),
     #[error("JSON-LD output I/O failed: {0}")]
@@ -149,26 +154,7 @@ impl Record {
                 self.raw(br#""@id":"#)?;
                 self.blank(id, scope)?;
             }
-            Term::Literal(literal) => {
-                match literal.metadata().facets() {
-                    LiteralFacets::Language(tag) => {
-                        self.raw(br#""@language":"#)?;
-                        self.string(tag.as_str())?;
-                        self.raw(b",")?;
-                    }
-                    LiteralFacets::Directional { .. } => return Err(EncodeError::UnsupportedTerm),
-                    LiteralFacets::None => {
-                        let datatype = literal.metadata().datatype().as_str();
-                        if datatype != XSD_STRING {
-                            self.raw(br#""@type":"#)?;
-                            self.string(datatype)?;
-                            self.raw(b",")?;
-                        }
-                    }
-                }
-                self.raw(br#""@value":"#)?;
-                self.string(literal.lexical())?;
-            }
+            Term::Literal(literal) => self.literal(literal)?,
             Term::Triple(_) => return Err(EncodeError::UnsupportedTerm),
             Term::Extension(never) => match *never {},
         }
@@ -177,6 +163,37 @@ impl Record {
             self.raw(b"]}")?;
         }
         Ok(())
+    }
+
+    fn literal(&mut self, literal: &Literal) -> Result<(), EncodeError> {
+        match literal.metadata().facets() {
+            LiteralFacets::Language(tag) => {
+                self.raw(br#""@language":"#)?;
+                self.string(tag.as_str())?;
+                self.raw(b",")?;
+            }
+            LiteralFacets::Directional { .. } => return Err(EncodeError::UnsupportedTerm),
+            LiteralFacets::None => {
+                let datatype = literal.metadata().datatype().as_str();
+                if datatype == RDF_JSON {
+                    self.raw(br#""@type":"@json","@value":"#)?;
+                    // Apply the staging byte cap before validating or writing the
+                    // lexical form. RawValue parses without building a JSON tree.
+                    let lexical = literal.lexical();
+                    self.raw(lexical.as_bytes())?;
+                    serde_json::from_str::<&RawValue>(lexical)
+                        .map_err(EncodeError::InvalidJsonLiteral)?;
+                    return Ok(());
+                }
+                if datatype != XSD_STRING {
+                    self.raw(br#""@type":"#)?;
+                    self.string(datatype)?;
+                    self.raw(b",")?;
+                }
+            }
+        }
+        self.raw(br#""@value":"#)?;
+        self.string(literal.lexical())
     }
 
     fn blank(&mut self, id: &BlankNodeId, scope: &Iri<String>) -> Result<(), EncodeError> {
