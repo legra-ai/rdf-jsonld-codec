@@ -4,7 +4,8 @@ Rust JSON-LD dataset codec. The first implementation provides an offline
 Tokio reader that yields shared RDF quads through `next_quad`. It uses the
 public `oxjsonld` expansion engine and preserves IRI and blank-node graph
 names on emitted quads. The caller supplies a per-document blank-node scope,
-an optional base IRI, a byte cap, and a maximum number of output quads.
+an optional base IRI, a JSON-LD 1.0 or 1.1 processing mode, a byte cap,
+and a maximum number of output quads.
 
 `InputForm::General` handles inline contexts and may buffer object data to
 handle members that appear later. `InputForm::Streaming` accepts the key order

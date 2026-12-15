@@ -3,7 +3,7 @@
 mod limit;
 mod reader;
 
-pub use reader::{DecodeError, InputForm, JsonLdReader, ReadOptions};
+pub use reader::{DecodeError, InputForm, JsonLdReader, ProcessingMode, ReadOptions};
 
 mod writer;
 pub use writer::{EncodeError, JsonLdWriter, WriteOptions};
