@@ -69,6 +69,24 @@ regression test covers that difference. The quad output cannot tell an
 also canonicalizes such a lexical form when it parses as one JSON value
 with finite numbers. That changes its spelling but not its JSON value.
 
+### Remaining cases and upstream status
+
+Each of the 22 remaining cases needs a change in the expansion engine. Upstream
+issue [oxigraph#1901](https://github.com/oxigraph/oxigraph/issues/1901)
+reports all of them. The reader cannot close them correctly by preprocessing
+or postprocessing its input or quads.
+
+| Cases | Outcome | Reason | Upstream status |
+| --- | --- | --- | --- |
+| `t0122`, `t0123`, `te062`, `te091` | Dataset mismatch | The engine keeps dot segments from the base path when it resolves relative IRIs. | Fixed on Oxigraph `main` according to [#1901](https://github.com/oxigraph/oxigraph/issues/1901). Oxigraph `main` is `oxjsonld` 0.3.0-dev, and 0.2.8 from the 0.5 branch lacks the fix. |
+| `tc013` | Dataset mismatch | The engine expands a type map value before it applies the type key's scoped context. | Merged in [#1931](https://github.com/oxigraph/oxigraph/pull/1931), not yet in an `oxjsonld` 0.2 release |
+| `tli12` | Unexpected `invalid base IRI` | The engine rejects an invalid `@base` instead of ignoring it. | Merged in [#1932](https://github.com/oxigraph/oxigraph/pull/1932), not yet in an `oxjsonld` 0.2 release |
+| `te077` | Unsupported `expandContext` | The engine has no initial expansion context option. Wrapping the input in a `@graph` changes the meaning of a top-level `@graph` object. | Proposed in [#1902](https://github.com/oxigraph/oxigraph/pull/1902), which was closed without that part. Still skipped upstream. |
+| `tdi09` to `tdi13` | Unsupported `rdfDirection` | Quads lose the base direction of a string that has no language. | Upstream declined the i18n-datatype and compound-literal modes in [#1902](https://github.com/oxigraph/oxigraph/pull/1902). |
+| `t0118`, `te075` | Unsupported `produceGeneralizedRdf` | Blank-node predicates fit neither `oxrdf::Quad` nor the shared triple. | Out of scope upstream in [#1901](https://github.com/oxigraph/oxigraph/issues/1901). Here, it needs a shared-model change. |
+| `te026`, `te071`, `te115`, `te116`, `ter24`, `ter32` | Unexpected syntax or acceptance | These are JSON-LD 1.0 specification cases. The engine applies 1.1 term and list rules in 1.0 mode. | Declined in [#1902](https://github.com/oxigraph/oxigraph/pull/1902). Upstream skips `specVersion` 1.0 cases. |
+| `ter02`, `ter03` | `context overflow` | These are JSON-LD 1.0 recursive inclusion errors. See the loader documentation. | Declined in [#1902](https://github.com/oxigraph/oxigraph/pull/1902). Upstream skips `specVersion` 1.0 cases. |
+
 Run the locked qualification with `cargo test --locked --test to_rdf`.
 The tests read local fixtures only.
 
