@@ -56,12 +56,39 @@ difference.
 Run the locked qualification with `cargo test --locked --test to_rdf`.
 The tests read local fixtures only.
 
-## FromRDF projections
+## FromRDF
 
 The [pinned FromRDF source manifest](https://github.com/w3c/json-ld-api/blob/fd4f7eb41f679fb73a54923143c473c3a1d06093/tests/fromRdf-manifest.jsonld)
-and all 50 selected input and expected-output files retain their upstream bytes.
+and all 106 input and expected-output files of its 54 cases retain their
+upstream bytes.
 The manifest SHA-256 is
 `c0bcca085187a15c0b869c3902ea130922f837634486724cec38f16bab26b283`.
+
+### Full suite as dataset equivalence
+
+`tests/from_rdf_suite.rs` runs all 54 cases with their manifest options. Each
+case writes the N-Quads input through the public Tokio writer and reads the
+output back through the public reader. It then compares that dataset with the
+dataset read from the expected document, up to blank-node renaming. The two
+negative cases must fail with `EncodeError::InvalidJsonLiteral`.
+
+| Cases | Pass | Exception |
+| --- | ---: | ---: |
+| All 54 | 52 | 2 |
+
+The writer streams. It does not build a node map, so the output shape differs
+from the W3C output: nodes are not merged, duplicates are not removed, and
+lists stay as `rdf:first`/`rdf:rest` cells. This check therefore covers what
+the output means, not how it is shaped. Two cases fail by design:
+
+- `t0016`: list folding drops `rdf:type rdf:List` from list cells. The
+  streaming writer keeps the cells as nodes, so it also keeps those type
+  statements and the datasets differ by exactly those statements.
+- `t0027`: described below.
+
+Run it with `cargo test --locked --test from_rdf_suite`.
+
+### Output projections
 
 The runner selects 26 of the 54 cases. It parses each N-Quads fixture
 independently, writes shared RDF quads through the public Tokio writer, and

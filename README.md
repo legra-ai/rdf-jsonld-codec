@@ -92,8 +92,11 @@ and a bounded output item, so the caller can serve indexes from spill storage.
 Ordinary `write_quad` continues to stream raw collection statements.
 See the [indexed projection contract](docs/indexed-from-rdf.md).
 
-The [pinned W3C FromRDF projection check](tests/w3c/SOURCE.md#fromrdf-projections)
-covers 26 cases. Twenty-three projections match, two invalid JSON inputs
+The [pinned W3C FromRDF suite](tests/w3c/SOURCE.md#fromrdf) runs all 54
+cases as dataset equivalence: 52 pass, and `t0016` and `t0027` differ by
+design. The streaming writer keeps `rdf:type rdf:List` on list cells, and it
+keeps `xsd:boolean` `0` and `1` typed as the algorithm requires. A separate
+output-shape projection check covers 26 cases. Twenty-three projections match, two invalid JSON inputs
 return the expected error, and one fixture differs on native conversion of
 XSD Boolean `0` and `1`. The check preserves graph membership and compares
 properties independently of how the writer groups expanded nodes.
