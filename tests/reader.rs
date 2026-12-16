@@ -194,3 +194,42 @@ async fn explicit_jsonld_10_mode_rejects_propagate_from_w3c_tc029() {
     let mut reader = JsonLdReader::new(&input[..], configuration).unwrap();
     assert!(reader.next_quad().await.unwrap().is_none());
 }
+
+#[tokio::test]
+async fn remote_context_requires_a_loader_on_the_tokio_parser() {
+    use oxjsonld::{JsonLdParser, JsonLdRemoteDocument};
+
+    const CONTEXT: &str = "https://example.invalid/context";
+    const DOCUMENT: &[u8] =
+        br#"{"@context":"https://example.invalid/context","@id":"urn:s","p":"value"}"#;
+    const PAYLOAD: &[u8] = br#"{"@context":{"p":"urn:expanded"}}"#;
+
+    // Establish that expansion accepts the same document and context when the
+    // upstream parser variant has a loader. This is a control, not a codec path.
+    let result = JsonLdParser::new()
+        .for_slice(&DOCUMENT)
+        .with_load_document_callback(|url, _| {
+            assert_eq!(url, CONTEXT);
+            Ok(JsonLdRemoteDocument {
+                document: PAYLOAD.to_vec(),
+                document_url: CONTEXT.to_owned(),
+            })
+        })
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap();
+    assert_eq!(result.len(), 1);
+    assert_eq!(result[0].predicate.as_str(), "urn:expanded");
+
+    let mut reader = JsonLdReader::new(DOCUMENT, options(InputForm::General, 512, 2)).unwrap();
+    let Err(DecodeError::RemoteContext(error)) = reader.next_quad().await else {
+        panic!("expected unsupported remote context from the Tokio reader");
+    };
+    assert!(matches!(
+        error.code(),
+        Some(oxjsonld::JsonLdErrorCode::LoadingRemoteContextFailed)
+    ));
+    assert!(matches!(
+        reader.next_quad().await,
+        Err(DecodeError::Stopped)
+    ));
+}
