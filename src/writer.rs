@@ -1,11 +1,11 @@
 use std::io::{self, Write};
 
 use iri_rfc3987::Iri;
+use json_event_parser::{JsonEvent, JsonSyntaxError, SliceJsonParser};
 use rdf_structural_model::{
     BlankNodeId, DatasetItem, GraphName, LanguageTag, Literal, LiteralFacets, Quad, Subject, Term,
     XSD_STRING,
 };
-use serde_json::value::RawValue;
 use tokio::io::{AsyncWrite, AsyncWriteExt};
 use xsd_datatypes::XsdNumericDatatype;
 
@@ -50,7 +50,7 @@ pub enum EncodeError {
     #[error("the term requires RDF 1.2 output")]
     UnsupportedTerm,
     #[error("invalid rdf:JSON literal: {0}")]
-    InvalidJsonLiteral(#[source] serde_json::Error),
+    InvalidJsonLiteral(#[source] JsonSyntaxError),
     #[error("invalid W3C i18n datatype")]
     InvalidI18nDatatype,
     #[error("could not escape a JSON string: {0}")]
@@ -267,12 +267,16 @@ impl Record {
                 }
                 if datatype == RDF_JSON {
                     self.raw(br#""@type":"@json","@value":"#)?;
-                    // Apply the staging byte cap before validating or writing the
-                    // lexical form. RawValue parses without building a JSON tree.
-                    let lexical = literal.lexical();
-                    self.raw(lexical.as_bytes())?;
-                    serde_json::from_str::<&RawValue>(lexical)
-                        .map_err(EncodeError::InvalidJsonLiteral)?;
+                    // Bound the lexical input through staging before decoding
+                    // its events with the same tokenizer used by the reader.
+                    let lexical = literal.lexical().as_bytes();
+                    self.raw(lexical)?;
+                    let mut parser = SliceJsonParser::new(lexical);
+                    while parser
+                        .parse_next()
+                        .map_err(EncodeError::InvalidJsonLiteral)?
+                        != JsonEvent::Eof
+                    {}
                     return Ok(());
                 }
                 if options.rdf_direction == Some(RdfDirection::I18nDatatype)

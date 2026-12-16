@@ -262,7 +262,7 @@ async fn emits_native_json_values_for_rdf_json_literals() {
 #[tokio::test]
 async fn invalid_json_literal_leaves_the_output_unchanged() {
     // W3C FromRDF tjs08 and tjs09 plus a trailing-token guard.
-    for lexical in ["bareword", "[{]", "null null"] {
+    for lexical in ["bareword", "[{]", "null null", " \t\n"] {
         let invalid = json_quad(lexical);
         let mut writer = JsonLdWriter::new(Vec::new(), options(256));
         assert!(
@@ -642,4 +642,48 @@ async fn a_malformed_i18n_datatype_never_reaches_the_sink() {
         ));
     }
     assert_eq!(writer.finish().await.unwrap(), b"[]");
+}
+
+#[tokio::test]
+async fn rejects_unpaired_surrogates_in_json_values_and_object_keys_before_writing() {
+    let mut writer = JsonLdWriter::new(Vec::new(), options(256));
+    for invalid in [
+        r#""\uD800""#,
+        r#"{"nested":["\uDC00"]}"#,
+        r#"{"\uDBFF":true}"#,
+    ] {
+        assert!(
+            matches!(
+                writer.write_quad(&json_quad(invalid)).await,
+                Err(EncodeError::InvalidJsonLiteral(_))
+            ),
+            "{invalid}"
+        );
+    }
+    let lexical = r#"{"\uD834\uDD1E":"\uD83D\uDE80"}"#;
+    writer.write_quad(&json_quad(lexical)).await.unwrap();
+    let bytes = writer.finish().await.unwrap();
+    let output = std::str::from_utf8(&bytes).unwrap();
+    assert_eq!(
+        output,
+        format!(r#"[{{"@id":"urn:s","urn:p":[{{"@type":"@json","@value":{lexical}}}]}}]"#)
+    );
+
+    let mut reader = JsonLdReader::new(
+        bytes.as_slice(),
+        ReadOptions {
+            form: InputForm::Streaming,
+            processing_mode: rdf_jsonld_codec::ProcessingMode::JsonLd1_1,
+            scope: iri("urn:read:scope"),
+            base: None,
+            max_bytes: 256,
+            max_quads: 1,
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        reader.next_quad().await.unwrap(),
+        Some(json_quad(r#"{"𝄞":"🚀"}"#)),
+    );
+    assert!(reader.next_quad().await.unwrap().is_none());
 }
