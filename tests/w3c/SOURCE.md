@@ -69,3 +69,11 @@ an explicit typed RDF JSON lexical form.
 
 Run the locked qualification with `cargo test --locked --test to_rdf`.
 The tests read local fixtures only.
+
+## FromRDF direction fixtures
+
+The `fromRdf/di05-*` and `fromRdf/di06-*` files retain their upstream bytes
+at the same pinned [W3C revision](https://github.com/w3c/json-ld-api/blob/fd4f7eb41f679fb73a54923143c473c3a1d06093/tests/fromRdf-manifest.jsonld).
+The writer tests independently parse the N-Quads and compare the expanded
+JSON values against the pinned expectations. These are two optional
+FromRDF cases. The ToRDF baseline remains unchanged.
