@@ -2,13 +2,15 @@ use std::io::{self, Write};
 
 use iri_rfc3987::Iri;
 use rdf_structural_model::{
-    BlankNodeId, DatasetItem, GraphName, Literal, LiteralFacets, Quad, Subject, Term, XSD_STRING,
+    BlankNodeId, DatasetItem, GraphName, LanguageTag, Literal, LiteralFacets, Quad, Subject, Term,
+    XSD_STRING,
 };
 use serde_json::value::RawValue;
 use tokio::io::{AsyncWrite, AsyncWriteExt};
 use xsd_datatypes::XsdNumericDatatype;
 
 const RDF_TYPE: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type";
+const I18N_DATATYPE: &str = "https://www.w3.org/ns/i18n#";
 const RDF_JSON: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#JSON";
 const XSD_BOOLEAN: &str = "http://www.w3.org/2001/XMLSchema#boolean";
 const XSD_INTEGER: &str = XsdNumericDatatype::Integer.iri();
@@ -27,6 +29,15 @@ pub struct WriteOptions {
     /// Convert supported XML Schema literals to native JSON values.
     /// False keeps typed lexical values, which is the JSON-LD default.
     pub use_native_types: bool,
+    /// Optional JSON-LD 1.1 direction projection. None preserves RDF datatypes.
+    pub rdf_direction: Option<RdfDirection>,
+}
+
+/// Direction encodings recognized by the streaming RDF-to-JSON-LD writer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RdfDirection {
+    /// Decode language and direction from the W3C i18n datatype IRI.
+    I18nDatatype,
 }
 
 /// Failure to encode or deliver JSON-LD output.
@@ -40,6 +51,8 @@ pub enum EncodeError {
     UnsupportedTerm,
     #[error("invalid rdf:JSON literal: {0}")]
     InvalidJsonLiteral(#[source] serde_json::Error),
+    #[error("invalid W3C i18n datatype")]
+    InvalidI18nDatatype,
     #[error("could not escape a JSON string: {0}")]
     Escaping(#[source] serde_json::Error),
     #[error("JSON-LD output I/O failed: {0}")]
@@ -232,14 +245,14 @@ impl Record {
                 self.raw(br#""@id":"#)?;
                 self.blank(id, &options.scope)?;
             }
-            Term::Literal(literal) => self.literal(literal, options.use_native_types)?,
+            Term::Literal(literal) => self.literal(literal, options)?,
             Term::Triple(_) => return Err(EncodeError::UnsupportedTerm),
             Term::Extension(never) => match *never {},
         }
         self.raw(b"}]")
     }
 
-    fn literal(&mut self, literal: &Literal, use_native_types: bool) -> Result<(), EncodeError> {
+    fn literal(&mut self, literal: &Literal, options: &WriteOptions) -> Result<(), EncodeError> {
         match literal.metadata().facets() {
             LiteralFacets::Language(tag) => {
                 self.raw(br#""@language":"#)?;
@@ -249,7 +262,7 @@ impl Record {
             LiteralFacets::Directional { .. } => return Err(EncodeError::UnsupportedTerm),
             LiteralFacets::None => {
                 let datatype = literal.metadata().datatype().as_str();
-                if use_native_types && self.native_literal(datatype, literal.lexical())? {
+                if options.use_native_types && self.native_literal(datatype, literal.lexical())? {
                     return Ok(());
                 }
                 if datatype == RDF_JSON {
@@ -262,7 +275,11 @@ impl Record {
                         .map_err(EncodeError::InvalidJsonLiteral)?;
                     return Ok(());
                 }
-                if datatype != XSD_STRING {
+                if options.rdf_direction == Some(RdfDirection::I18nDatatype)
+                    && let Some(fragment) = datatype.strip_prefix(I18N_DATATYPE)
+                {
+                    self.i18n_direction(fragment)?;
+                } else if datatype != XSD_STRING {
                     self.raw(br#""@type":"#)?;
                     self.string(datatype)?;
                     self.raw(b",")?;
@@ -271,6 +288,27 @@ impl Record {
         }
         self.raw(br#""@value":"#)?;
         self.string(literal.lexical())
+    }
+
+    fn i18n_direction(&mut self, fragment: &str) -> Result<(), EncodeError> {
+        if fragment.len() > self.max {
+            return Err(EncodeError::ItemLimit { limit: self.max });
+        }
+        let (language, direction) = fragment
+            .split_once('_')
+            .ok_or(EncodeError::InvalidI18nDatatype)?;
+        if !matches!(direction, "ltr" | "rtl") {
+            return Err(EncodeError::InvalidI18nDatatype);
+        }
+        if !language.is_empty() {
+            LanguageTag::try_new(language).map_err(|_| EncodeError::InvalidI18nDatatype)?;
+            self.raw(br#""@language":"#)?;
+            self.string(language)?;
+            self.raw(b",")?;
+        }
+        self.raw(br#""@direction":"#)?;
+        self.string(direction)?;
+        self.raw(b",")
     }
 
     fn native_literal(&mut self, datatype: &str, lexical: &str) -> Result<bool, EncodeError> {

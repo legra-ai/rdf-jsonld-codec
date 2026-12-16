@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use iri_rfc3987::Iri;
 use rdf_jsonld_codec::{
-    EncodeError, InputForm, JsonLdReader, JsonLdWriter, ReadOptions, WriteOptions,
+    EncodeError, InputForm, JsonLdReader, JsonLdWriter, RdfDirection, ReadOptions, WriteOptions,
 };
 use rdf_structural_model::{
     BlankNodeId, DatasetItem, GraphName, Literal, Quad, Subject, Term, Triple,
@@ -23,6 +23,7 @@ fn options(max_item_bytes: usize) -> WriteOptions {
         max_item_bytes,
         use_rdf_type: false,
         use_native_types: false,
+        rdf_direction: None,
     }
 }
 
@@ -564,5 +565,81 @@ async fn native_lexical_interpretation_obeys_the_byte_budget() {
         writer.write_quad(&oversized).await,
         Err(EncodeError::ItemLimit { limit: 64 })
     ));
+    assert_eq!(writer.finish().await.unwrap(), b"[]");
+}
+
+#[tokio::test]
+async fn projects_pinned_i18n_datatypes_without_global_graph_state() {
+    let cases: [(&[u8], &[u8]); 2] = [
+        (
+            include_bytes!("w3c/fromRdf/di05-in.nq"),
+            include_bytes!("w3c/fromRdf/di05-out.jsonld"),
+        ),
+        (
+            include_bytes!("w3c/fromRdf/di06-in.nq"),
+            include_bytes!("w3c/fromRdf/di06-out.jsonld"),
+        ),
+    ];
+    for (input, expected) in cases {
+        let quad = oxttl::NQuadsParser::new()
+            .for_slice(input)
+            .next()
+            .unwrap()
+            .unwrap();
+        let oxrdf::NamedOrBlankNode::NamedNode(subject) = quad.subject else {
+            panic!("named fixture subject")
+        };
+        let oxrdf::Term::Literal(object) = quad.object else {
+            panic!("literal fixture object")
+        };
+        let quad = Quad::new(
+            Triple::new(
+                Subject::Iri(iri(subject.as_str())),
+                iri(quad.predicate.as_str()),
+                Term::Literal(
+                    Literal::typed(object.value(), iri(object.datatype().as_str())).unwrap(),
+                ),
+            ),
+            GraphName::Default,
+        );
+        let mut direction = options(256);
+        direction.rdf_direction = Some(RdfDirection::I18nDatatype);
+        let mut writer = JsonLdWriter::new(Vec::new(), direction);
+        writer.write_quad(&quad).await.unwrap();
+        let actual: serde_json::Value =
+            serde_json::from_slice(&writer.finish().await.unwrap()).unwrap();
+        assert_eq!(
+            actual,
+            serde_json::from_slice::<serde_json::Value>(expected).unwrap()
+        );
+
+        let mut writer = JsonLdWriter::new(Vec::new(), options(256));
+        writer.write_quad(&quad).await.unwrap();
+        let actual: serde_json::Value =
+            serde_json::from_slice(&writer.finish().await.unwrap()).unwrap();
+        assert_eq!(
+            actual[0]["http://example.org/label"][0]["@type"],
+            object.datatype().as_str()
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_malformed_i18n_datatype_never_reaches_the_sink() {
+    let mut direction = options(256);
+    direction.rdf_direction = Some(RdfDirection::I18nDatatype);
+    let mut writer = JsonLdWriter::new(Vec::new(), direction);
+    for datatype in ["unexpected", "en_up", "1_rtl"] {
+        let literal = Literal::typed(
+            "bad",
+            iri(&format!("https://www.w3.org/ns/i18n#{datatype}")),
+        )
+        .unwrap();
+        let quad = Quad::new(triple(Term::Literal(literal)), GraphName::Default);
+        assert!(matches!(
+            writer.write_quad(&quad).await,
+            Err(EncodeError::InvalidI18nDatatype)
+        ));
+    }
     assert_eq!(writer.finish().await.unwrap(), b"[]");
 }
