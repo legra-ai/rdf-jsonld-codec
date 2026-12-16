@@ -12,8 +12,8 @@ use std::time::Duration;
 use iri_rfc3987::Iri;
 use rdf_jsonld_codec::{
     ContextCacheLimits, ContextLimits, ContextLoadError, ContextResolver, DecodeError,
-    DocumentLoader, DocumentRequest, InputForm, JsonLdReader, LoadRefusal, ProcessingMode,
-    ReadOptions, RemoteDocument, RequestProfile,
+    DocumentLoader, DocumentRequest, InputForm, JsonLdReader, JsonLiteralForm, LoadRefusal,
+    ProcessingMode, ReadOptions, RemoteDocument, RequestProfile,
 };
 use tokio::io::{AsyncRead, ReadBuf};
 use tokio::sync::{Notify, Semaphore};
@@ -33,6 +33,7 @@ fn options() -> ReadOptions {
         base: None,
         max_bytes: 64 * 1024,
         max_quads: 1024,
+        json_literals: JsonLiteralForm::Engine,
     }
 }
 

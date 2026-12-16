@@ -23,8 +23,8 @@ fails the qualification run.
 
 | Result | Cases |
 | --- | ---: |
-| Pass | 423 |
-| Unsupported option | 31 |
+| Pass | 446 |
+| Unsupported option | 8 |
 | Dataset mismatch | 5 |
 | Unexpected acceptance | 4 |
 | Unexpected syntax error | 3 |
@@ -57,10 +57,17 @@ The JSON-LD 1.1 i18n-datatype and compound-literal modes need the original
 direction even without a language, as in `tdi09` and `tdi11`. Postprocessing
 the default quads cannot reconstruct that information. Generalized RDF
 requires blank-node predicates, which the public quad and shared triple
-types cannot represent. For `useJCS`, the engine's JSON serializer orders
-object names by Rust string order, while JCS requires UTF-16 code-unit
-order. The quad output also does not distinguish a JSON native value from
-an explicit typed RDF JSON lexical form.
+types cannot represent.
+
+The harness maps `useJCS` to `JsonLiteralForm::Jcs`, and all 23 `tjs`
+cases pass. The engine already serializes `@json` values with sorted
+members and ECMAScript number formatting, so these fixtures pass in either
+form. They do not discriminate the two forms. The engine sorts member names by
+UTF-8 bytes, while RFC 8785 requires UTF-16 code units, and a reader
+regression test covers that difference. The quad output cannot tell an
+`@json` value from an explicit RDF JSON datatype IRI on a string, so `Jcs`
+also canonicalizes such a lexical form when it parses as one JSON value
+with finite numbers. That changes its spelling but not its JSON value.
 
 Run the locked qualification with `cargo test --locked --test to_rdf`.
 The tests read local fixtures only.

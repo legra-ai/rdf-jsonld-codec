@@ -4,7 +4,7 @@ use std::task::{Context, Poll};
 use std::time::Duration;
 
 use iri_rfc3987::Iri;
-use rdf_jsonld_codec::{DecodeError, InputForm, JsonLdReader, ReadOptions};
+use rdf_jsonld_codec::{DecodeError, InputForm, JsonLdReader, JsonLiteralForm, ReadOptions};
 use rdf_structural_model::{GraphName, Subject, Term};
 use tokio::io::{AsyncRead, AsyncWriteExt, ReadBuf, duplex};
 use tokio::time::timeout;
@@ -17,6 +17,7 @@ fn options(form: InputForm, max_bytes: usize, max_quads: usize) -> ReadOptions {
         base: None,
         max_bytes,
         max_quads,
+        json_literals: JsonLiteralForm::Engine,
     }
 }
 
@@ -232,4 +233,25 @@ async fn remote_context_requires_a_loader_on_the_tokio_parser() {
         reader.next_quad().await,
         Err(DecodeError::Stopped)
     ));
+}
+
+#[tokio::test]
+async fn canonicalizes_json_literals_with_jcs_on_request() {
+    // UTF-8 byte order puts U+FB01 before U+1F600; UTF-16 order (RFC 8785) does not.
+    let source = "{\"urn:p\":{\"@type\":\"@json\",\"@value\":{\"\u{fb01}\":1,\"\u{1f600}\":2}}}";
+    let mut lexical = Vec::new();
+    for form in [JsonLiteralForm::Engine, JsonLiteralForm::Jcs] {
+        let settings = ReadOptions {
+            json_literals: form,
+            ..options(InputForm::General, 512, 1)
+        };
+        let mut reader = JsonLdReader::new(source.as_bytes(), settings).unwrap();
+        let quad = reader.next_quad().await.unwrap().unwrap();
+        let Term::Literal(literal) = quad.triple().object() else {
+            panic!("expected a JSON literal")
+        };
+        lexical.push(literal.lexical().to_owned());
+    }
+    assert_eq!(lexical[0], "{\"\u{fb01}\":1,\"\u{1f600}\":2}");
+    assert_eq!(lexical[1], "{\"\u{1f600}\":2,\"\u{fb01}\":1}");
 }

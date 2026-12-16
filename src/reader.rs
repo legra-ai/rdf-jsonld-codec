@@ -11,6 +11,7 @@ use rdf_structural_model::{
 use tokio::io::AsyncRead;
 
 use crate::context::{ContextLoadError, ContextResolver, DocumentLoader, NoDocumentLoader};
+use crate::jcs::JsonLiteralForm;
 use crate::limit::{LimitReached, LimitedInput};
 use crate::worker::{ExpansionWorker, Step};
 
@@ -44,6 +45,8 @@ pub struct ReadOptions {
     pub max_bytes: usize,
     /// Maximum number of emitted quads, including duplicates.
     pub max_quads: usize,
+    /// Lexical form of RDF JSON literals. `Jcs` implements `useJCS`.
+    pub json_literals: JsonLiteralForm,
 }
 
 /// Failure to produce the next complete RDF quad.
@@ -76,6 +79,9 @@ pub enum DecodeError {
     #[error("the reader stopped after an earlier failure")]
     Stopped,
 }
+
+const RDF_JSON: oxrdf::NamedNodeRef<'static> =
+    oxrdf::NamedNodeRef::new_unchecked("http://www.w3.org/1999/02/22-rdf-syntax-ns#JSON");
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum State {
@@ -169,7 +175,7 @@ impl<R: AsyncRead + Unpin, L: DocumentLoader> JsonLdReader<R, L> {
                 limit: self.options.max_quads,
             });
         }
-        let quad = convert_quad(quad, &self.options.scope)?;
+        let quad = convert_quad(quad, &self.options)?;
         self.emitted += 1;
         self.state = State::Ready;
         Ok(Some(quad))
@@ -259,7 +265,8 @@ fn map_parse_error(error: JsonLdParseError) -> DecodeError {
     }
 }
 
-fn convert_quad(quad: oxrdf::Quad, scope: &Iri<String>) -> Result<Quad, DecodeError> {
+fn convert_quad(quad: oxrdf::Quad, options: &ReadOptions) -> Result<Quad, DecodeError> {
+    let scope = &options.scope;
     let graph = match quad.graph_name {
         oxrdf::GraphName::DefaultGraph => GraphName::Default,
         oxrdf::GraphName::NamedNode(node) => GraphName::Iri(iri(node)?),
@@ -280,7 +287,11 @@ fn convert_quad(quad: oxrdf::Quad, scope: &Iri<String>) -> Result<Quad, DecodeEr
                 let tag = LanguageTag::try_new(tag.to_owned()).map_err(|_| DecodeError::Model)?;
                 Literal::language_tagged(value.value(), tag)
             } else {
-                Literal::typed(value.value(), iri(value.datatype().into_owned())?)
+                let lexical = (value.datatype() == RDF_JSON)
+                    .then(|| options.json_literals.apply(value.value()))
+                    .flatten();
+                let lexical = lexical.as_deref().unwrap_or(value.value());
+                Literal::typed(lexical, iri(value.datatype().into_owned())?)
                     .map_err(|_| DecodeError::Model)?
             };
             Term::Literal(literal)

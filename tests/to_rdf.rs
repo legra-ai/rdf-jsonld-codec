@@ -10,8 +10,8 @@ use iri_rfc3987::Iri;
 use oxrdf::{BlankNode, Dataset, GraphName, Literal, NamedNode, NamedOrBlankNode, Quad, Term};
 use rdf_jsonld_codec::{
     ContextCacheLimits, ContextLimits, ContextResolver, DecodeError, DocumentLoader,
-    DocumentRequest, InputForm, JsonLdReader, LoadRefusal, ProcessingMode, ReadOptions,
-    RemoteDocument, RequestProfile,
+    DocumentRequest, InputForm, JsonLdReader, JsonLiteralForm, LoadRefusal, ProcessingMode,
+    ReadOptions, RemoteDocument, RequestProfile,
 };
 use rdf_structural_model as model;
 use serde_json::Value;
@@ -62,6 +62,7 @@ async fn qualify(
     let document = fixture(input);
     let mut reasons = Vec::new();
     let mut processing_mode = ProcessingMode::JsonLd1_1;
+    let mut json_literals = JsonLiteralForm::Engine;
     let mut base = format!("{manifest_base}{input}");
     if let Some(options) = entry.get("option") {
         for (name, value) in options.as_object().unwrap() {
@@ -79,7 +80,12 @@ async fn qualify(
                     Some("json-ld-1.0" | "json-ld-1.1")
                 )),
                 "normative" => assert!(value.is_boolean()),
-                "produceGeneralizedRdf" | "useJCS" => {
+                "useJCS" => {
+                    if value.as_bool().unwrap() {
+                        json_literals = JsonLiteralForm::Jcs;
+                    }
+                }
+                "produceGeneralizedRdf" => {
                     if value.as_bool().unwrap() {
                         reasons.push(name.as_str());
                     }
@@ -119,7 +125,7 @@ async fn qualify(
         "jld:PositiveSyntaxTest" => None,
         _ => panic!("unclassified manifest case type {case_type}"),
     };
-    let result = decode(&document, base, processing_mode, resolver).await;
+    let result = decode(&document, base, processing_mode, json_literals, resolver).await;
     match (result, expected) {
         (Err(DecodeError::RemoteContext(_)), _) => "unsupported-remote-context".into(),
         (Err(DecodeError::UnsupportedTerm), _) => "unsupported-rdf-term".into(),
@@ -185,6 +191,7 @@ async fn decode(
     bytes: &[u8],
     base: String,
     processing_mode: ProcessingMode,
+    json_literals: JsonLiteralForm,
     resolver: &ContextResolver<FixtureLoader>,
 ) -> Result<Dataset, DecodeError> {
     let options = ReadOptions {
@@ -194,6 +201,7 @@ async fn decode(
         base: Some(Iri::parse_owned(base).unwrap()),
         max_bytes: LIMIT,
         max_quads: LIMIT,
+        json_literals,
     };
     let mut reader = JsonLdReader::with_resolver(bytes, options, resolver.clone())?;
     let mut dataset = Dataset::new();
