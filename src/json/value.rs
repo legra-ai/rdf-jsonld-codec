@@ -1,8 +1,10 @@
 use std::collections::BTreeMap;
 
+use super::Key;
+
 /// A JSON object with members in UTF-8 key order; a repeated key keeps its
 /// last value.
-pub(crate) type JsonObject = BTreeMap<String, JsonValue>;
+pub(crate) type JsonObject = BTreeMap<Key, JsonValue>;
 
 /// One JSON value tree, used for bounded JSON-LD items and contexts.
 #[derive(Debug, Clone, PartialEq)]

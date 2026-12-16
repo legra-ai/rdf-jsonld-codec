@@ -6,7 +6,7 @@ use super::halt::{Expanded, Halt};
 use super::keyword::append;
 use super::object::Entries;
 use crate::error::JsonLdErrorCode as Code;
-use crate::json::{JsonObject, JsonValue};
+use crate::json::{JsonObject, JsonValue, Key};
 
 impl Expander<'_> {
     pub(super) fn property_entry(
@@ -23,8 +23,8 @@ impl Expander<'_> {
             == Some("@json")
         {
             JsonValue::Object(JsonObject::from([
-                ("@value".to_owned(), value.clone()),
-                ("@type".to_owned(), JsonValue::String("@json".into())),
+                (Key::from("@value"), value.clone()),
+                (Key::from("@type"), JsonValue::String("@json".into())),
             ]))
         } else if let (true, JsonValue::Object(map)) = (container.has(Container::LANGUAGE), value) {
             self.language_map(active, key, map)?
@@ -103,11 +103,11 @@ impl Expander<'_> {
                     }
                     return Err(Halt::code(Code::InvalidLanguageMapValue, key));
                 };
-                let mut value = JsonObject::from([("@value".to_owned(), item.clone())]);
+                let mut value = JsonObject::from([(Key::from("@value"), item.clone())]);
                 let none = language == "@none"
                     || active.expand_iri(language, false, true).as_deref() == Some("@none");
                 if !none {
-                    value.insert("@language".into(), JsonValue::String(language.clone()));
+                    value.insert("@language".into(), JsonValue::String(language.to_string()));
                 }
                 if let Some(direction) = direction {
                     value.insert(
@@ -190,10 +190,10 @@ impl Expander<'_> {
                 return Err(Halt::code(Code::InvalidValueObject, index_key));
             }
             let mut values = vec![reexpanded];
-            if let Some(existing) = object.remove(&property) {
+            if let Some(existing) = object.remove(property.as_str()) {
                 values.extend(existing.into_array());
             }
-            object.insert(property, JsonValue::Array(values));
+            object.insert(property.into(), JsonValue::Array(values));
         } else if container.has(Container::INDEX) && !object.contains_key("@index") && !none {
             object.insert("@index".into(), JsonValue::String(index.into()));
         } else if container.has(Container::ID) && !object.contains_key("@id") && !none {
@@ -214,7 +214,7 @@ impl Expander<'_> {
     pub(super) fn nested(&self, entries: &mut Entries<'_>, element: &JsonObject) -> Expanded<()> {
         let nests = std::mem::take(&mut entries.nests);
         for nest in nests {
-            let Some(values) = element.get(&nest) else {
+            let Some(values) = element.get(nest.as_str()) else {
                 continue;
             };
             if let Some(definition) = entries.active.term(&nest)
@@ -260,9 +260,10 @@ impl Expander<'_> {
                 let JsonValue::Object(nested) = value else {
                     return Err(Halt::code(Code::InvalidNestValue, nest));
                 };
-                if nested.keys().any(|key| {
-                    entries.active.expand_iri(key, false, true).as_deref() == Some("@value")
-                }) {
+                if nested
+                    .keys()
+                    .any(|key| entries.active.is_alias_of(key, "@value"))
+                {
                     return Err(Halt::code(Code::InvalidNestValue, nest));
                 }
                 self.entries(entries, nested)?;
@@ -284,7 +285,7 @@ fn is_graph_object(value: &JsonValue) -> bool {
 
 fn graph_object(value: JsonValue) -> JsonValue {
     JsonValue::Object(JsonObject::from([(
-        "@graph".to_owned(),
+        Key::from("@graph"),
         JsonValue::Array(value.into_array()),
     )]))
 }

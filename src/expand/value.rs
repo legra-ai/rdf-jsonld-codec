@@ -2,7 +2,7 @@
 
 use super::context::{ActiveContext, Mapping};
 use super::expander::Expander;
-use crate::json::{JsonObject, JsonValue};
+use crate::json::{JsonObject, JsonValue, Key};
 
 impl Expander<'_> {
     pub(crate) fn value(
@@ -20,7 +20,7 @@ impl Expander<'_> {
                 _ => {}
             }
         }
-        let mut result = JsonObject::from([("@value".to_owned(), value.clone())]);
+        let mut result = JsonObject::from([(Key::from("@value"), value.clone())]);
         match type_mapping {
             Some(kind) if !matches!(kind, "@id" | "@vocab" | "@none") => {
                 result.insert("@type".into(), JsonValue::String(kind.to_owned()));
@@ -55,7 +55,7 @@ impl Expander<'_> {
 
 fn id_object(iri: Option<String>) -> JsonValue {
     JsonValue::Object(JsonObject::from([(
-        "@id".to_owned(),
+        Key::from("@id"),
         iri.map_or(JsonValue::Null, JsonValue::String),
     )]))
 }

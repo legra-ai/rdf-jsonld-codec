@@ -1,5 +1,6 @@
 //! Expansion of a map element (Expansion algorithm steps 7 to 20).
 
+use std::borrow::Cow;
 use std::collections::BTreeSet;
 
 use iri_rfc3987::Iri;
@@ -31,12 +32,12 @@ impl Expander<'_> {
         base_url: Option<&Iri<String>>,
         from_map: bool,
     ) -> Expanded<JsonValue> {
-        let mut current = active.clone();
+        let mut current = Cow::Borrowed(active);
         if let Some(previous) = &active.previous
             && !from_map
             && !Self::keeps_scope(active, element)
         {
-            current = (**previous).clone();
+            current = Cow::Borrowed(&**previous);
         }
         if let Some(definition) = property.and_then(|name| active.term(name))
             && let Some(context) = &definition.context
@@ -45,20 +46,26 @@ impl Expander<'_> {
                 override_protected: true,
                 ..ProcessFlags::DEFAULT
             };
-            current =
-                self.contexts
-                    .process(&current, context, definition.base_url.as_ref(), flags)?;
+            current = Cow::Owned(self.contexts.process(
+                &current,
+                context,
+                definition.base_url.as_ref(),
+                flags,
+            )?);
         }
         if let Some(context) = element.get("@context") {
-            current = self
-                .contexts
-                .process(&current, context, base_url, ProcessFlags::DEFAULT)?;
+            current = Cow::Owned(self.contexts.process(
+                &current,
+                context,
+                base_url,
+                ProcessFlags::DEFAULT,
+            )?);
         }
         let type_scoped = current.clone();
         let mut input_type = None;
         let mut first_type = true;
         for (key, value) in element {
-            if type_scoped.expand_iri(key, false, true).as_deref() != Some("@type") {
+            if !type_scoped.is_alias_of(key, "@type") {
                 continue;
             }
             // bounded: the type names of one bounded map entry.
@@ -72,12 +79,12 @@ impl Expander<'_> {
                         propagate: false,
                         ..ProcessFlags::DEFAULT
                     };
-                    current = self.contexts.process(
+                    current = Cow::Owned(self.contexts.process(
                         &current,
                         context,
                         definition.base_url.as_ref(),
                         flags,
-                    )?;
+                    )?);
                 }
             }
             if first_type {
@@ -105,9 +112,7 @@ impl Expander<'_> {
     }
 
     fn keeps_scope(active: &ActiveContext, element: &JsonObject) -> bool {
-        let expands_to = |key: &str, keyword: &str| {
-            active.expand_iri(key, false, true).as_deref() == Some(keyword)
-        };
+        let expands_to = |key: &str, keyword: &str| active.is_alias_of(key, keyword);
         element.keys().any(|key| expands_to(key, "@value"))
             || (element.len() == 1 && element.keys().all(|key| expands_to(key, "@id")))
     }

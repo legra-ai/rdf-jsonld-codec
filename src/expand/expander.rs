@@ -5,7 +5,7 @@ use iri_rfc3987::Iri;
 use super::context::{ActiveContext, Container, ContextProcessor, ProcessFlags};
 use super::halt::{Expanded, Halt};
 use crate::error::JsonLdErrorCode as Code;
-use crate::json::JsonValue;
+use crate::json::{JsonValue, Key};
 
 /// Expands elements against active contexts and loaded remote documents.
 #[derive(Clone, Copy)]
@@ -90,5 +90,5 @@ impl Expander<'_> {
 }
 
 pub(crate) fn list_object(items: Vec<JsonValue>) -> JsonValue {
-    JsonValue::Object([("@list".to_owned(), JsonValue::Array(items))].into())
+    JsonValue::Object([(Key::from("@list"), JsonValue::Array(items))].into())
 }

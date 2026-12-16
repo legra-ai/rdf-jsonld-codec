@@ -5,7 +5,7 @@ use std::sync::Arc;
 use iri_rfc3987::Iri;
 
 use super::define::DefineScope;
-use super::{ActiveContext, Direction, RemoteStore};
+use super::{ActiveContext, ContextMemo, Direction, RemoteStore};
 use crate::error::JsonLdErrorCode as Code;
 use crate::expand::halt::{Expanded, Halt, LimitKind};
 use crate::expand::iri::{is_absolute, is_blank, resolve, resolve_absolute};
@@ -32,6 +32,7 @@ impl ProcessFlags {
 #[derive(Clone, Copy)]
 pub(crate) struct ContextProcessor<'a> {
     pub(crate) store: &'a RemoteStore,
+    pub(crate) memo: &'a ContextMemo,
     pub(crate) limits: &'a ReadLimits,
 }
 
@@ -43,7 +44,15 @@ impl ContextProcessor<'_> {
         base_url: Option<&Iri<String>>,
         flags: ProcessFlags,
     ) -> Expanded<ActiveContext> {
-        self.process_with(active, local, base_url, &mut Vec::new(), flags)
+        let memoizable = flags.propagate && flags.validate_scoped && !flags.override_protected;
+        if memoizable && let Some(output) = self.memo.get(active, local, base_url) {
+            return Ok(output);
+        }
+        let output = self.process_with(active, local, base_url, &mut Vec::new(), flags)?;
+        if memoizable {
+            self.memo.put(active, local, base_url, &output);
+        }
+        Ok(output)
     }
 
     pub(crate) fn process_with(

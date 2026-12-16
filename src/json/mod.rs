@@ -2,6 +2,7 @@
 
 mod error;
 mod event;
+mod key;
 mod lexer;
 mod scan;
 mod serialize;
@@ -10,6 +11,7 @@ mod value;
 
 pub use error::{JsonSyntaxError, JsonSyntaxReason};
 pub(crate) use event::JsonEvent;
+pub(crate) use key::Key;
 pub(crate) use lexer::{JsonLexer, LexerLimits, Step};
 pub(crate) use serialize::MemberOrder;
 pub(crate) use tree::{KeyOrder, TreeBuilder, TreeError, TreeLimits};

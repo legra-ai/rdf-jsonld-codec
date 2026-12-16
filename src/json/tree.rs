@@ -141,7 +141,7 @@ impl TreeBuilder {
             }
             Some(Frame::Object(object, pending, _)) => {
                 if let Some(key) = pending.take() {
-                    object.insert(key, value);
+                    object.insert(key.into(), value);
                 }
                 None
             }

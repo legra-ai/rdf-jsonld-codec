@@ -1,16 +1,13 @@
 //! A pull walker that turns one expanded item into statements on demand.
 
 use std::collections::VecDeque;
+use std::sync::Arc;
 
-use iri_rfc3987::Iri;
-
-use super::blank::{BlankNodeTable, BlankTableFull};
+use super::blank::BlankTableFull;
+use super::identities::Identities;
 use super::literal::{Converted, LiteralPolicy};
 use super::{Node, ObjectTerm, Statement};
-use crate::expand::iri::is_blank;
 use crate::json::{JsonObject, JsonValue};
-
-const RDF: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#";
 
 /// A graph position; `Invalid` suppresses every statement in that graph.
 #[derive(Debug, Clone)]
@@ -46,11 +43,11 @@ pub(crate) struct RdfWalker {
     tasks: Vec<Task>,
     // bounded: one task step emits at most three statements.
     ready: VecDeque<Statement>,
-    policy: LiteralPolicy,
+    policy: Arc<LiteralPolicy>,
 }
 
 impl RdfWalker {
-    pub(crate) fn new(item: JsonValue, policy: LiteralPolicy) -> Self {
+    pub(crate) fn new(item: JsonValue, policy: Arc<LiteralPolicy>) -> Self {
         let tasks = item
             .into_array()
             .into_iter()
@@ -67,7 +64,7 @@ impl RdfWalker {
     /// The next statement of this item, or `None` once it is exhausted.
     pub(crate) fn next(
         &mut self,
-        blanks: &mut BlankNodeTable,
+        ids: &mut Identities,
     ) -> Result<Option<Statement>, BlankTableFull> {
         loop {
             if let Some(statement) = self.ready.pop_front() {
@@ -76,18 +73,18 @@ impl RdfWalker {
             let Some(task) = self.tasks.pop() else {
                 return Ok(None);
             };
-            self.step(task, blanks)?;
+            self.step(task, ids)?;
         }
     }
 
-    fn step(&mut self, task: Task, blanks: &mut BlankNodeTable) -> Result<(), BlankTableFull> {
+    fn step(&mut self, task: Task, ids: &mut Identities) -> Result<(), BlankTableFull> {
         match task {
-            Task::Member(JsonValue::Object(object), graph) => {
-                let subject = Self::identify(object.get("@id"), blanks)?;
+            Task::Member(JsonValue::Object(mut object), graph) => {
+                let subject = Self::identify(object.remove("@id"), ids)?;
                 self.tasks.push(Task::Body(object, subject, graph));
             }
             Task::Member(..) => {}
-            Task::Body(object, subject, graph) => self.body(object, subject, graph, blanks)?,
+            Task::Body(object, subject, graph) => self.body(object, subject, graph, ids)?,
             Task::Edges {
                 subject,
                 predicate,
@@ -98,14 +95,19 @@ impl RdfWalker {
                 let Some(value) = values.next() else {
                     return Ok(());
                 };
-                self.tasks.push(Task::Edges {
+                // The last value takes the edge itself; earlier ones leave a
+                // copy behind for the values that follow.
+                let resume = (values.len() > 0).then(|| Task::Edges {
                     subject: subject.clone(),
                     predicate: predicate.clone(),
                     values,
                     graph: graph.clone(),
                     reverse,
                 });
-                let object = self.object_term(value, &graph, blanks)?;
+                if let Some(resume) = resume {
+                    self.tasks.push(resume);
+                }
+                let object = self.object_term(value, &graph, ids)?;
                 if reverse {
                     let source = match object {
                         Some(ObjectTerm::Node(node)) => Some(node),
@@ -118,16 +120,21 @@ impl RdfWalker {
             }
             Task::List(cell, mut items, graph) => {
                 if let Some(item) = items.next() {
-                    let first = self.object_term(item, &graph, blanks)?;
+                    let first = self.object_term(item, &graph, ids)?;
                     let rest = if items.len() > 0 {
-                        Node::Blank(blanks.fresh())
+                        Node::Blank(ids.blanks.fresh())
                     } else {
-                        rdf("nil")
+                        self.policy.vocabulary.nil.clone()
                     };
-                    self.emit(Some(cell.clone()), Some(rdf("first")), first, &graph);
+                    self.emit(
+                        Some(cell.clone()),
+                        Some(self.policy.vocabulary.first.clone()),
+                        first,
+                        &graph,
+                    );
                     self.emit(
                         Some(cell),
-                        Some(rdf("rest")),
+                        Some(self.policy.vocabulary.rest.clone()),
                         Some(ObjectTerm::Node(rest.clone())),
                         &graph,
                     );
@@ -147,19 +154,21 @@ impl RdfWalker {
         mut object: JsonObject,
         subject: Reference,
         graph: Graph,
-        blanks: &mut BlankNodeTable,
+        ids: &mut Identities,
     ) -> Result<(), BlankTableFull> {
         if let Some(types) = object.remove("@type") {
-            let values: Vec<JsonValue> = types
-                .into_array()
-                .into_iter()
-                .map(|kind| JsonValue::Object(JsonObject::from([("@id".to_owned(), kind)])))
-                .collect();
-            self.edges(subject.clone(), Some(rdf("type")), values, &graph, false);
+            let predicate = Some(self.policy.vocabulary.kind.clone());
+            self.edges(
+                subject.clone(),
+                predicate,
+                types.into_array(),
+                &graph,
+                false,
+            );
         }
         if let Some(JsonValue::Object(reverse)) = object.remove("@reverse") {
             for (key, values) in reverse {
-                let predicate = Self::identify_term(&key, blanks)?;
+                let predicate = ids.predicate(&key)?;
                 self.edges(
                     subject.clone(),
                     predicate,
@@ -187,7 +196,7 @@ impl RdfWalker {
             if key.starts_with('@') {
                 continue;
             }
-            let predicate = Self::identify_term(&key, blanks)?;
+            let predicate = ids.predicate(&key)?;
             self.edges(
                 subject.clone(),
                 predicate,
@@ -220,13 +229,18 @@ impl RdfWalker {
         &mut self,
         value: JsonValue,
         graph: &Graph,
-        blanks: &mut BlankNodeTable,
+        ids: &mut Identities,
     ) -> Result<Option<ObjectTerm>, BlankTableFull> {
-        let JsonValue::Object(mut object) = value else {
-            return Ok(None);
+        let mut object = match value {
+            JsonValue::Object(object) => object,
+            // A type value: an IRI or blank node reference.
+            JsonValue::String(text) => {
+                return Ok(ids.owned_node(text)?.map(ObjectTerm::Node));
+            }
+            _ => return Ok(None),
         };
         if object.contains_key("@value") {
-            return Ok(match self.policy.convert(&object) {
+            return Ok(match self.policy.convert(object) {
                 Converted::Literal(literal) => Some(ObjectTerm::Literal(literal)),
                 Converted::Skip => None,
                 Converted::Compound {
@@ -234,28 +248,28 @@ impl RdfWalker {
                     language,
                     direction,
                 } => {
-                    let node = Node::Blank(blanks.fresh());
+                    let node = Node::Blank(ids.blanks.fresh());
                     let string = |text: String| {
                         ObjectTerm::Literal(rdf_structural_model::Literal::string(text))
                     };
                     let subject = Some(node.clone());
                     self.emit(
                         subject.clone(),
-                        Some(rdf("value")),
+                        Some(self.policy.vocabulary.value.clone()),
                         Some(string(lexical)),
                         graph,
                     );
                     if let Some(language) = language {
                         self.emit(
                             subject.clone(),
-                            Some(rdf("language")),
+                            Some(self.policy.vocabulary.language.clone()),
                             Some(string(language)),
                             graph,
                         );
                     }
                     self.emit(
                         subject,
-                        Some(rdf("direction")),
+                        Some(self.policy.vocabulary.direction.clone()),
                         Some(string(direction)),
                         graph,
                     );
@@ -266,35 +280,25 @@ impl RdfWalker {
         if let Some(list) = object.remove("@list") {
             let items = list.into_array();
             if items.is_empty() {
-                return Ok(Some(ObjectTerm::Node(rdf("nil"))));
+                return Ok(Some(ObjectTerm::Node(self.policy.vocabulary.nil.clone())));
             }
-            let head = Node::Blank(blanks.fresh());
+            let head = Node::Blank(ids.blanks.fresh());
             self.tasks
                 .push(Task::List(head.clone(), items.into_iter(), graph.clone()));
             return Ok(Some(ObjectTerm::Node(head)));
         }
-        let subject = Self::identify(object.get("@id"), blanks)?;
+        let subject = Self::identify(object.remove("@id"), ids)?;
         self.tasks
             .push(Task::Body(object, subject.clone(), graph.clone()));
         Ok(subject.map(ObjectTerm::Node))
     }
 
-    fn identify(
-        id: Option<&JsonValue>,
-        blanks: &mut BlankNodeTable,
-    ) -> Result<Reference, BlankTableFull> {
+    fn identify(id: Option<JsonValue>, ids: &mut Identities) -> Result<Reference, BlankTableFull> {
         match id {
-            Some(JsonValue::String(text)) => Self::identify_term(text, blanks),
+            Some(JsonValue::String(text)) => ids.owned_node(text),
             Some(_) => Ok(None),
-            None => Ok(Some(Node::Blank(blanks.fresh()))),
+            None => Ok(Some(Node::Blank(ids.blanks.fresh()))),
         }
-    }
-
-    fn identify_term(text: &str, blanks: &mut BlankNodeTable) -> Result<Reference, BlankTableFull> {
-        if is_blank(text) {
-            return Ok(Some(Node::Blank(blanks.labelled(text)?)));
-        }
-        Ok(Iri::parse_owned(text.to_owned()).ok().map(Node::Iri))
     }
 
     fn emit(
@@ -318,8 +322,4 @@ impl RdfWalker {
             });
         }
     }
-}
-
-fn rdf(local: &str) -> Node {
-    Node::Iri(Iri::parse_owned(format!("{RDF}{local}")).expect("RDF vocabulary IRIs are valid"))
 }

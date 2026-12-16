@@ -5,7 +5,7 @@ use super::halt::{Expanded, Halt};
 use super::object::Entries;
 use crate::error::JsonLdErrorCode as Code;
 use crate::expand::iri::is_keyword;
-use crate::json::{JsonObject, JsonValue};
+use crate::json::{JsonObject, JsonValue, Key};
 
 impl Expander<'_> {
     pub(super) fn entries(&self, entries: &mut Entries<'_>, element: &JsonObject) -> Expanded<()> {
@@ -13,7 +13,7 @@ impl Expander<'_> {
             if key == "@context" {
                 continue;
             }
-            let Some(expanded) = entries.active.expand_iri(key, false, true) else {
+            let Some(expanded) = entries.active.expand_iri_borrowed(key, false, true) else {
                 continue;
             };
             if is_keyword(&expanded) {
@@ -121,7 +121,7 @@ impl Expander<'_> {
             _ => return Ok(()),
         };
         if expanded != JsonValue::Null {
-            entries.result.insert(keyword.to_owned(), expanded);
+            entries.result.insert(Key::new(keyword), expanded);
         }
         Ok(())
     }
@@ -239,7 +239,7 @@ impl Expander<'_> {
 /// Append values to a property, always keeping an array.
 pub(super) fn append(object: &mut JsonObject, property: &str, values: JsonValue) {
     let slot = object
-        .entry(property.to_owned())
+        .entry(Key::new(property))
         .or_insert_with(|| JsonValue::Array(Vec::new()));
     if !matches!(slot, JsonValue::Array(_)) {
         *slot = JsonValue::Array(vec![std::mem::replace(slot, JsonValue::Null)]);

@@ -104,6 +104,27 @@ manifest option enabled. All 468 pass.
 
 Full W3C suite qualification, compaction, flattening, and additional RDF conversion modes remain ahead.
 
+## Performance
+
+`cargo bench --bench codec` compares the native reader and writer with
+oxjsonld 0.2.8, a comparison-only dev-dependency, on generated person records
+(11 quads each, 20,000 records). Both engines run on one Tokio current-thread
+runtime; each figure is the best of nine interleaved runs. Peak heap is
+measured above the input and decoded quads, with a counting allocator.
+
+| Workload | Engine | Time | Quads/s | Peak heap | Allocations/quad |
+| --- | --- | ---: | ---: | ---: | ---: |
+| `@context` + `@graph`, streaming form, 5.3 MB | native | 158 ms | 1.39 M | 46.7 KiB | 12.3 |
+| | oxjsonld, streaming profile | 124 ms | 1.77 M | 18.1 KiB | 8.4 |
+| Array of nodes, each with its own `@context`, 9.3 MB | native | 184 ms | 1.19 M | 47.7 KiB | 14.5 |
+| | oxjsonld | 265 ms | 0.83 M | 27.9 KiB | 19.5 |
+| Writer, 220,000 quads | native | 12 ms | 18.1 M | 0.4 KiB | 0.0 |
+| | oxjsonld | 76 ms | 2.9 M | 1.2 KiB | 3.9 |
+
+Measured on an Apple Silicon laptop. Without its streaming profile, oxjsonld
+buffers the whole `@graph` document (188 MB peak heap for the first workload);
+the native reader streams `@graph` members in the streaming input form.
+
 ## Standards and conformance targets
 
 Support [JSON-LD 1.1 syntax](https://www.w3.org/TR/json-ld11/), its [Processing Algorithms and API](https://www.w3.org/TR/json-ld11-api/) including expansion, compaction, flattening and conversion to and from RDF, and [JSON-LD 1.2](https://www.w3.org/TR/json-ld12/) with its applicable processing and RDF conversion specifications. Remote context loading is caller controlled.

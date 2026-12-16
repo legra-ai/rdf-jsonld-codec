@@ -8,7 +8,7 @@ use tokio::io::AsyncRead;
 use super::input::EventSource;
 use super::unit::{Outcome, Unit};
 use super::{DecodeError, InputForm, ResourceLimit};
-use crate::expand::context::{ActiveContext, ContextProcessor, RemoteStore};
+use crate::expand::context::{ActiveContext, ContextMemo, ContextProcessor, RemoteStore};
 use crate::expand::{Expander, Halt, LimitKind};
 use crate::json::{JsonEvent, KeyOrder, TreeBuilder, TreeError, TreeLimits};
 use crate::limits::ReadLimits;
@@ -37,6 +37,7 @@ pub(super) struct Document {
     base: Option<Iri<String>>,
     pub(super) active: Arc<ActiveContext>,
     pub(super) store: RemoteStore,
+    memo: ContextMemo,
 }
 
 /// A unit ready to expand, or the end of the document.
@@ -54,6 +55,7 @@ impl Document {
             base: active.base.clone(),
             active: Arc::new(active),
             store: RemoteStore::default(),
+            memo: ContextMemo::default(),
         }
     }
 
@@ -62,6 +64,7 @@ impl Document {
         let expander = Expander {
             contexts: ContextProcessor {
                 store: &self.store,
+                memo: &self.memo,
                 limits: &self.limits,
             },
         };

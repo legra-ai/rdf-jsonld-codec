@@ -14,6 +14,21 @@ pub(super) enum Scan<T> {
 
 /// Scan a string token whose opening quote is `window[0]`.
 pub(super) fn string(window: &[u8], complete: bool) -> Scan<String> {
+    // Fast path: a string without escapes is validated and copied once.
+    let body = &window[1..];
+    match body
+        .iter()
+        .position(|&byte| matches!(byte, b'"' | b'\\' | 0..=0x1f))
+    {
+        Some(end) if body[end] == b'"' => {
+            return match std::str::from_utf8(&body[..end]) {
+                Ok(text) => Scan::Done(text.to_owned(), end + 2),
+                Err(_) => Scan::Invalid(JsonSyntaxReason::InvalidUtf8, 1),
+            };
+        }
+        None if !complete => return Scan::Incomplete,
+        _ => {}
+    }
     let mut decoded = Vec::new();
     let mut index = 1;
     loop {

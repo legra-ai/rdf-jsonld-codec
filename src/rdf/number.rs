@@ -16,6 +16,10 @@ pub(crate) fn canonical_integer(value: f64) -> String {
     if value == 0.0 {
         return "0".into();
     }
+    // Every integral double below 2^63 in magnitude is an exact i64.
+    if value.abs() < 9.223_372_036_854_775e18 {
+        return (value as i64).to_string();
+    }
     format!("{value:.0}")
 }
 

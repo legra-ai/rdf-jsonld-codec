@@ -1,5 +1,7 @@
 //! The public Tokio pull reader.
 
+use std::sync::Arc;
+
 use rdf_structural_model::{GeneralizedQuad, Quad};
 use tokio::io::AsyncRead;
 
@@ -15,7 +17,7 @@ use crate::expand::Halt;
 use crate::expand::context::{ActiveContext, RemoteDocumentBody};
 use crate::json::{JsonValue, LexerLimits};
 use crate::limit::LimitedInput;
-use crate::rdf::{BlankNodeTable, LiteralPolicy, RdfWalker, Statement};
+use crate::rdf::{BlankNodeTable, Identities, LiteralPolicy, RdfWalker, Statement};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum State {
@@ -36,10 +38,10 @@ pub struct JsonLdReader<R: AsyncRead + Unpin, L = NoDocumentLoader> {
     source: EventSource<R>,
     document: Document,
     resolver: Option<ContextResolver<L>>,
-    blanks: BlankNodeTable,
+    identities: Identities,
     walker: Option<RdfWalker>,
     pending: Option<Unit>,
-    policy: LiteralPolicy,
+    policy: Arc<LiteralPolicy>,
     options: ReadOptions,
     loads: usize,
     emitted: usize,
@@ -95,13 +97,16 @@ impl<R: AsyncRead + Unpin, L: DocumentLoader> JsonLdReader<R, L> {
             source: EventSource::new(LimitedInput::new(input, options.max_bytes), lexer),
             document: Document::new(options.form, options.limits, active),
             resolver,
-            blanks: BlankNodeTable::new(options.scope.clone(), options.limits.max_blank_nodes),
+            identities: Identities::new(BlankNodeTable::new(
+                options.scope.clone(),
+                options.limits.max_blank_nodes,
+            )),
             walker: None,
             pending,
-            policy: LiteralPolicy {
-                rdf_direction: options.rdf_direction,
-                json: options.json_literals,
-            },
+            policy: Arc::new(LiteralPolicy::new(
+                options.rdf_direction,
+                options.json_literals,
+            )),
             options,
             loads: 0,
             emitted: 0,
@@ -171,7 +176,7 @@ impl<R: AsyncRead + Unpin, L: DocumentLoader> JsonLdReader<R, L> {
     async fn advance(&mut self) -> Result<Option<Statement>, DecodeError> {
         loop {
             if let Some(walker) = &mut self.walker {
-                let next = walker.next(&mut self.blanks).map_err(|_| {
+                let next = walker.next(&mut self.identities).map_err(|_| {
                     DecodeError::ResourceLimit(ResourceLimit::BlankNodes {
                         limit: self.options.limits.max_blank_nodes,
                     })
@@ -194,7 +199,7 @@ impl<R: AsyncRead + Unpin, L: DocumentLoader> JsonLdReader<R, L> {
             match self.document.run(&unit) {
                 Ok(Outcome::Context(active)) => self.document.active = active,
                 Ok(Outcome::Expanded(expanded)) => {
-                    self.walker = Some(RdfWalker::new(expanded, self.policy));
+                    self.walker = Some(RdfWalker::new(expanded, Arc::clone(&self.policy)));
                 }
                 Err(Halt::Error(error)) => return Err(DecodeError::Syntax(error)),
                 Err(Halt::Limit(kind)) => return Err(limit_error(kind, &self.options.limits)),
