@@ -75,7 +75,9 @@ properties independently of how the writer groups expanded nodes.
 
 The [pinned W3C ToRDF qualification](tests/w3c/SOURCE.md) runs all 468 cases
 through the public reader. It records 406 passes, 47 unsupported cases,
-and 15 failures.
+and 15 failures. A separate [offline loader diagnostic](docs/remote-context-loader.md)
+isolates the published backend's synchronous loader and records which pinned
+cases resolve when its inputs are supplied.
 
 Full W3C suite qualification, caller-supplied remote context resolution,
 compaction, flattening, and additional RDF conversion modes remain ahead.
