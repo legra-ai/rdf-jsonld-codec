@@ -1,4 +1,4 @@
-//! Pinned W3C coverage for the streaming writer's flat literal projection.
+//! Pinned W3C coverage for the streaming writer's bounded node and graph projections.
 
 use std::{collections::BTreeSet, path::Path};
 
@@ -9,9 +9,9 @@ use serde_json::Value;
 
 const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/w3c");
 const SELECTED: &[&str] = &[
-    "#t0002", "#t0018", "#t0024", "#t0025", "#t0027", "#t0028", "#tdi01", "#tdi02", "#tdi05",
-    "#tdi06", "#tjs01", "#tjs02", "#tjs03", "#tjs04", "#tjs05", "#tjs06", "#tjs07", "#tjs08",
-    "#tjs09", "#tjs10", "#tjs11",
+    "#t0001", "#t0002", "#t0007", "#t0018", "#t0019", "#t0023", "#t0024", "#t0025", "#t0026",
+    "#t0027", "#t0028", "#tdi01", "#tdi02", "#tdi05", "#tdi06", "#tjs01", "#tjs02", "#tjs03",
+    "#tjs04", "#tjs05", "#tjs06", "#tjs07", "#tjs08", "#tjs09", "#tjs10", "#tjs11",
 ];
 
 fn iri(text: &str) -> Iri<String> {
@@ -41,6 +41,7 @@ fn configuration(entry: &Value) -> WriteOptions {
         for (name, value) in option.as_object().unwrap() {
             match name.as_str() {
                 "useNativeTypes" => options.use_native_types = value.as_bool().unwrap(),
+                "useRdfType" => options.use_rdf_type = value.as_bool().unwrap(),
                 "rdfDirection" => {
                     assert_eq!(value, "i18n-datatype");
                     options.rdf_direction = Some(RdfDirection::I18nDatatype);
@@ -62,54 +63,87 @@ async fn write_projection(entry: &Value) -> Result<Value, EncodeError> {
         let oxrdf::NamedOrBlankNode::NamedNode(subject) = quad.subject else {
             panic!("projection fixture must have an IRI subject");
         };
-        assert_eq!(quad.graph_name, oxrdf::GraphName::DefaultGraph);
-        let oxrdf::Term::Literal(value) = quad.object else {
-            panic!("projection fixture must have a literal object");
+        let graph = match quad.graph_name {
+            oxrdf::GraphName::DefaultGraph => GraphName::Default,
+            oxrdf::GraphName::NamedNode(graph) => GraphName::Iri(iri(graph.as_str())),
+            _ => panic!("projection fixture graph must be the default graph or have an IRI"),
         };
-        assert!(value.direction().is_none());
-        let value = if let Some(tag) = value.language() {
-            Literal::language_tagged(value.value(), LanguageTag::try_new(tag.to_owned()).unwrap())
-        } else {
-            Literal::typed(value.value(), iri(value.datatype().as_str())).unwrap()
+        let object = match quad.object {
+            oxrdf::Term::NamedNode(node) => Term::Iri(iri(node.as_str())),
+            oxrdf::Term::Literal(value) => {
+                assert!(value.direction().is_none());
+                let value = if let Some(tag) = value.language() {
+                    Literal::language_tagged(
+                        value.value(),
+                        LanguageTag::try_new(tag.to_owned()).unwrap(),
+                    )
+                } else {
+                    Literal::typed(value.value(), iri(value.datatype().as_str())).unwrap()
+                };
+                Term::Literal(value)
+            }
+            _ => panic!("projection fixture object must be an IRI or a literal"),
         };
         writer
             .write_quad(&Quad::new(
                 Triple::new(
                     Subject::Iri(iri(subject.as_str())),
                     iri(quad.predicate.as_str()),
-                    Term::Literal(value),
+                    object,
                 ),
-                GraphName::Default,
+                graph,
             ))
             .await?;
     }
     Ok(serde_json::from_slice(&writer.finish().await?).unwrap())
 }
 
-type Projection = (String, String, String);
+type Projection = (Option<String>, String, String, String);
 
-fn literal_projection(document: &Value) -> Vec<Projection> {
+fn projection(document: &Value) -> Vec<Projection> {
     let mut records = Vec::new();
-    for node in document.as_array().unwrap() {
-        let id = node["@id"].as_str().unwrap();
-        assert!(node.as_object().unwrap().len() > 1);
-        for (predicate, values) in node.as_object().unwrap() {
-            if predicate == "@id" {
-                continue;
-            }
-            assert!(!predicate.starts_with('@'));
-            for value in values.as_array().unwrap() {
-                assert!(value.get("@value").is_some());
-                records.push((id.to_owned(), predicate.to_owned(), value.to_string()));
-            }
-        }
-    }
+    project_nodes(document, None, &mut records);
     records.sort_unstable();
     records
 }
 
+fn project_nodes(nodes: &Value, graph: Option<&str>, records: &mut Vec<Projection>) {
+    for node in nodes.as_array().unwrap() {
+        let id = node["@id"].as_str().unwrap();
+        assert!(node.as_object().unwrap().len() > 1);
+        for (predicate, values) in node.as_object().unwrap() {
+            match predicate.as_str() {
+                "@id" => continue,
+                "@graph" => {
+                    assert!(graph.is_none());
+                    assert!(!values.as_array().unwrap().is_empty());
+                    project_nodes(values, Some(id), records);
+                    continue;
+                }
+                "@type" => {}
+                predicate => assert!(!predicate.starts_with('@')),
+            }
+            for value in values.as_array().unwrap() {
+                if predicate == "@type" {
+                    assert!(value.is_string());
+                } else if let Some(list) = value.get("@list") {
+                    assert!(list.as_array().unwrap().is_empty());
+                } else {
+                    assert!(value.get("@value").is_some() || value["@id"].is_string());
+                }
+                records.push((
+                    graph.map(str::to_owned),
+                    id.to_owned(),
+                    predicate.to_owned(),
+                    value.to_string(),
+                ));
+            }
+        }
+    }
+}
+
 #[tokio::test]
-async fn qualifies_pinned_flat_literal_projections() {
+async fn qualifies_pinned_bounded_projections() {
     let manifest: Value =
         serde_json::from_str(include_str!("w3c/fromRdf-manifest.jsonld")).unwrap();
     let entries = manifest["sequence"].as_array().unwrap();
@@ -130,19 +164,19 @@ async fn qualifies_pinned_flat_literal_projections() {
                 .iter()
                 .any(|kind| kind == "jld:FromRDFTest")
         );
-        let projection = write_projection(entry).await;
+        let written = write_projection(entry).await;
         if let Some(code) = entry.get("expectErrorCode") {
             assert_eq!(code, "invalid JSON literal", "{id}");
             assert!(
-                matches!(projection, Err(EncodeError::InvalidJsonLiteral(_))),
+                matches!(written, Err(EncodeError::InvalidJsonLiteral(_))),
                 "{id}"
             );
             continue;
         }
         let expected: Value =
             serde_json::from_slice(&fixture(entry["expect"].as_str().unwrap())).unwrap();
-        let expected = literal_projection(&expected);
-        let actual = literal_projection(&projection.unwrap());
+        let expected = projection(&expected);
+        let actual = projection(&written.unwrap());
         assert_eq!(actual.len(), expected.len(), "{id}");
         if actual != expected {
             let missing: Vec<_> = expected
@@ -163,6 +197,7 @@ async fn qualifies_pinned_flat_literal_projections() {
     // JSON-LD 1.1 API §8.5.2.2.4.2 explicitly keeps those forms typed.
     let boolean_number = |json: Value| {
         (
+            None,
             "http://example.com/boolean-number".to_owned(),
             "http://example.com/example".to_owned(),
             json.to_string(),

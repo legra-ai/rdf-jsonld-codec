@@ -687,3 +687,61 @@ async fn rejects_unpaired_surrogates_in_json_values_and_object_keys_before_writi
     );
     assert!(reader.next_quad().await.unwrap().is_none());
 }
+
+#[tokio::test]
+async fn projects_empty_list_objects_without_rewriting_rest_or_type_links() {
+    use serde_json::json;
+
+    let nil = iri("http://www.w3.org/1999/02/22-rdf-syntax-ns#nil");
+    let first = iri("http://www.w3.org/1999/02/22-rdf-syntax-ns#first");
+    let rest = iri("http://www.w3.org/1999/02/22-rdf-syntax-ns#rest");
+    let rdf_type = iri("http://www.w3.org/1999/02/22-rdf-syntax-ns#type");
+    let quads = [
+        (iri("ex:s"), first.clone(), GraphName::Default),
+        (iri("ex:s"), rest.clone(), GraphName::Default),
+        (iri("ex:s"), rdf_type, GraphName::Default),
+        (
+            iri("ex:s"),
+            iri("ex:ordinary"),
+            GraphName::Iri(iri("ex:graph")),
+        ),
+    ]
+    .map(|(subject, predicate, graph)| {
+        Quad::new(
+            Triple::new(Subject::Iri(subject), predicate, Term::Iri(nil.clone())),
+            graph,
+        )
+    });
+    let mut writer = JsonLdWriter::new(Vec::new(), options(256));
+    for quad in &quads {
+        writer.write_quad(quad).await.unwrap();
+    }
+    let bytes = writer.finish().await.unwrap();
+    let output: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    let expected: serde_json::Value =
+        serde_json::from_slice(include_bytes!("w3c/fromRdf/0026-out.jsonld")).unwrap();
+    assert_eq!(output[0], expected[0]);
+    assert_eq!(output[1][rest.as_str()], json!([{"@id": nil.as_str()}]));
+    assert_eq!(output[2]["@type"], json!([nil.as_str()]));
+    assert_eq!(
+        output[3],
+        json!({"@id":"ex:graph","@graph":[{"@id":"ex:s","ex:ordinary":[{"@list":[]}]}]})
+    );
+
+    let mut reader = JsonLdReader::new(
+        bytes.as_slice(),
+        ReadOptions {
+            form: InputForm::Streaming,
+            processing_mode: rdf_jsonld_codec::ProcessingMode::JsonLd1_1,
+            scope: iri("urn:read:scope"),
+            base: None,
+            max_bytes: 1024,
+            max_quads: quads.len(),
+        },
+    )
+    .unwrap();
+    for quad in quads {
+        assert_eq!(reader.next_quad().await.unwrap(), Some(quad));
+    }
+    assert!(reader.next_quad().await.unwrap().is_none());
+}

@@ -33,7 +33,10 @@ A different scope or RDF 1.2 term is an explicit error. Set `use_rdf_type`
 to false for the JSON-LD 1.1 default, which emits an RDF type statement as
 `@type` when the object is an IRI or blank node. Set it to true to keep the
 RDF type predicate explicitly. Literal objects always use the ordinary
-predicate. Leave `use_native_types` false to keep typed lexical strings.
+predicate. An `rdf:nil` object in a property value is written as an empty
+`@list`. The writer retains `rdf:rest` links as IRI references so RDF list
+chains can stream without a node map. Leave `use_native_types` false to keep
+typed lexical strings.
 Enabling it emits canonical XSD booleans and finite XSD integer and double
 values as native JSON. Numeric lexical interpretation and the encoded
 item both use the item byte budget. Invalid lexical forms, nonfinite values,
@@ -53,11 +56,11 @@ Finish closes the array and flushes the caller's sink without shutting it down.
 An I/O failure or cancelled write may leave partial output and makes the writer
 unusable.
 
-The [pinned W3C FromRDF literal projection check](tests/w3c/SOURCE.md#fromrdf-literal-projections)
-covers 21 cases. Eighteen expanded literal projections match, two invalid
-JSON inputs produce the expected error, and one fixture differs on native
-conversion of XSD Boolean `0` and `1`. The check compares literal properties
-independently of top-level node grouping.
+The [pinned W3C FromRDF projection check](tests/w3c/SOURCE.md#fromrdf-projections)
+covers 26 cases. Twenty-three projections match, two invalid JSON inputs
+return the expected error, and one fixture differs on native conversion of
+XSD Boolean `0` and `1`. The check preserves graph membership and compares
+properties independently of how the writer groups expanded nodes.
 
 The [pinned W3C ToRDF qualification](tests/w3c/SOURCE.md) runs all 468 cases
 through the public reader. It records 406 passes, 47 unsupported cases,
