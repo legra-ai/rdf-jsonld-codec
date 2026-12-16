@@ -104,3 +104,14 @@ The test asserts exactly those two value differences. All other
 
 Run the locked check with `cargo test --locked --test from_rdf`. The ToRDF
 baseline remains independent.
+
+
+### Indexed collection projection
+
+The indexed writer tests use the pinned input and expected output for
+`t0004` and `t0005` to check nonempty list member order and graph placement.
+Both also round-trip to their original RDF datasets up to blank renaming.
+The tests for `t0012`, `t0020`, and `t0021` retain the original input
+quads and check RDF dataset equivalence only. In particular, the W3C output for
+`t0021` can fold a tail reached from a shared head, outside this mode's
+IRI-anchor fragment. These checks are separate from the 26 flat projections.

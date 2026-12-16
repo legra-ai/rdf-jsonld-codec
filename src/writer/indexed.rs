@@ -1,0 +1,314 @@
+//! Indexed, bounded recognition of a graph-preserving subset of RDF lists.
+
+use std::{error::Error, future::Future, num::NonZeroUsize};
+
+use rdf_structural_model::{BlankNodeId, DatasetItem, GraphName, Quad, Subject, Term};
+use tokio::io::AsyncWrite;
+
+use super::{EncodeError, JsonLdWriter, RDF_FIRST, RDF_NIL, RDF_REST, RDF_TYPE};
+
+/// An exact dataset snapshot query. A graph query includes its declaration
+/// (if present) and statements, so even an empty blank graph can prevent folding.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Scan {
+    All,
+    Subject(BlankNodeId),
+    Object(BlankNodeId),
+    Graph(BlankNodeId),
+}
+
+impl Scan {
+    #[must_use]
+    pub fn matches(&self, item: &DatasetItem) -> bool {
+        match self {
+            Self::All => true,
+            Self::Subject(id) => matches!(
+                item.triple().map(|triple| triple.subject()),
+                Some(Subject::BlankNode(subject)) if subject == id
+            ),
+            Self::Object(id) => matches!(
+                item.triple().map(|triple| triple.object()),
+                Some(Term::BlankNode(object)) if object == id
+            ),
+            Self::Graph(id) => matches!(item.graph(), GraphName::BlankNode(graph) if graph == id),
+        }
+    }
+}
+
+/// One fallible pull cursor. Dropping it releases the snapshot's read state.
+pub trait IndexedCursor: Send {
+    type Error: Error + Send + Sync + 'static;
+
+    fn next(&mut self) -> impl Future<Output = Result<Option<DatasetItem>, Self::Error>> + Send;
+}
+
+/// The same immutable RDF dataset for enumeration and exact indexed probes.
+///
+/// Each scan yields each matching item once, in any order, with global scoped
+/// blank identity and exact graph membership. An exhausted scan certifies that
+/// no further matching item exists. A backend must report I/O failures as errors
+/// and keep at most bounded cursor state. The writer holds at most two cursors.
+pub trait IndexedDataset: Sync {
+    type Error: Error + Send + Sync + 'static;
+    type Cursor<'a>: IndexedCursor<Error = Self::Error> + 'a
+    where
+        Self: 'a;
+
+    fn scan(
+        &self,
+        query: Scan,
+    ) -> impl Future<Output = Result<Self::Cursor<'_>, Self::Error>> + Send;
+}
+
+/// Indexed dataset serialization failure.
+#[derive(Debug, thiserror::Error)]
+pub enum IndexedWriteError<E: Error + 'static> {
+    #[error("the RDF dataset snapshot read failed")]
+    Source(#[source] E),
+    #[error("the RDF dataset snapshot returned inconsistent probe results")]
+    InvalidProbe,
+    #[error("indexed serialization requires a writer with no previously emitted items")]
+    AlreadyStarted,
+    #[error("list recognition exceeded the {limit}-step snapshot budget")]
+    ProbeLimit { limit: usize },
+    #[error(transparent)]
+    Output(#[from] EncodeError),
+}
+
+impl<W: AsyncWrite + Unpin> JsonLdWriter<W> {
+    /// Consume the writer and serialize an indexed RDF dataset.
+    ///
+    /// Folds finite, singly referenced collections with exactly two statements
+    /// per cell (first and rest), a named subject at the external anchor, and
+    /// all cells in the anchor graph. A blank graph name cannot be eliminated.
+    /// The writer uses a single bounded output item and no dataset-sized map.
+    /// The global budget counts cursor opens and reads, including EOF.
+    ///
+    /// Soundness requires the immutable snapshot contract on [`IndexedDataset`].
+    /// This is a conservative projection. Other quads are serialized normally.
+    /// A late error or cancellation can leave earlier bytes in the sink.
+    pub async fn write_indexed_dataset<S: IndexedDataset>(
+        mut self,
+        snapshot: &S,
+        max_probe_steps: NonZeroUsize,
+    ) -> Result<W, IndexedWriteError<S::Error>> {
+        self.ensure_ready()?;
+        if self.started {
+            return Err(IndexedWriteError::AlreadyStarted);
+        }
+        let mut index = Index {
+            snapshot,
+            steps: 0,
+            limit: max_probe_steps.get(),
+        };
+        let mut rows = index.open(Scan::All).await?;
+        while let Some(row) = index.next(&mut rows, &Scan::All).await? {
+            let DatasetItem::Quad(quad) = &row else {
+                self.write_dataset_item(&row).await?;
+                continue;
+            };
+            if let Some(root) = anchor_head(quad)
+                && index.proves_list(quad, root, &self.options.scope).await?
+            {
+                self.record.bytes.clear();
+                let named = self.record.begin_graph(quad.graph(), &self.options.scope)?;
+                self.record.raw(br#"{"@id":"#)?;
+                self.record
+                    .subject(quad.triple().subject(), &self.options.scope)?;
+                self.record.raw(b",")?;
+                self.record.string(quad.triple().predicate().as_str())?;
+                self.record.raw(br#":[{"@list":["#)?;
+                let mut cell_id = root.clone();
+                let mut separator = b"{".as_slice();
+                loop {
+                    let cell = index
+                        .cell(&cell_id, quad.graph())
+                        .await?
+                        .ok_or(IndexedWriteError::InvalidProbe)?;
+                    self.record.raw(separator)?;
+                    self.record.object(RDF_FIRST, &cell.first, &self.options)?;
+                    self.record.raw(b"}")?;
+                    match cell.rest.triple().object() {
+                        Term::BlankNode(next) => cell_id = next.clone(),
+                        Term::Iri(iri) if iri.as_str() == RDF_NIL => break,
+                        _ => return Err(IndexedWriteError::InvalidProbe),
+                    }
+                    separator = b",{";
+                }
+                self.record.raw(b"]}]}")?;
+                if named {
+                    self.record.raw(b"]}")?;
+                }
+                self.write_staged_item().await?;
+                continue;
+            }
+            if let Subject::BlankNode(cell) = quad.triple().subject()
+                && matches!(quad.triple().predicate().as_str(), RDF_FIRST | RDF_REST)
+                && let Some(anchor) = index.find_anchor(cell, quad.graph()).await?
+                && let Some(root) = anchor_head(&anchor)
+                && index
+                    .proves_list(&anchor, root, &self.options.scope)
+                    .await?
+            {
+                continue;
+            }
+            self.write_quad(quad).await?;
+        }
+        Ok(self.finish().await?)
+    }
+}
+
+fn anchor_head(quad: &Quad) -> Option<&BlankNodeId> {
+    let triple = quad.triple();
+    if matches!(triple.subject(), Subject::Iri(_))
+        && !matches!(triple.predicate().as_str(), RDF_REST | RDF_TYPE)
+        && let Term::BlankNode(head) = triple.object()
+    {
+        Some(head)
+    } else {
+        None
+    }
+}
+
+struct Cell {
+    first: Term,
+    rest: Quad,
+}
+
+struct Index<'a, S> {
+    snapshot: &'a S,
+    steps: usize,
+    limit: usize,
+}
+
+impl<'a, S: IndexedDataset> Index<'a, S> {
+    fn charge(&mut self) -> Result<(), IndexedWriteError<S::Error>> {
+        if self.steps == self.limit {
+            return Err(IndexedWriteError::ProbeLimit { limit: self.limit });
+        }
+        self.steps += 1;
+        Ok(())
+    }
+
+    async fn open(&mut self, query: Scan) -> Result<S::Cursor<'a>, IndexedWriteError<S::Error>> {
+        self.charge()?;
+        self.snapshot
+            .scan(query)
+            .await
+            .map_err(IndexedWriteError::Source)
+    }
+
+    async fn next(
+        &mut self,
+        cursor: &mut S::Cursor<'a>,
+        query: &Scan,
+    ) -> Result<Option<DatasetItem>, IndexedWriteError<S::Error>> {
+        self.charge()?;
+        let item = cursor.next().await.map_err(IndexedWriteError::Source)?;
+        if item.as_ref().is_some_and(|item| !query.matches(item)) {
+            return Err(IndexedWriteError::InvalidProbe);
+        }
+        Ok(item)
+    }
+
+    async fn only_incoming(
+        &mut self,
+        id: &BlankNodeId,
+    ) -> Result<Option<Quad>, IndexedWriteError<S::Error>> {
+        let query = Scan::Object(id.clone());
+        let mut cursor = self.open(query.clone()).await?;
+        let Some(DatasetItem::Quad(quad)) = self.next(&mut cursor, &query).await? else {
+            return Ok(None);
+        };
+        Ok(self
+            .next(&mut cursor, &query)
+            .await?
+            .is_none()
+            .then_some(quad))
+    }
+
+    async fn cell(
+        &mut self,
+        id: &BlankNodeId,
+        graph: &GraphName,
+    ) -> Result<Option<Cell>, IndexedWriteError<S::Error>> {
+        let query = Scan::Subject(id.clone());
+        let mut rows = self.open(query.clone()).await?;
+        let mut first = None;
+        let mut rest = None;
+        while let Some(DatasetItem::Quad(quad)) = self.next(&mut rows, &query).await? {
+            if quad.graph() != graph {
+                return Ok(None);
+            }
+            match quad.triple().predicate().as_str() {
+                RDF_FIRST if first.is_none() => first = Some(quad.triple().object().clone()),
+                RDF_REST if rest.is_none() => rest = Some(quad),
+                _ => return Ok(None),
+            }
+        }
+        Ok(first.zip(rest).map(|(first, rest)| Cell { first, rest }))
+    }
+
+    async fn proves_list(
+        &mut self,
+        anchor: &Quad,
+        root: &BlankNodeId,
+        scope: &iri_rfc3987::Iri<String>,
+    ) -> Result<bool, IndexedWriteError<S::Error>> {
+        let mut id = root.clone();
+        let mut incoming = anchor.clone();
+        loop {
+            let Some(cell) = self.cell(&id, anchor.graph()).await? else {
+                return Ok(false);
+            };
+            if self.only_incoming(&id).await?.as_ref() != Some(&incoming) {
+                return Ok(false);
+            }
+            if id.scope() != scope {
+                return Err(EncodeError::ForeignBlankScope.into());
+            }
+            let query = Scan::Graph(id.clone());
+            let mut graphs = self.open(query.clone()).await?;
+            if self.next(&mut graphs, &query).await?.is_some() {
+                return Ok(false);
+            }
+            match cell.rest.triple().object() {
+                Term::Iri(iri) => return Ok(iri.as_str() == RDF_NIL),
+                Term::BlankNode(next) => id = next.clone(),
+                _ => return Ok(false),
+            }
+            incoming = cell.rest;
+        }
+    }
+
+    async fn find_anchor(
+        &mut self,
+        start: &BlankNodeId,
+        graph: &GraphName,
+    ) -> Result<Option<Quad>, IndexedWriteError<S::Error>> {
+        let mut id = start.clone();
+        loop {
+            if self.cell(&id, graph).await?.is_none() {
+                return Ok(None);
+            }
+            let Some(incoming) = self.only_incoming(&id).await? else {
+                return Ok(None);
+            };
+            if incoming.graph() != graph {
+                return Ok(None);
+            }
+            if anchor_head(&incoming).is_some() {
+                return Ok(Some(incoming));
+            }
+            let Subject::BlankNode(previous) = incoming.triple().subject() else {
+                return Ok(None);
+            };
+            // Two-link cells cannot point out of a cycle. A backwards cycle
+            // therefore closes on the starting cell without a visited set.
+            if incoming.triple().predicate().as_str() != RDF_REST || previous == start {
+                return Ok(None);
+            }
+            id = previous.clone();
+        }
+    }
+}

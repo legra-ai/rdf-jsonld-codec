@@ -9,6 +9,10 @@ use rdf_structural_model::{
 use tokio::io::{AsyncWrite, AsyncWriteExt};
 use xsd_datatypes::XsdNumericDatatype;
 
+mod indexed;
+pub use indexed::{IndexedCursor, IndexedDataset, IndexedWriteError, Scan};
+
+const RDF_FIRST: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#first";
 const RDF_NIL: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#nil";
 const RDF_REST: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#rest";
 const RDF_TYPE: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type";
@@ -197,11 +201,7 @@ impl Record {
             _ => false,
         };
         self.raw(br#""@id":"#)?;
-        match triple.subject() {
-            Subject::Iri(iri) => self.string(iri.as_str())?,
-            Subject::BlankNode(id) => self.blank(id, scope)?,
-            Subject::Extension(never) => match *never {},
-        }
+        self.subject(triple.subject(), scope)?;
         if !keyword_type {
             self.property(predicate, object, options)?;
         }
@@ -210,6 +210,14 @@ impl Record {
             self.raw(b"]}")?;
         }
         Ok(())
+    }
+
+    fn subject(&mut self, subject: &Subject, scope: &Iri<String>) -> Result<(), EncodeError> {
+        match subject {
+            Subject::Iri(iri) => self.string(iri.as_str()),
+            Subject::BlankNode(id) => self.blank(id, scope),
+            Subject::Extension(never) => match *never {},
+        }
     }
 
     fn begin_graph(&mut self, graph: &GraphName, scope: &Iri<String>) -> Result<bool, EncodeError> {
@@ -238,6 +246,16 @@ impl Record {
         self.raw(b",")?;
         self.string(predicate)?;
         self.raw(b":[{")?;
+        self.object(predicate, object, options)?;
+        self.raw(b"}]")
+    }
+
+    fn object(
+        &mut self,
+        predicate: &str,
+        object: &Term,
+        options: &WriteOptions,
+    ) -> Result<(), EncodeError> {
         match object {
             Term::Iri(iri) if iri.as_str() == RDF_NIL && predicate != RDF_REST => {
                 self.raw(br#""@list":[]"#)?;
@@ -254,7 +272,7 @@ impl Record {
             Term::Triple(_) => return Err(EncodeError::UnsupportedTerm),
             Term::Extension(never) => match *never {},
         }
-        self.raw(b"}]")
+        Ok(())
     }
 
     fn literal(&mut self, literal: &Literal, options: &WriteOptions) -> Result<(), EncodeError> {

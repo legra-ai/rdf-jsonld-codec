@@ -6,4 +6,7 @@ mod reader;
 pub use reader::{DecodeError, InputForm, JsonLdReader, ProcessingMode, ReadOptions};
 
 mod writer;
-pub use writer::{EncodeError, JsonLdWriter, RdfDirection, WriteOptions};
+pub use writer::{
+    EncodeError, IndexedCursor, IndexedDataset, IndexedWriteError, JsonLdWriter, RdfDirection,
+    Scan, WriteOptions,
+};

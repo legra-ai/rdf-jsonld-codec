@@ -1,0 +1,404 @@
+use std::{
+    convert::Infallible,
+    future::poll_fn,
+    num::NonZeroUsize,
+    sync::atomic::{AtomicUsize, Ordering},
+    task::Poll,
+};
+
+use iri_rfc3987::Iri;
+use rdf_jsonld_codec::{
+    IndexedCursor, IndexedDataset, IndexedWriteError, InputForm, JsonLdReader, JsonLdWriter,
+    ProcessingMode, ReadOptions, Scan, WriteOptions,
+};
+use rdf_structural_model::{
+    BlankNodeId, DatasetItem, GraphName, Literal, Quad, Subject, Term, Triple,
+};
+use serde_json::Value;
+
+fn iri(text: &str) -> Iri<String> {
+    Iri::parse_owned(text.to_owned()).unwrap()
+}
+
+fn blank(text: &str) -> BlankNodeId {
+    BlankNodeId::try_new(iri("urn:fixture:scope"), text.to_owned()).unwrap()
+}
+
+struct Dataset(Vec<DatasetItem>);
+
+impl Dataset {
+    fn parse(bytes: &[u8]) -> Self {
+        let mut result = Vec::new();
+        for quad in oxttl::NQuadsParser::new().for_slice(bytes) {
+            let quad = quad.unwrap();
+            let subject = match quad.subject {
+                oxrdf::NamedOrBlankNode::NamedNode(node) => Subject::Iri(iri(node.as_str())),
+                oxrdf::NamedOrBlankNode::BlankNode(node) => {
+                    Subject::BlankNode(blank(node.as_str()))
+                }
+            };
+            let object = match quad.object {
+                oxrdf::Term::NamedNode(node) => Term::Iri(iri(node.as_str())),
+                oxrdf::Term::BlankNode(node) => Term::BlankNode(blank(node.as_str())),
+                oxrdf::Term::Literal(literal) => Term::Literal(
+                    Literal::typed(literal.value(), iri(literal.datatype().as_str())).unwrap(),
+                ),
+                _ => panic!("fixture must use RDF 1.1 terms"),
+            };
+            let graph = match quad.graph_name {
+                oxrdf::GraphName::DefaultGraph => GraphName::Default,
+                oxrdf::GraphName::NamedNode(node) => GraphName::Iri(iri(node.as_str())),
+                oxrdf::GraphName::BlankNode(node) => GraphName::BlankNode(blank(node.as_str())),
+            };
+            let item = DatasetItem::Quad(Quad::new(
+                Triple::new(subject, iri(quad.predicate.as_str()), object),
+                graph,
+            ));
+            if !result.contains(&item) {
+                result.push(item);
+            }
+        }
+        Self(result)
+    }
+}
+
+struct Cursor<'a> {
+    items: std::slice::Iter<'a, DatasetItem>,
+    scan: Scan,
+}
+
+impl IndexedCursor for Cursor<'_> {
+    type Error = Infallible;
+
+    async fn next(&mut self) -> Result<Option<DatasetItem>, Self::Error> {
+        Ok(self.items.find(|item| self.scan.matches(item)).cloned())
+    }
+}
+
+impl IndexedDataset for Dataset {
+    type Error = Infallible;
+    type Cursor<'a> = Cursor<'a>;
+
+    async fn scan(&self, scan: Scan) -> Result<Self::Cursor<'_>, Self::Error> {
+        Ok(Cursor {
+            items: self.0.iter(),
+            scan,
+        })
+    }
+}
+
+fn options() -> WriteOptions {
+    WriteOptions {
+        scope: iri("urn:fixture:scope"),
+        max_item_bytes: 1024,
+        use_native_types: false,
+        use_rdf_type: false,
+        rdf_direction: None,
+    }
+}
+
+fn budget(limit: usize) -> NonZeroUsize {
+    NonZeroUsize::new(limit).unwrap()
+}
+
+fn list_projection(document: &Value) -> Vec<(Option<String>, String, String, Value)> {
+    let mut lists = Vec::new();
+    for root in document.as_array().unwrap() {
+        let nodes = root
+            .get("@graph")
+            .map_or(std::slice::from_ref(root), |graph| {
+                graph.as_array().unwrap().as_slice()
+            });
+        let graph = root
+            .get("@graph")
+            .map(|_| root["@id"].as_str().unwrap().to_owned());
+        for node in nodes {
+            let subject = node["@id"].as_str().unwrap().to_owned();
+            assert!(!subject.starts_with("_:"), "list cells must be suppressed");
+            for (property, values) in node.as_object().unwrap() {
+                for value in values.as_array().into_iter().flatten() {
+                    if let Some(list) = value.get("@list") {
+                        lists.push((
+                            graph.clone(),
+                            subject.clone(),
+                            property.clone(),
+                            list.clone(),
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    lists.sort_by(|left, right| left.2.cmp(&right.2));
+    lists
+}
+
+fn assert_dataset_equivalent(nquads: &[u8], jsonld: &[u8]) {
+    use oxrdf::dataset::CanonicalizationAlgorithm::Unstable;
+    let mut expected = oxttl::NQuadsParser::new()
+        .for_slice(nquads)
+        .collect::<Result<oxrdf::Dataset, _>>()
+        .unwrap();
+    let mut actual = oxjsonld::JsonLdParser::new()
+        .for_slice(jsonld)
+        .collect::<Result<oxrdf::Dataset, _>>()
+        .unwrap();
+    expected.canonicalize(Unstable);
+    actual.canonicalize(Unstable);
+    assert_eq!(actual, expected);
+}
+
+#[tokio::test]
+async fn indexed_writer_folds_pinned_nonempty_lists_in_default_and_named_graphs() {
+    for (input, expected) in [
+        (
+            include_bytes!("w3c/fromRdf/0004-in.nq").as_slice(),
+            include_bytes!("w3c/fromRdf/0004-out.jsonld").as_slice(),
+        ),
+        (
+            include_bytes!("w3c/fromRdf/0005-in.nq").as_slice(),
+            include_bytes!("w3c/fromRdf/0005-out.jsonld").as_slice(),
+        ),
+    ] {
+        let dataset = Dataset::parse(input);
+        let bytes = JsonLdWriter::new(Vec::new(), options())
+            .write_indexed_dataset(&dataset, budget(1000))
+            .await
+            .unwrap();
+        let output: Value = serde_json::from_slice(&bytes).unwrap();
+        let expected: Value = serde_json::from_slice(expected).unwrap();
+        assert_eq!(list_projection(&output), list_projection(&expected));
+        assert_dataset_equivalent(input, &bytes);
+        let mut reader = JsonLdReader::new(
+            bytes.as_slice(),
+            ReadOptions {
+                form: InputForm::Streaming,
+                processing_mode: ProcessingMode::JsonLd1_1,
+                scope: iri("urn:reader"),
+                base: None,
+                max_bytes: 8192,
+                max_quads: 32,
+            },
+        )
+        .unwrap();
+        let mut count = 0;
+        while reader.next_quad().await.unwrap().is_some() {
+            count += 1;
+        }
+        assert_eq!(count, dataset.0.len());
+    }
+}
+
+#[tokio::test]
+async fn indexed_writer_preserves_shared_and_cyclic_lists_and_reports_probe_exhaustion() {
+    for bytes in [
+        include_bytes!("w3c/fromRdf/0012-in.nq").as_slice(),
+        include_bytes!("w3c/fromRdf/0020-in.nq").as_slice(),
+        include_bytes!("w3c/fromRdf/0021-in.nq").as_slice(),
+    ] {
+        let dataset = Dataset::parse(bytes);
+        let actual = JsonLdWriter::new(Vec::new(), options())
+            .write_indexed_dataset(&dataset, budget(1000))
+            .await
+            .unwrap();
+        let mut control = JsonLdWriter::new(Vec::new(), options());
+        for item in &dataset.0 {
+            control.write_dataset_item(item).await.unwrap();
+        }
+        assert_eq!(actual, control.finish().await.unwrap());
+        assert_dataset_equivalent(bytes, &actual);
+        assert!(matches!(
+            JsonLdWriter::new(Vec::new(), options())
+                .write_indexed_dataset(&dataset, budget(1))
+                .await,
+            Err(IndexedWriteError::ProbeLimit { limit: 1 })
+        ));
+    }
+}
+
+struct ObservedDataset {
+    data: Dataset,
+    pulls: AtomicUsize,
+}
+
+struct ObservedCursor<'a> {
+    cursor: Cursor<'a>,
+    pulls: &'a AtomicUsize,
+}
+
+impl IndexedCursor for ObservedCursor<'_> {
+    type Error = Infallible;
+
+    async fn next(&mut self) -> Result<Option<DatasetItem>, Self::Error> {
+        if self.cursor.scan == Scan::All {
+            self.pulls.fetch_add(1, Ordering::Relaxed);
+        }
+        self.cursor.next().await
+    }
+}
+
+impl IndexedDataset for ObservedDataset {
+    type Error = Infallible;
+    type Cursor<'a> = ObservedCursor<'a>;
+
+    async fn scan(&self, scan: Scan) -> Result<Self::Cursor<'_>, Self::Error> {
+        Ok(ObservedCursor {
+            cursor: self.data.scan(scan).await?,
+            pulls: &self.pulls,
+        })
+    }
+}
+
+#[tokio::test]
+async fn indexed_writer_waits_for_the_sink_before_pulling_the_next_item() {
+    let dataset = ObservedDataset {
+        data: Dataset::parse(include_bytes!("w3c/fromRdf/0004-in.nq")),
+        pulls: AtomicUsize::new(0),
+    };
+    let (sink, _paused_receiver) = tokio::io::duplex(1);
+    let writer = JsonLdWriter::new(sink, options());
+    let mut output = std::pin::pin!(writer.write_indexed_dataset(&dataset, budget(1000)));
+    poll_fn(|cx| {
+        assert!(std::future::Future::poll(output.as_mut(), cx).is_pending());
+        assert_eq!(dataset.pulls.load(Ordering::Relaxed), 1);
+        Poll::Ready(())
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_tail_used_as_an_empty_graph_name_is_never_eliminated() {
+    let mut dataset = Dataset::parse(include_bytes!("w3c/fromRdf/0004-in.nq"));
+    dataset
+        .0
+        .push(DatasetItem::Graph(GraphName::BlankNode(blank("b"))));
+    let bytes = JsonLdWriter::new(Vec::new(), options())
+        .write_indexed_dataset(&dataset, budget(1000))
+        .await
+        .unwrap();
+    let output: Value = serde_json::from_slice(&bytes).unwrap();
+    let output = output.as_array().unwrap();
+    assert!(output.iter().any(|item| {
+        item.get("http://example.com/literalList")
+            .is_some_and(|values| values[0].get("@id").is_some())
+    }));
+    assert!(
+        output
+            .iter()
+            .any(|item| item["@id"] == "_:b62" && item["@graph"] == serde_json::json!([]))
+    );
+}
+
+#[tokio::test]
+async fn unrelated_graph_outgoing_statements_prevent_folding() {
+    let input = [
+        include_bytes!("w3c/fromRdf/0004-in.nq").as_slice(),
+        b"_:b <urn:extra> \"still asserted\" <urn:another-graph> .\n",
+    ]
+    .concat();
+    let dataset = Dataset::parse(&input);
+    let bytes = JsonLdWriter::new(Vec::new(), options())
+        .write_indexed_dataset(&dataset, budget(1000))
+        .await
+        .unwrap();
+    let output: Value = serde_json::from_slice(&bytes).unwrap();
+    assert!(output.as_array().unwrap().iter().any(|item| {
+        item.get("http://example.com/literalList")
+            .is_some_and(|values| values[0].get("@id").is_some())
+    }));
+    assert_dataset_equivalent(&input, &bytes);
+}
+
+#[tokio::test]
+async fn suppression_is_independent_of_outer_dataset_order() {
+    let input = include_bytes!("w3c/fromRdf/0004-in.nq");
+    let mut dataset = Dataset::parse(input);
+    let expected: Value =
+        serde_json::from_slice(include_bytes!("w3c/fromRdf/0004-out.jsonld")).unwrap();
+    for _ in 0..2 {
+        let bytes = JsonLdWriter::new(Vec::new(), options())
+            .write_indexed_dataset(&dataset, budget(1000))
+            .await
+            .unwrap();
+        let output: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(list_projection(&output), list_projection(&expected));
+        assert_dataset_equivalent(input, &bytes);
+        dataset.0.reverse();
+    }
+}
+
+#[tokio::test]
+async fn an_oversized_proven_list_returns_the_item_limit_before_emission() {
+    let mut input = String::from("<urn:s> <urn:p> _:b0 .\n");
+    let rdf = "http://www.w3.org/1999/02/22-rdf-syntax-ns#";
+    for member in 0..12 {
+        use std::fmt::Write as _;
+        let rest = if member == 11 {
+            format!("<{rdf}nil>")
+        } else {
+            format!("_:b{}", member + 1)
+        };
+        writeln!(input, "_:b{member} <{rdf}first> \"member\" .").unwrap();
+        writeln!(input, "_:b{member} <{rdf}rest> {rest} .").unwrap();
+    }
+    let dataset = Dataset::parse(input.as_bytes());
+    let mut sink = Vec::new();
+    let mut configuration = options();
+    configuration.max_item_bytes = 128;
+    assert!(matches!(
+        JsonLdWriter::new(&mut sink, configuration)
+            .write_indexed_dataset(&dataset, budget(2000))
+            .await,
+        Err(IndexedWriteError::Output(
+            rdf_jsonld_codec::EncodeError::ItemLimit { limit: 128 }
+        ))
+    ));
+    assert!(sink.is_empty());
+}
+
+struct FaultyDataset(Dataset);
+
+struct FaultyCursor<'a> {
+    inner: Cursor<'a>,
+    observed_match: bool,
+}
+
+impl IndexedCursor for FaultyCursor<'_> {
+    type Error = std::io::Error;
+
+    async fn next(&mut self) -> Result<Option<DatasetItem>, Self::Error> {
+        if self.observed_match && matches!(self.inner.scan, Scan::Object(_)) {
+            return Err(std::io::Error::other("indexed read failed before EOF"));
+        }
+        let row = self.inner.next().await.unwrap();
+        self.observed_match = row.is_some();
+        Ok(row)
+    }
+}
+
+impl IndexedDataset for FaultyDataset {
+    type Error = std::io::Error;
+    type Cursor<'a> = FaultyCursor<'a>;
+
+    async fn scan(&self, query: Scan) -> Result<Self::Cursor<'_>, Self::Error> {
+        Ok(FaultyCursor {
+            inner: self.0.scan(query).await.unwrap(),
+            observed_match: false,
+        })
+    }
+}
+
+#[tokio::test]
+async fn a_probe_failure_after_one_match_cannot_certify_a_single_reference() {
+    let mut data = Dataset::parse(include_bytes!("w3c/fromRdf/0004-in.nq"));
+    data.0.reverse();
+    let mut sink = Vec::new();
+    let error = JsonLdWriter::new(&mut sink, options())
+        .write_indexed_dataset(&FaultyDataset(data), budget(1000))
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(error, IndexedWriteError::Source(error) if error.to_string() == "indexed read failed before EOF")
+    );
+    assert!(sink.is_empty());
+}
