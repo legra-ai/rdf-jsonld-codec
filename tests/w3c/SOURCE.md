@@ -110,8 +110,10 @@ baseline remains independent.
 
 The indexed writer tests use the pinned input and expected output for
 `t0004` and `t0005` to check nonempty list member order and graph placement.
-Both also round-trip to their original RDF datasets up to blank renaming.
-The tests for `t0012`, `t0020`, and `t0021` retain the original input
-quads and check RDF dataset equivalence only. In particular, the W3C output for
-`t0021` can fold a tail reached from a shared head, outside this mode's
-IRI-anchor fragment. These checks are separate from the 26 flat projections.
+The `t0020` and `t0021` checks compare retained list links and projected
+tails with the pinned output, both in source order and reversed order.
+In `t0020` a cross-graph tail reference prevents folding that tail.
+In `t0021` a shared head remains explicit and its private tail folds.
+All four datasets round-trip up to blank-node renaming. The pinned
+cycle input `t0012` also round-trips with its collection statements
+explicit. These checks are separate from the 26 flat projections.

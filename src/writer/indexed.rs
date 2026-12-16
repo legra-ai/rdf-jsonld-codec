@@ -5,7 +5,9 @@ use std::{error::Error, future::Future, num::NonZeroUsize};
 use rdf_structural_model::{BlankNodeId, DatasetItem, GraphName, Quad, Subject, Term};
 use tokio::io::AsyncWrite;
 
-use super::{EncodeError, JsonLdWriter, RDF_FIRST, RDF_NIL, RDF_REST, RDF_TYPE};
+use super::{
+    EncodeError, JsonLdWriter, RDF_FIRST, RDF_NIL, RDF_REST, RDF_TYPE, Record, WriteOptions,
+};
 
 /// An exact dataset snapshot query. A graph query includes its declaration
 /// (if present) and statements, so even an empty blank graph can prevent folding.
@@ -79,8 +81,9 @@ impl<W: AsyncWrite + Unpin> JsonLdWriter<W> {
     /// Consume the writer and serialize an indexed RDF dataset.
     ///
     /// Folds finite, singly referenced collections with exactly two statements
-    /// per cell (first and rest), a named subject at the external anchor, and
-    /// all cells in the anchor graph. A blank graph name cannot be eliminated.
+    /// per cell (first and rest), all in the anchor graph. An eligible anchor
+    /// is an ordinary property on a named subject or a blank subject's
+    /// `rdf:rest` edge. A blank graph name cannot be eliminated.
     /// The writer uses a single bounded output item and no dataset-sized map.
     /// The global budget counts cursor opens and reads, including EOF.
     ///
@@ -107,17 +110,25 @@ impl<W: AsyncWrite + Unpin> JsonLdWriter<W> {
                 self.write_dataset_item(&row).await?;
                 continue;
             };
+            let triple = quad.triple();
+            // A cell can be omitted when its immediate incoming edge would
+            // fold the suffix. If that edge is omitted too, its enclosing
+            // proven list represents the same suffix.
+            if let Subject::BlankNode(id) = triple.subject()
+                && matches!(triple.predicate().as_str(), RDF_FIRST | RDF_REST)
+                && let Some(anchor) = index.only_incoming(id).await?
+                && anchor.graph() == quad.graph()
+                && let Some(root) = anchor_head(&anchor)
+                && index
+                    .proves_list(&anchor, root, &self.options.scope)
+                    .await?
+            {
+                continue;
+            }
             if let Some(root) = anchor_head(quad)
                 && index.proves_list(quad, root, &self.options.scope).await?
             {
-                self.record.bytes.clear();
-                let named = self.record.begin_graph(quad.graph(), &self.options.scope)?;
-                self.record.raw(br#"{"@id":"#)?;
-                self.record
-                    .subject(quad.triple().subject(), &self.options.scope)?;
-                self.record.raw(b",")?;
-                self.record.string(quad.triple().predicate().as_str())?;
-                self.record.raw(br#":[{"@list":["#)?;
+                let named = self.record.begin_list(quad, &self.options)?;
                 let mut cell_id = root.clone();
                 let mut separator = b"{".as_slice();
                 loop {
@@ -129,27 +140,22 @@ impl<W: AsyncWrite + Unpin> JsonLdWriter<W> {
                     self.record.object(RDF_FIRST, &cell.first, &self.options)?;
                     self.record.raw(b"}")?;
                     match cell.rest.triple().object() {
-                        Term::BlankNode(next) => cell_id = next.clone(),
+                        Term::BlankNode(next) if next != root => cell_id = next.clone(),
                         Term::Iri(iri) if iri.as_str() == RDF_NIL => break,
                         _ => return Err(IndexedWriteError::InvalidProbe),
                     }
                     separator = b",{";
                 }
-                self.record.raw(b"]}]}")?;
-                if named {
-                    self.record.raw(b"]}")?;
-                }
+                self.record.end_list(named)?;
                 self.write_staged_item().await?;
                 continue;
             }
-            if let Subject::BlankNode(cell) = quad.triple().subject()
-                && matches!(quad.triple().predicate().as_str(), RDF_FIRST | RDF_REST)
-                && let Some(anchor) = index.find_anchor(cell, quad.graph()).await?
-                && let Some(root) = anchor_head(&anchor)
-                && index
-                    .proves_list(&anchor, root, &self.options.scope)
-                    .await?
+            if triple.predicate().as_str() == RDF_REST
+                && matches!(triple.object(), Term::Iri(iri) if iri.as_str() == RDF_NIL)
             {
+                let named = self.record.begin_list(quad, &self.options)?;
+                self.record.end_list(named)?;
+                self.write_staged_item().await?;
                 continue;
             }
             self.write_quad(quad).await?;
@@ -158,12 +164,35 @@ impl<W: AsyncWrite + Unpin> JsonLdWriter<W> {
     }
 }
 
+impl Record {
+    fn begin_list(&mut self, quad: &Quad, options: &WriteOptions) -> Result<bool, EncodeError> {
+        self.bytes.clear();
+        let named = self.begin_graph(quad.graph(), &options.scope)?;
+        self.raw(br#"{"@id":"#)?;
+        self.subject(quad.triple().subject(), &options.scope)?;
+        self.raw(b",")?;
+        self.string(quad.triple().predicate().as_str())?;
+        self.raw(br#":[{"@list":["#)?;
+        Ok(named)
+    }
+
+    fn end_list(&mut self, named: bool) -> Result<(), EncodeError> {
+        self.raw(b"]}]}")?;
+        if named {
+            self.raw(b"]}")?;
+        }
+        Ok(())
+    }
+}
+
 fn anchor_head(quad: &Quad) -> Option<&BlankNodeId> {
     let triple = quad.triple();
-    if matches!(triple.subject(), Subject::Iri(_))
-        && !matches!(triple.predicate().as_str(), RDF_REST | RDF_TYPE)
-        && let Term::BlankNode(head) = triple.object()
-    {
+    let eligible = match triple.subject() {
+        Subject::Iri(_) => !matches!(triple.predicate().as_str(), RDF_REST | RDF_TYPE),
+        Subject::BlankNode(_) => triple.predicate().as_str() == RDF_REST,
+        Subject::Extension(never) => match *never {},
+    };
+    if eligible && let Term::BlankNode(head) = triple.object() {
         Some(head)
     } else {
         None
@@ -274,41 +303,11 @@ impl<'a, S: IndexedDataset> Index<'a, S> {
             }
             match cell.rest.triple().object() {
                 Term::Iri(iri) => return Ok(iri.as_str() == RDF_NIL),
-                Term::BlankNode(next) => id = next.clone(),
+                // A suffix can begin on an edge of a closed cycle.
+                Term::BlankNode(next) if next != root => id = next.clone(),
                 _ => return Ok(false),
             }
             incoming = cell.rest;
-        }
-    }
-
-    async fn find_anchor(
-        &mut self,
-        start: &BlankNodeId,
-        graph: &GraphName,
-    ) -> Result<Option<Quad>, IndexedWriteError<S::Error>> {
-        let mut id = start.clone();
-        loop {
-            if self.cell(&id, graph).await?.is_none() {
-                return Ok(None);
-            }
-            let Some(incoming) = self.only_incoming(&id).await? else {
-                return Ok(None);
-            };
-            if incoming.graph() != graph {
-                return Ok(None);
-            }
-            if anchor_head(&incoming).is_some() {
-                return Ok(Some(incoming));
-            }
-            let Subject::BlankNode(previous) = incoming.triple().subject() else {
-                return Ok(None);
-            };
-            // Two-link cells cannot point out of a cycle. A backwards cycle
-            // therefore closes on the starting cell without a visited set.
-            if incoming.triple().predicate().as_str() != RDF_REST || previous == start {
-                return Ok(None);
-            }
-            id = previous.clone();
         }
     }
 }
