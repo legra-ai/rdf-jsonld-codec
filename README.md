@@ -16,7 +16,10 @@ output cap limits delivered quads. Internal expansion state has no separate
 byte budget yet.
 
 The reader uses RDF 1.1 conversion with the engine's default direction
-processing. `JsonLdReader::new` refuses remote contexts.
+processing. Set `json_literals` to `JsonLiteralForm::Jcs` for the JSON-LD
+`useJCS` option, which rewrites each RDF JSON literal in
+[RFC 8785](https://www.rfc-editor.org/rfc/rfc8785) form within the input
+byte cap. `JsonLdReader::new` refuses remote contexts.
 `JsonLdReader::with_resolver` loads them through a caller's async
 `DocumentLoader` with per-context byte, per-document request, and shared
 cache count and byte limits. See [async context loading](docs/remote-context-loader.md). Its quad API represents graph
@@ -78,7 +81,7 @@ properties independently of how the writer groups expanded nodes.
 
 The [pinned W3C ToRDF qualification](tests/w3c/SOURCE.md) runs all 468 cases
 through the public reader with an offline context fixture loader. It
-records 423 passes, 31 unsupported options, and 14 failures.
+records 446 passes, 8 unsupported options, and 14 failures.
 
 Full W3C suite qualification, compaction, flattening, and additional RDF conversion modes remain ahead.
 

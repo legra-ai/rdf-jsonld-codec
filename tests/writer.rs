@@ -5,7 +5,8 @@ use std::time::Duration;
 
 use iri_rfc3987::Iri;
 use rdf_jsonld_codec::{
-    EncodeError, InputForm, JsonLdReader, JsonLdWriter, RdfDirection, ReadOptions, WriteOptions,
+    EncodeError, InputForm, JsonLdReader, JsonLdWriter, JsonLiteralForm, RdfDirection, ReadOptions,
+    WriteOptions,
 };
 use rdf_structural_model::{
     BlankNodeId, DatasetItem, GraphName, Literal, Quad, Subject, Term, Triple,
@@ -71,6 +72,7 @@ async fn round_trips_expanded_quads_and_does_not_serialize_blank_scope() {
             base: None,
             max_bytes: 1024,
             max_quads: 3,
+            json_literals: JsonLiteralForm::Engine,
         },
     )
     .unwrap();
@@ -202,6 +204,7 @@ async fn round_trips_language_and_typed_lexical_value() {
         base: None,
         max_bytes: 1024,
         max_quads: 2,
+        json_literals: JsonLiteralForm::Engine,
     };
     let mut reader = JsonLdReader::new(bytes.as_slice(), settings).unwrap();
     for value in values {
@@ -251,6 +254,7 @@ async fn emits_native_json_values_for_rdf_json_literals() {
                 base: None,
                 max_bytes: 256,
                 max_quads: 1,
+                json_literals: JsonLiteralForm::Engine,
             },
         )
         .unwrap();
@@ -350,6 +354,7 @@ async fn blank_type_uses_the_same_label_as_its_graph() {
             base: None,
             max_bytes: 256,
             max_quads: 1,
+            json_literals: JsonLiteralForm::Engine,
         },
     )
     .unwrap();
@@ -678,6 +683,7 @@ async fn rejects_unpaired_surrogates_in_json_values_and_object_keys_before_writi
             base: None,
             max_bytes: 256,
             max_quads: 1,
+            json_literals: JsonLiteralForm::Engine,
         },
     )
     .unwrap();
@@ -737,6 +743,7 @@ async fn projects_empty_list_objects_without_rewriting_rest_or_type_links() {
             base: None,
             max_bytes: 1024,
             max_quads: quads.len(),
+            json_literals: JsonLiteralForm::Engine,
         },
     )
     .unwrap();

@@ -9,7 +9,7 @@ use std::{
 use iri_rfc3987::Iri;
 use rdf_jsonld_codec::{
     IndexedCursor, IndexedDataset, IndexedWriteError, InputForm, JsonLdReader, JsonLdWriter,
-    ProcessingMode, ReadOptions, Scan, WriteOptions,
+    JsonLiteralForm, ProcessingMode, ReadOptions, Scan, WriteOptions,
 };
 use rdf_structural_model::{
     BlankNodeId, DatasetItem, GraphName, Literal, Quad, Subject, Term, Triple,
@@ -178,6 +178,7 @@ async fn indexed_writer_folds_pinned_nonempty_lists_in_default_and_named_graphs(
                 base: None,
                 max_bytes: 8192,
                 max_quads: 32,
+                json_literals: JsonLiteralForm::Engine,
             },
         )
         .unwrap();
@@ -605,6 +606,7 @@ async fn nested_list_depth_limit_fails_before_the_staged_item_reaches_the_sink()
             base: None,
             max_bytes: 8192,
             max_quads: 128,
+            json_literals: JsonLiteralForm::Engine,
         },
     )
     .unwrap();
