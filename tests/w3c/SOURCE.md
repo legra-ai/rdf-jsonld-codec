@@ -114,6 +114,9 @@ The `t0020` and `t0021` checks compare retained list links and projected
 tails with the pinned output, both in source order and reversed order.
 In `t0020` a cross-graph tail reference prevents folding that tail.
 In `t0021` a shared head remains explicit and its private tail folds.
-All four datasets round-trip up to blank-node renaming. The pinned
-cycle input `t0012` also round-trips with its collection statements
-explicit. These checks are separate from the 26 flat projections.
+The nested-list cases `tli01` through `tli03` match their expected ordered
+lists in both source orders. All seven datasets round-trip up to blank-node
+renaming. The pinned cycle input `t0012` and typed-cell input `t0016` also
+round-trip with their cycle and type assertions preserved. The typed-cell
+case does not claim the W3C projection that removes those type assertions.
+These checks are separate from the 26 flat projections.
