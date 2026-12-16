@@ -55,6 +55,15 @@ implementation at [upstream revision 8ee0d5f](https://github.com/oxigraph/oxigra
 also lacks loader configuration. Those W3C cases require a loader exposed
 through the async engine, with context resolution still under caller control.
 
+The offline blocking-backend control replays 19 of those context-related
+cases, using 16 additional byte-pinned context files and the existing
+fixtures. It gets 17 exact graph or error matches. `ter02` and `ter03`
+report `context overflow`, including in forced JSON-LD 1.0 mode.
+The control also exercises redirect-relative context resolution and 32
+sequential distinct cached contexts. See the [async loader boundary](../../docs/remote-context-loader.md)
+for the engine and budget implications. The blocking control leaves the
+Tokio ToRDF outcomes unchanged.
+
 The reader also lacks an engine setting for `rdfDirection`. The published
 engine's optional RDF 1.2 conversion only preserves direction when a
 language is present and represents it as a native directional literal.
