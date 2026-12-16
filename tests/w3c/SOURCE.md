@@ -12,80 +12,46 @@ and its input and expected-output files retain their upstream bytes.
 
 The public Tokio reader must reach EOF for a positive case. Positive
 evaluation results are compared as RDF datasets up to blank-node
-renaming. The comparison includes graph names. Negative evaluation
-results must carry the exact expected JSON-LD error code. The harness
-uses the manifest's per-document base IRI and its explicit processing
-mode when supplied. The suite's test vocabulary specifies JSON-LD 1.1
-as the default processing mode, and `specVersion` identifies the
-specification used by a case. An unsupported option or document feature
-has its own outcome. A broken fixture or unexpected infrastructure failure
-fails the qualification run.
+renaming. The comparison includes graph names and uses the crate's own
+test helper: expected N-Quads are parsed with `rdf-line-codec`, and
+isomorphism is decided by iterated blank-node colour refinement followed
+by an exact backtracking bijection check. Language tags compare
+case-insensitively. Negative evaluation results must carry the exact
+expected JSON-LD error code. No Oxigraph crate takes part in the reader
+or in the comparison.
+
+The harness uses the manifest's per-document base IRI and maps every
+manifest option to a reader option: `processingMode`, `useJCS` to
+`JsonLiteralForm::Jcs`, `rdfDirection` to `RdfDirection::I18nDatatype` or
+`RdfDirection::CompoundLiteral`, `expandContext` to `ExpandContext::Iri`
+resolved against the manifest base, and `produceGeneralizedRdf` to
+`ReadOptions::produce_generalized_rdf` with statements read through
+`next_generalized_quad`. The suite's test vocabulary makes JSON-LD 1.1 the
+default processing mode and states that `specVersion` names the
+specification a case applies to; a case with `specVersion` `json-ld-1.0`
+and no explicit `processingMode` therefore runs in JSON-LD 1.0 mode. An
+infrastructure failure fails the run.
 
 | Result | Cases |
 | --- | ---: |
-| Pass | 446 |
-| Unsupported option | 8 |
-| Dataset mismatch | 5 |
-| Unexpected acceptance | 4 |
-| Unexpected syntax error | 3 |
-| Wrong error code | 2 |
+| Pass | 468 |
 
-The IRI resolution cases `t0122` and `t0123` retain dot segments from
-the active base path in relative resolutions. For example, `t0123`
-produces `http://a/bb/ccc/../g` where the expected object is
-`http://a/bb/g`. One other dataset mismatch is scoped-context case
-`tc013`.
-
-Cases `te115` and `te116` expect invalid vocabulary mapping errors for
-JSON-LD 1.0 specification cases that omit an explicit processing mode.
-A separate regression forces JSON-LD 1.0 mode and observes the same
-unexpected acceptance. These failures remain visible in
-[to-rdf.tsv](to-rdf.tsv).
+Every case passes; there are no exceptions. The generalized RDF cases
+`t0118` and `te075` produce blank-node predicates as
+`rdf_structural_model::GeneralizedQuad` values. The expected N-Quads of
+those two cases carry blank-node predicates that N-Quads cannot express,
+so the harness rewrites such a predicate to a marker IRI before parsing
+and maps it back to a blank node for the comparison.
 
 Remote contexts resolve through an offline fixture loader passed to the
-public reader. It serves 21 byte-pinned context files from this revision
+public reader. It serves 22 byte-pinned context files from this revision
 and refuses every other IRI, and the run checks the exact set of requested
-IRIs. `ter02` and `ter03` report `context overflow` where the JSON-LD 1.0
-fixtures expect `recursive context inclusion`, including in forced
-JSON-LD 1.0 mode. See the [async context loader](../../docs/remote-context-loader.md)
-for the loader, its budgets, and the reason for those two outcomes.
+IRIs. See the [async context loader](../../docs/remote-context-loader.md).
 
-The reader also lacks an engine setting for `rdfDirection`. The published
-engine's optional RDF 1.2 conversion only preserves direction when a
-language is present and represents it as a native directional literal.
-The JSON-LD 1.1 i18n-datatype and compound-literal modes need the original
-direction even without a language, as in `tdi09` and `tdi11`. Postprocessing
-the default quads cannot reconstruct that information. Generalized RDF
-requires blank-node predicates, which the public quad and shared triple
-types cannot represent.
-
-The harness maps `useJCS` to `JsonLiteralForm::Jcs`, and all 23 `tjs`
-cases pass. The engine already serializes `@json` values with sorted
-members and ECMAScript number formatting, so these fixtures pass in either
-form. They do not discriminate the two forms. The engine sorts member names by
-UTF-8 bytes, while RFC 8785 requires UTF-16 code units, and a reader
-regression test covers that difference. The quad output cannot tell an
-`@json` value from an explicit RDF JSON datatype IRI on a string, so `Jcs`
-also canonicalizes such a lexical form when it parses as one JSON value
-with finite numbers. That changes its spelling but not its JSON value.
-
-### Remaining cases and upstream status
-
-Each of the 22 remaining cases needs a change in the expansion engine. Upstream
-issue [oxigraph#1901](https://github.com/oxigraph/oxigraph/issues/1901)
-reports all of them. The reader cannot close them correctly by preprocessing
-or postprocessing its input or quads.
-
-| Cases | Outcome | Reason | Upstream status |
-| --- | --- | --- | --- |
-| `t0122`, `t0123`, `te062`, `te091` | Dataset mismatch | The engine keeps dot segments from the base path when it resolves relative IRIs. | Fixed on Oxigraph `main` according to [#1901](https://github.com/oxigraph/oxigraph/issues/1901). Oxigraph `main` is `oxjsonld` 0.3.0-dev, and 0.2.8 from the 0.5 branch lacks the fix. |
-| `tc013` | Dataset mismatch | The engine expands a type map value before it applies the type key's scoped context. | Merged in [#1931](https://github.com/oxigraph/oxigraph/pull/1931), not yet in an `oxjsonld` 0.2 release |
-| `tli12` | Unexpected `invalid base IRI` | The engine rejects an invalid `@base` instead of ignoring it. | Merged in [#1932](https://github.com/oxigraph/oxigraph/pull/1932), not yet in an `oxjsonld` 0.2 release |
-| `te077` | Unsupported `expandContext` | The engine has no initial expansion context option. Wrapping the input in a `@graph` changes the meaning of a top-level `@graph` object. | Proposed in [#1902](https://github.com/oxigraph/oxigraph/pull/1902), which was closed without that part. Still skipped upstream. |
-| `tdi09` to `tdi13` | Unsupported `rdfDirection` | Quads lose the base direction of a string that has no language. | Upstream declined the i18n-datatype and compound-literal modes in [#1902](https://github.com/oxigraph/oxigraph/pull/1902). |
-| `t0118`, `te075` | Unsupported `produceGeneralizedRdf` | Blank-node predicates fit neither `oxrdf::Quad` nor the shared triple. | Out of scope upstream in [#1901](https://github.com/oxigraph/oxigraph/issues/1901). Here, it needs a shared-model change. |
-| `te026`, `te071`, `te115`, `te116`, `ter24`, `ter32` | Unexpected syntax or acceptance | These are JSON-LD 1.0 specification cases. The engine applies 1.1 term and list rules in 1.0 mode. | Declined in [#1902](https://github.com/oxigraph/oxigraph/pull/1902). Upstream skips `specVersion` 1.0 cases. |
-| `ter02`, `ter03` | `context overflow` | These are JSON-LD 1.0 recursive inclusion errors. See the loader documentation. | Declined in [#1902](https://github.com/oxigraph/oxigraph/pull/1902). Upstream skips `specVersion` 1.0 cases. |
+All 23 `tjs` cases pass. They do not discriminate the default JSON literal
+form, which sorts members by UTF-8 bytes, from `Jcs`, which sorts by UTF-16
+code units as RFC 8785 requires; a reader regression test covers that
+difference.
 
 Run the locked qualification with `cargo test --locked --test to_rdf`.
 The tests read local fixtures only.

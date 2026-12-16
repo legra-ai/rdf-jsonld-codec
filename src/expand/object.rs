@@ -1,0 +1,192 @@
+//! Expansion of a map element (Expansion algorithm steps 7 to 20).
+
+use std::collections::BTreeSet;
+
+use iri_rfc3987::Iri;
+
+use super::context::{ActiveContext, ProcessFlags};
+use super::expander::Expander;
+use super::halt::{Expanded, Halt};
+use crate::error::JsonLdErrorCode as Code;
+use crate::expand::iri::is_absolute;
+use crate::json::{JsonObject, JsonValue};
+
+/// The contexts and accumulators shared by the entries of one map.
+pub(super) struct Entries<'c> {
+    pub(super) active: &'c ActiveContext,
+    pub(super) type_scoped: &'c ActiveContext,
+    pub(super) property: Option<&'c str>,
+    pub(super) base_url: Option<&'c Iri<String>>,
+    pub(super) input_type: Option<String>,
+    pub(super) result: JsonObject,
+    pub(super) nests: BTreeSet<String>,
+}
+
+impl Expander<'_> {
+    pub(super) fn object(
+        &self,
+        active: &ActiveContext,
+        property: Option<&str>,
+        element: &JsonObject,
+        base_url: Option<&Iri<String>>,
+        from_map: bool,
+    ) -> Expanded<JsonValue> {
+        let mut current = active.clone();
+        if let Some(previous) = &active.previous
+            && !from_map
+            && !Self::keeps_scope(active, element)
+        {
+            current = (**previous).clone();
+        }
+        if let Some(definition) = property.and_then(|name| active.term(name))
+            && let Some(context) = &definition.context
+        {
+            let flags = ProcessFlags {
+                override_protected: true,
+                ..ProcessFlags::DEFAULT
+            };
+            current =
+                self.contexts
+                    .process(&current, context, definition.base_url.as_ref(), flags)?;
+        }
+        if let Some(context) = element.get("@context") {
+            current = self
+                .contexts
+                .process(&current, context, base_url, ProcessFlags::DEFAULT)?;
+        }
+        let type_scoped = current.clone();
+        let mut input_type = None;
+        let mut first_type = true;
+        for (key, value) in element {
+            if type_scoped.expand_iri(key, false, true).as_deref() != Some("@type") {
+                continue;
+            }
+            // bounded: the type names of one bounded map entry.
+            let mut terms: Vec<&str> = value.items().iter().filter_map(JsonValue::as_str).collect();
+            terms.sort_unstable();
+            for term in &terms {
+                if let Some(definition) = type_scoped.term(term)
+                    && let Some(context) = &definition.context
+                {
+                    let flags = ProcessFlags {
+                        propagate: false,
+                        ..ProcessFlags::DEFAULT
+                    };
+                    current = self.contexts.process(
+                        &current,
+                        context,
+                        definition.base_url.as_ref(),
+                        flags,
+                    )?;
+                }
+            }
+            if first_type {
+                first_type = false;
+                input_type = value
+                    .items()
+                    .last()
+                    .and_then(JsonValue::as_str)
+                    .and_then(|last| current.expand_iri(last, false, true));
+            }
+        }
+        let mut entries = Entries {
+            active: &current,
+            type_scoped: &type_scoped,
+            property,
+            base_url,
+            input_type,
+            result: JsonObject::new(),
+            nests: BTreeSet::new(),
+        };
+        self.entries(&mut entries, element)?;
+        self.nested(&mut entries, element)?;
+        let result = entries.result;
+        Self::finish(&current, property, result)
+    }
+
+    fn keeps_scope(active: &ActiveContext, element: &JsonObject) -> bool {
+        let expands_to = |key: &str, keyword: &str| {
+            active.expand_iri(key, false, true).as_deref() == Some(keyword)
+        };
+        element.keys().any(|key| expands_to(key, "@value"))
+            || (element.len() == 1 && element.keys().all(|key| expands_to(key, "@id")))
+    }
+
+    fn finish(
+        active: &ActiveContext,
+        property: Option<&str>,
+        mut result: JsonObject,
+    ) -> Expanded<JsonValue> {
+        if let Some(value) = result.get("@value") {
+            Self::check_value_object(&result, value)?;
+            let json = result.get("@type").and_then(JsonValue::as_str) == Some("@json");
+            if *value == JsonValue::Null && !json {
+                return Ok(JsonValue::Null);
+            }
+        } else if let Some(kind) = result.get_mut("@type") {
+            if !matches!(kind, JsonValue::Array(_)) {
+                *kind = JsonValue::Array(vec![std::mem::replace(kind, JsonValue::Null)]);
+            }
+        } else if result.contains_key("@set") || result.contains_key("@list") {
+            if result
+                .keys()
+                .any(|key| !matches!(key.as_str(), "@set" | "@list" | "@index"))
+                || (result.contains_key("@set") && result.contains_key("@list"))
+            {
+                return Err(Halt::code(Code::InvalidSetOrListObject, "@set or @list"));
+            }
+            if let Some(set) = result.remove("@set") {
+                return Ok(set);
+            }
+        }
+        let _ = active;
+        if result.len() == 1 && result.contains_key("@language") {
+            return Ok(JsonValue::Null);
+        }
+        if property.is_none() || property == Some("@graph") {
+            let floating = result.is_empty()
+                || result.contains_key("@value")
+                || result.contains_key("@list")
+                || (result.len() == 1 && result.contains_key("@id"));
+            if floating {
+                return Ok(JsonValue::Null);
+            }
+        }
+        Ok(JsonValue::Object(result))
+    }
+
+    fn check_value_object(result: &JsonObject, value: &JsonValue) -> Expanded<()> {
+        let invalid = |detail: &str| Err(Halt::code(Code::InvalidValueObject, detail));
+        if result.keys().any(|key| {
+            !matches!(
+                key.as_str(),
+                "@direction" | "@index" | "@language" | "@type" | "@value"
+            )
+        }) {
+            return invalid("unexpected entry");
+        }
+        let kind = result.get("@type");
+        if kind.is_some() && (result.contains_key("@language") || result.contains_key("@direction"))
+        {
+            return invalid("@type with @language or @direction");
+        }
+        if kind.and_then(JsonValue::as_str) == Some("@json") {
+            return Ok(());
+        }
+        if *value == JsonValue::Null {
+            return Ok(());
+        }
+        if !value.is_scalar() {
+            return Err(Halt::code(Code::InvalidValueObjectValue, "@value"));
+        }
+        if result.contains_key("@language") && !matches!(value, JsonValue::String(_)) {
+            return Err(Halt::code(Code::InvalidLanguageTaggedValue, "@language"));
+        }
+        if let Some(kind) = kind
+            && !kind.as_str().is_some_and(is_absolute)
+        {
+            return Err(Halt::code(Code::InvalidTypedValue, "@type"));
+        }
+        Ok(())
+    }
+}

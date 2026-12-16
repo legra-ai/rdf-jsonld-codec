@@ -1,0 +1,290 @@
+//! Property entries of a map element (Expansion algorithm steps 13.5 to 14).
+
+use super::context::{ActiveContext, Container, Mapping, ProcessFlags};
+use super::expander::{Expander, list_object};
+use super::halt::{Expanded, Halt};
+use super::keyword::append;
+use super::object::Entries;
+use crate::error::JsonLdErrorCode as Code;
+use crate::json::{JsonObject, JsonValue};
+
+impl Expander<'_> {
+    pub(super) fn property_entry(
+        &self,
+        entries: &mut Entries<'_>,
+        key: &str,
+        property: &str,
+        value: &JsonValue,
+    ) -> Expanded<()> {
+        let active = entries.active;
+        let definition = active.term(key);
+        let container = definition.map(|def| def.container).unwrap_or_default();
+        let mut expanded = if definition.and_then(|def| def.type_mapping.as_deref())
+            == Some("@json")
+        {
+            JsonValue::Object(JsonObject::from([
+                ("@value".to_owned(), value.clone()),
+                ("@type".to_owned(), JsonValue::String("@json".into())),
+            ]))
+        } else if let (true, JsonValue::Object(map)) = (container.has(Container::LANGUAGE), value) {
+            self.language_map(active, key, map)?
+        } else if let (true, JsonValue::Object(map)) = (
+            container.has(Container::INDEX)
+                || container.has(Container::TYPE)
+                || container.has(Container::ID),
+            value,
+        ) {
+            self.index_map(entries, key, container, map)?
+        } else {
+            self.expand(active, Some(key), value, entries.base_url, false)?
+        };
+        if expanded == JsonValue::Null {
+            return Ok(());
+        }
+        let is_list = expanded
+            .as_object()
+            .is_some_and(|o| o.contains_key("@list"));
+        if container.has(Container::LIST) && !is_list {
+            expanded = list_object(expanded.into_array());
+        }
+        if container.has(Container::GRAPH)
+            && !container.has(Container::ID)
+            && !container.has(Container::INDEX)
+        {
+            expanded = JsonValue::Array(
+                expanded
+                    .into_array()
+                    .into_iter()
+                    .map(graph_object)
+                    .collect(),
+            );
+        }
+        if definition.is_some_and(|def| def.reverse) {
+            let mut map = match entries.result.remove("@reverse") {
+                Some(JsonValue::Object(map)) => map,
+                _ => JsonObject::new(),
+            };
+            for item in expanded.items() {
+                if item
+                    .as_object()
+                    .is_some_and(|o| o.contains_key("@value") || o.contains_key("@list"))
+                {
+                    return Err(Halt::code(Code::InvalidReversePropertyValue, key));
+                }
+            }
+            append(&mut map, property, expanded);
+            entries
+                .result
+                .insert("@reverse".into(), JsonValue::Object(map));
+        } else {
+            append(&mut entries.result, property, expanded);
+        }
+        Ok(())
+    }
+
+    fn language_map(
+        &self,
+        active: &ActiveContext,
+        key: &str,
+        map: &JsonObject,
+    ) -> Expanded<JsonValue> {
+        let definition = active.term(key);
+        let direction = match definition.map(|def| &def.direction) {
+            Some(Mapping::Value(direction)) => Some(*direction),
+            Some(Mapping::Null) => None,
+            _ => active.direction,
+        };
+        let mut result = Vec::new();
+        for (language, values) in map {
+            for item in values.items() {
+                let JsonValue::String(_) = item else {
+                    if *item == JsonValue::Null {
+                        continue;
+                    }
+                    return Err(Halt::code(Code::InvalidLanguageMapValue, key));
+                };
+                let mut value = JsonObject::from([("@value".to_owned(), item.clone())]);
+                let none = language == "@none"
+                    || active.expand_iri(language, false, true).as_deref() == Some("@none");
+                if !none {
+                    value.insert("@language".into(), JsonValue::String(language.clone()));
+                }
+                if let Some(direction) = direction {
+                    value.insert(
+                        "@direction".into(),
+                        JsonValue::String(direction.as_str().into()),
+                    );
+                }
+                result.push(JsonValue::Object(value));
+            }
+        }
+        Ok(JsonValue::Array(result))
+    }
+
+    fn index_map(
+        &self,
+        entries: &Entries<'_>,
+        key: &str,
+        container: Container,
+        map: &JsonObject,
+    ) -> Expanded<JsonValue> {
+        let active = entries.active;
+        let index_key = active
+            .term(key)
+            .and_then(|def| def.index.clone())
+            .unwrap_or_else(|| "@index".into());
+        let mut result = Vec::new();
+        for (index, values) in map {
+            let mut map_context = active.clone();
+            if (container.has(Container::ID) || container.has(Container::TYPE))
+                && let Some(previous) = &active.previous
+            {
+                map_context = (**previous).clone();
+            }
+            if container.has(Container::TYPE)
+                && let Some(definition) = map_context.term(index)
+                && let Some(context) = definition.context.clone()
+            {
+                let base = definition.base_url.clone();
+                map_context = self.contexts.process(
+                    &map_context,
+                    &context,
+                    base.as_ref(),
+                    ProcessFlags::DEFAULT,
+                )?;
+            }
+            let expanded_index = active.expand_iri(index, false, true);
+            let none = expanded_index.as_deref() == Some("@none");
+            let items = JsonValue::Array(values.items().to_vec());
+            let items = self.expand(&map_context, Some(key), &items, entries.base_url, true)?;
+            for item in items.into_array() {
+                let item = self.index_item(active, container, &index_key, index, none, item)?;
+                result.push(item);
+            }
+        }
+        Ok(JsonValue::Array(result))
+    }
+
+    fn index_item(
+        &self,
+        active: &ActiveContext,
+        container: Container,
+        index_key: &str,
+        index: &str,
+        none: bool,
+        item: JsonValue,
+    ) -> Expanded<JsonValue> {
+        let mut item = item;
+        if container.has(Container::GRAPH) && !is_graph_object(&item) {
+            item = graph_object(item);
+        }
+        let JsonValue::Object(object) = &mut item else {
+            return Ok(item);
+        };
+        if container.has(Container::INDEX) && index_key != "@index" && !none {
+            let reexpanded = self.value(active, Some(index_key), &JsonValue::String(index.into()));
+            let Some(property) = active.expand_iri(index_key, false, true) else {
+                return Ok(item);
+            };
+            if object.contains_key("@value") {
+                return Err(Halt::code(Code::InvalidValueObject, index_key));
+            }
+            let mut values = vec![reexpanded];
+            if let Some(existing) = object.remove(&property) {
+                values.extend(existing.into_array());
+            }
+            object.insert(property, JsonValue::Array(values));
+        } else if container.has(Container::INDEX) && !object.contains_key("@index") && !none {
+            object.insert("@index".into(), JsonValue::String(index.into()));
+        } else if container.has(Container::ID) && !object.contains_key("@id") && !none {
+            let id = active.expand_iri(index, true, false);
+            object.insert("@id".into(), id.map_or(JsonValue::Null, JsonValue::String));
+        } else if container.has(Container::TYPE) && !none {
+            let mut types = vec![JsonValue::String(
+                active.expand_iri(index, false, true).unwrap_or_default(),
+            )];
+            if let Some(existing) = object.remove("@type") {
+                types.extend(existing.into_array());
+            }
+            object.insert("@type".into(), JsonValue::Array(types));
+        }
+        Ok(item)
+    }
+
+    pub(super) fn nested(&self, entries: &mut Entries<'_>, element: &JsonObject) -> Expanded<()> {
+        let nests = std::mem::take(&mut entries.nests);
+        for nest in nests {
+            let Some(values) = element.get(&nest) else {
+                continue;
+            };
+            if let Some(definition) = entries.active.term(&nest)
+                && let Some(context) = &definition.context
+            {
+                let flags = ProcessFlags {
+                    override_protected: true,
+                    ..ProcessFlags::DEFAULT
+                };
+                let scoped = self.contexts.process(
+                    entries.active,
+                    context,
+                    definition.base_url.as_ref(),
+                    flags,
+                )?;
+                let mut inner = Entries {
+                    active: &scoped,
+                    type_scoped: entries.type_scoped,
+                    property: entries.property,
+                    base_url: entries.base_url,
+                    input_type: entries.input_type.clone(),
+                    result: std::mem::take(&mut entries.result),
+                    nests: Default::default(),
+                };
+                let outcome = self.nest_values(&mut inner, &nest, values);
+                entries.result = inner.result;
+                outcome?;
+                continue;
+            }
+            self.nest_values(entries, &nest, values)?;
+        }
+        Ok(())
+    }
+
+    fn nest_values(
+        &self,
+        entries: &mut Entries<'_>,
+        nest: &str,
+        values: &JsonValue,
+    ) -> Expanded<()> {
+        {
+            for value in values.items() {
+                let JsonValue::Object(nested) = value else {
+                    return Err(Halt::code(Code::InvalidNestValue, nest));
+                };
+                if nested.keys().any(|key| {
+                    entries.active.expand_iri(key, false, true).as_deref() == Some("@value")
+                }) {
+                    return Err(Halt::code(Code::InvalidNestValue, nest));
+                }
+                self.entries(entries, nested)?;
+                self.nested(entries, nested)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+fn is_graph_object(value: &JsonValue) -> bool {
+    value.as_object().is_some_and(|object| {
+        object.contains_key("@graph")
+            && object
+                .keys()
+                .all(|key| matches!(key.as_str(), "@graph" | "@id" | "@index" | "@context"))
+    })
+}
+
+fn graph_object(value: JsonValue) -> JsonValue {
+    JsonValue::Object(JsonObject::from([(
+        "@graph".to_owned(),
+        JsonValue::Array(value.into_array()),
+    )]))
+}

@@ -11,10 +11,10 @@ use rdf_jsonld_codec::{
     IndexedCursor, IndexedDataset, IndexedWriteError, InputForm, JsonLdReader, JsonLdWriter,
     JsonLiteralForm, ProcessingMode, ReadOptions, Scan, WriteOptions,
 };
-use rdf_structural_model::{
-    BlankNodeId, DatasetItem, GraphName, Literal, Quad, Subject, Term, Triple,
-};
+use rdf_structural_model::{BlankNodeId, DatasetItem, GraphName};
 use serde_json::Value;
+
+mod common;
 
 fn iri(text: &str) -> Iri<String> {
     Iri::parse_owned(text.to_owned()).unwrap()
@@ -29,31 +29,8 @@ struct Dataset(Vec<DatasetItem>);
 impl Dataset {
     fn parse(bytes: &[u8]) -> Self {
         let mut result = Vec::new();
-        for quad in oxttl::NQuadsParser::new().for_slice(bytes) {
-            let quad = quad.unwrap();
-            let subject = match quad.subject {
-                oxrdf::NamedOrBlankNode::NamedNode(node) => Subject::Iri(iri(node.as_str())),
-                oxrdf::NamedOrBlankNode::BlankNode(node) => {
-                    Subject::BlankNode(blank(node.as_str()))
-                }
-            };
-            let object = match quad.object {
-                oxrdf::Term::NamedNode(node) => Term::Iri(iri(node.as_str())),
-                oxrdf::Term::BlankNode(node) => Term::BlankNode(blank(node.as_str())),
-                oxrdf::Term::Literal(literal) => Term::Literal(
-                    Literal::typed(literal.value(), iri(literal.datatype().as_str())).unwrap(),
-                ),
-                _ => panic!("fixture must use RDF 1.1 terms"),
-            };
-            let graph = match quad.graph_name {
-                oxrdf::GraphName::DefaultGraph => GraphName::Default,
-                oxrdf::GraphName::NamedNode(node) => GraphName::Iri(iri(node.as_str())),
-                oxrdf::GraphName::BlankNode(node) => GraphName::BlankNode(blank(node.as_str())),
-            };
-            let item = DatasetItem::Quad(Quad::new(
-                Triple::new(subject, iri(quad.predicate.as_str()), object),
-                graph,
-            ));
+        for quad in common::nquads(bytes, "urn:fixture:scope") {
+            let item = DatasetItem::Quad(quad);
             if !result.contains(&item) {
                 result.push(item);
             }
@@ -133,19 +110,10 @@ fn list_projection(document: &Value) -> Vec<(Option<String>, String, String, Val
     lists
 }
 
-fn assert_dataset_equivalent(nquads: &[u8], jsonld: &[u8]) {
-    use oxrdf::dataset::CanonicalizationAlgorithm::Unstable;
-    let mut expected = oxttl::NQuadsParser::new()
-        .for_slice(nquads)
-        .collect::<Result<oxrdf::Dataset, _>>()
-        .unwrap();
-    let mut actual = oxjsonld::JsonLdParser::new()
-        .for_slice(jsonld)
-        .collect::<Result<oxrdf::Dataset, _>>()
-        .unwrap();
-    expected.canonicalize(Unstable);
-    actual.canonicalize(Unstable);
-    assert_eq!(actual, expected);
+async fn assert_dataset_equivalent(nquads: &[u8], jsonld: &[u8]) {
+    let expected = common::Dataset::parse_nquads(nquads);
+    let actual = common::jsonld_dataset(jsonld).await;
+    assert!(actual.isomorphic(&expected), "{actual:?} != {expected:?}");
 }
 
 #[tokio::test]
@@ -168,7 +136,7 @@ async fn indexed_writer_folds_pinned_nonempty_lists_in_default_and_named_graphs(
         let output: Value = serde_json::from_slice(&bytes).unwrap();
         let expected: Value = serde_json::from_slice(expected).unwrap();
         assert_eq!(list_projection(&output), list_projection(&expected));
-        assert_dataset_equivalent(input, &bytes);
+        assert_dataset_equivalent(input, &bytes).await;
         let mut reader = JsonLdReader::new(
             bytes.as_slice(),
             ReadOptions {
@@ -179,6 +147,7 @@ async fn indexed_writer_folds_pinned_nonempty_lists_in_default_and_named_graphs(
                 max_bytes: 8192,
                 max_quads: 32,
                 json_literals: JsonLiteralForm::Engine,
+                ..ReadOptions::new(iri("urn:unused"))
             },
         )
         .unwrap();
@@ -208,7 +177,7 @@ _:a <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> _:a ."#
             control.write_dataset_item(item).await.unwrap();
         }
         assert_eq!(actual, control.finish().await.unwrap());
-        assert_dataset_equivalent(bytes, &actual);
+        assert_dataset_equivalent(bytes, &actual).await;
         assert!(matches!(
             JsonLdWriter::new(Vec::new(), options())
                 .write_indexed_dataset(&dataset, budget(1))
@@ -308,7 +277,7 @@ async fn unrelated_graph_outgoing_statements_prevent_folding() {
         item.get("http://example.com/literalList")
             .is_some_and(|values| values[0].get("@id").is_some())
     }));
-    assert_dataset_equivalent(&input, &bytes);
+    assert_dataset_equivalent(&input, &bytes).await;
 }
 
 #[tokio::test]
@@ -324,7 +293,7 @@ async fn suppression_is_independent_of_outer_dataset_order() {
             .unwrap();
         let output: Value = serde_json::from_slice(&bytes).unwrap();
         assert_eq!(list_projection(&output), list_projection(&expected));
-        assert_dataset_equivalent(input, &bytes);
+        assert_dataset_equivalent(input, &bytes).await;
         dataset.0.reverse();
     }
 }
@@ -461,7 +430,7 @@ async fn assert_pinned_shared_cell_projection(input: &[u8], expected: &[u8]) {
             projected_shared_cells(&actual),
             projected_shared_cells(&expected)
         );
-        assert_dataset_equivalent(input, &bytes);
+        assert_dataset_equivalent(input, &bytes).await;
         dataset.0.reverse();
     }
 }
@@ -509,7 +478,7 @@ async fn pinned_nested_lists_project_members_in_order() {
                 .unwrap();
             let actual: Value = serde_json::from_slice(&bytes).unwrap();
             assert_eq!(list_projection(&actual), list_projection(&expected));
-            assert_dataset_equivalent(input, &bytes);
+            assert_dataset_equivalent(input, &bytes).await;
             dataset.0.reverse();
         }
     }
@@ -538,7 +507,7 @@ async fn nested_folding_retains_a_member_with_another_use_in_a_different_graph()
         .unwrap();
     assert!(members[0]["@id"].as_str().unwrap().starts_with("_:"));
     assert_eq!(members[1]["@list"], serde_json::json!([{"@value":"b"}]));
-    assert_dataset_equivalent(&input, &bytes);
+    assert_dataset_equivalent(&input, &bytes).await;
 }
 
 #[tokio::test]
@@ -558,7 +527,7 @@ _:b <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> _:a ."#.as_slice(),
             .write_indexed_dataset(&dataset, budget(1000))
             .await
             .unwrap();
-        assert_dataset_equivalent(input, &bytes);
+        assert_dataset_equivalent(input, &bytes).await;
     }
 }
 
@@ -570,7 +539,7 @@ async fn an_explicit_rdf_list_type_remains_an_asserted_statement() {
         .write_indexed_dataset(&dataset, budget(10_000))
         .await
         .unwrap();
-    assert_dataset_equivalent(input, &bytes);
+    assert_dataset_equivalent(input, &bytes).await;
 }
 
 fn nesting_input(depth: usize) -> String {
@@ -607,6 +576,7 @@ async fn nested_list_depth_limit_fails_before_the_staged_item_reaches_the_sink()
             max_bytes: 8192,
             max_quads: 128,
             json_literals: JsonLiteralForm::Engine,
+            ..ReadOptions::new(iri("urn:unused"))
         },
     )
     .unwrap();

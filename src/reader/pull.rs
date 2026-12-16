@@ -1,0 +1,243 @@
+//! The public Tokio pull reader.
+
+use rdf_structural_model::{GeneralizedQuad, Quad};
+use tokio::io::AsyncRead;
+
+use super::document::{Document, Next, limit_error};
+use super::input::EventSource;
+use super::unit::{Outcome, Unit};
+use super::{DecodeError, ExpandContext, ReadOptions, ResourceLimit};
+use crate::context::{
+    ContextResolver, DocumentLoader, DocumentRequest, NoDocumentLoader, RequestProfile,
+};
+use crate::error::{JsonLdError, JsonLdErrorCode};
+use crate::expand::Halt;
+use crate::expand::context::{ActiveContext, RemoteDocumentBody};
+use crate::json::{JsonValue, LexerLimits};
+use crate::limit::LimitedInput;
+use crate::rdf::{BlankNodeTable, LiteralPolicy, RdfWalker, Statement};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum State {
+    Ready,
+    Reading,
+    Done,
+    Failed,
+}
+
+/// Read JSON-LD over Tokio and expose RDF quads on demand.
+///
+/// Each call pulls only the input needed for the next statement. Top-level
+/// array elements and members of a top-level `@graph` in streaming form are
+/// expanded one at a time; a top-level object that is itself a node is
+/// retained whole within [`crate::ReadLimits::max_item_bytes`]. Statements
+/// of an expanded item are produced one per call, not collected.
+pub struct JsonLdReader<R: AsyncRead + Unpin, L = NoDocumentLoader> {
+    source: EventSource<R>,
+    document: Document,
+    resolver: Option<ContextResolver<L>>,
+    blanks: BlankNodeTable,
+    walker: Option<RdfWalker>,
+    pending: Option<Unit>,
+    policy: LiteralPolicy,
+    options: ReadOptions,
+    loads: usize,
+    emitted: usize,
+    state: State,
+}
+
+impl<R: AsyncRead + Unpin> JsonLdReader<R> {
+    /// A reader that refuses every remote context.
+    pub fn new(input: R, options: ReadOptions) -> Result<Self, DecodeError> {
+        Self::build(input, options, None)
+    }
+}
+
+impl<R: AsyncRead + Unpin, L: DocumentLoader> JsonLdReader<R, L> {
+    /// Resolve remote contexts through `resolver`. Its per-document load
+    /// budget applies to this reader; its cache is shared with its clones.
+    pub fn with_resolver(
+        input: R,
+        options: ReadOptions,
+        resolver: ContextResolver<L>,
+    ) -> Result<Self, DecodeError> {
+        Self::build(input, options, Some(resolver))
+    }
+
+    fn build(
+        input: R,
+        options: ReadOptions,
+        resolver: Option<ContextResolver<L>>,
+    ) -> Result<Self, DecodeError> {
+        let lexer = LexerLimits {
+            max_value_bytes: options.limits.max_value_bytes,
+            max_depth: options.limits.max_depth,
+        };
+        let active = ActiveContext::new(options.base.clone(), options.processing_mode);
+        let pending = match &options.expand_context {
+            None => None,
+            Some(ExpandContext::Iri(iri)) => {
+                Some(Unit::Context(JsonValue::String(iri.as_str().to_owned())))
+            }
+            Some(ExpandContext::Json(text)) => {
+                let value =
+                    JsonValue::parse_slice(text.as_bytes(), lexer).map_err(DecodeError::Json)?;
+                let context = match value {
+                    JsonValue::Object(mut object) if object.contains_key("@context") => {
+                        object.remove("@context").unwrap_or(JsonValue::Null)
+                    }
+                    other => other,
+                };
+                Some(Unit::Context(context))
+            }
+        };
+        Ok(Self {
+            source: EventSource::new(LimitedInput::new(input, options.max_bytes), lexer),
+            document: Document::new(options.form, options.limits, active),
+            resolver,
+            blanks: BlankNodeTable::new(options.scope.clone(), options.limits.max_blank_nodes),
+            walker: None,
+            pending,
+            policy: LiteralPolicy {
+                rdf_direction: options.rdf_direction,
+                json: options.json_literals,
+            },
+            options,
+            loads: 0,
+            emitted: 0,
+            state: State::Ready,
+        })
+    }
+
+    /// Return a standard RDF quad or end of input. A statement with a
+    /// blank-node predicate, possible only with `produce_generalized_rdf`,
+    /// fails with [`DecodeError::UnsupportedTerm`].
+    ///
+    /// A late failure can follow earlier successful emissions. Commit an
+    /// atomic import only after successful EOF. Cancelling an in-progress
+    /// call invalidates the reader.
+    pub async fn next_quad(&mut self) -> Result<Option<Quad>, DecodeError> {
+        match self.next_statement().await? {
+            None => Ok(None),
+            Some(statement) => match statement.into_quad() {
+                Some(quad) => Ok(Some(quad)),
+                None => {
+                    self.state = State::Failed;
+                    Err(DecodeError::UnsupportedTerm)
+                }
+            },
+        }
+    }
+
+    /// Return the next statement in the generalized model, including
+    /// blank-node predicates when `produce_generalized_rdf` is set.
+    pub async fn next_generalized_quad(&mut self) -> Result<Option<GeneralizedQuad>, DecodeError> {
+        Ok(self
+            .next_statement()
+            .await?
+            .map(Statement::into_generalized))
+    }
+
+    async fn next_statement(&mut self) -> Result<Option<Statement>, DecodeError> {
+        match self.state {
+            State::Ready => {}
+            State::Done => return Ok(None),
+            State::Failed => return Err(DecodeError::Stopped),
+            State::Reading => {
+                self.state = State::Failed;
+                return Err(DecodeError::Interrupted);
+            }
+        }
+        self.state = State::Reading;
+        let outcome = self.advance().await;
+        self.state = match &outcome {
+            Ok(Some(_)) => State::Ready,
+            Ok(None) => State::Done,
+            Err(_) => State::Failed,
+        };
+        let statement = outcome?;
+        if statement.is_some() {
+            if self.emitted == self.options.max_quads {
+                self.state = State::Failed;
+                return Err(DecodeError::QuadLimit {
+                    limit: self.options.max_quads,
+                });
+            }
+            self.emitted += 1;
+        }
+        Ok(statement)
+    }
+
+    async fn advance(&mut self) -> Result<Option<Statement>, DecodeError> {
+        loop {
+            if let Some(walker) = &mut self.walker {
+                let next = walker.next(&mut self.blanks).map_err(|_| {
+                    DecodeError::ResourceLimit(ResourceLimit::BlankNodes {
+                        limit: self.options.limits.max_blank_nodes,
+                    })
+                })?;
+                match next {
+                    Some(statement)
+                        if statement.is_generalized() && !self.options.produce_generalized_rdf => {}
+                    Some(statement) => return Ok(Some(statement)),
+                    None => self.walker = None,
+                }
+                continue;
+            }
+            let unit = match self.pending.take() {
+                Some(unit) => unit,
+                None => match self.document.next_unit(&mut self.source).await? {
+                    Next::Unit(unit) => unit,
+                    Next::End => return Ok(None),
+                },
+            };
+            match self.document.run(&unit) {
+                Ok(Outcome::Context(active)) => self.document.active = active,
+                Ok(Outcome::Expanded(expanded)) => {
+                    self.walker = Some(RdfWalker::new(expanded, self.policy));
+                }
+                Err(Halt::Error(error)) => return Err(DecodeError::Syntax(error)),
+                Err(Halt::Limit(kind)) => return Err(limit_error(kind, &self.options.limits)),
+                Err(Halt::Load(url)) => {
+                    self.load(url).await?;
+                    self.pending = Some(unit);
+                }
+            }
+        }
+    }
+
+    async fn load(&mut self, url: iri_rfc3987::Iri<String>) -> Result<(), DecodeError> {
+        let Some(resolver) = &self.resolver else {
+            return Err(DecodeError::RemoteContext(JsonLdError::new(
+                JsonLdErrorCode::LoadingRemoteContextFailed,
+                url.as_str(),
+            )));
+        };
+        let limit = resolver.limits().max_loads_per_document().get();
+        let failure = |source| DecodeError::ContextLoad {
+            url: url.as_str().to_owned(),
+            source,
+        };
+        if self.loads == limit {
+            return Err(failure(crate::context::ContextLoadError::LoadLimit {
+                limit,
+            }));
+        }
+        self.loads += 1;
+        let request = DocumentRequest::new(url.clone(), RequestProfile::Context);
+        let resolved = resolver.resolve(&request).await.map_err(failure)?;
+        let lexer = LexerLimits {
+            max_value_bytes: self.options.limits.max_value_bytes,
+            max_depth: self.options.limits.max_depth,
+        };
+        let body = JsonValue::parse_slice(resolved.body(), lexer).ok();
+        self.document.store.insert(
+            url.as_str().to_owned(),
+            RemoteDocumentBody {
+                document_url: resolved.document_url().clone(),
+                body,
+            },
+        );
+        Ok(())
+    }
+}

@@ -1,18 +1,26 @@
 //! Pull-based JSON-LD to RDF dataset conversion using Tokio I/O.
 
 mod context;
+mod error;
+mod expand;
 mod jcs;
+mod json;
 mod limit;
+mod limits;
+mod rdf;
 mod reader;
-mod worker;
 
 pub use context::{
     ContextCacheLimits, ContextLimits, ContextLoadError, ContextResolver, DocumentLoader,
     DocumentRequest, LoadRefusal, NoDocumentLoader, RemoteDocument, RequestProfile,
 };
-
+pub use error::{JsonLdError, JsonLdErrorCode};
 pub use jcs::JsonLiteralForm;
-pub use reader::{DecodeError, InputForm, JsonLdReader, ProcessingMode, ReadOptions};
+pub use json::{JsonSyntaxError, JsonSyntaxReason};
+pub use limits::ReadLimits;
+pub use reader::{
+    DecodeError, ExpandContext, InputForm, JsonLdReader, ProcessingMode, ReadOptions, ResourceLimit,
+};
 
 mod writer;
 pub use writer::{

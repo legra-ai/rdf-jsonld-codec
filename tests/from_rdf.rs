@@ -4,8 +4,10 @@ use std::{collections::BTreeSet, path::Path};
 
 use iri_rfc3987::Iri;
 use rdf_jsonld_codec::{EncodeError, JsonLdWriter, RdfDirection, WriteOptions};
-use rdf_structural_model::{GraphName, LanguageTag, Literal, Quad, Subject, Term, Triple};
+use rdf_structural_model::{GraphName, Subject, Term};
 use serde_json::Value;
+
+mod common;
 
 const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/w3c");
 const SELECTED: &[&str] = &[
@@ -58,42 +60,20 @@ fn configuration(entry: &Value) -> WriteOptions {
 async fn write_projection(entry: &Value) -> Result<Value, EncodeError> {
     let input = fixture(entry["input"].as_str().unwrap());
     let mut writer = JsonLdWriter::new(Vec::new(), configuration(entry));
-    for quad in oxttl::NQuadsParser::new().for_slice(&input) {
-        let quad = quad.unwrap();
-        let oxrdf::NamedOrBlankNode::NamedNode(subject) = quad.subject else {
-            panic!("projection fixture must have an IRI subject");
-        };
-        let graph = match quad.graph_name {
-            oxrdf::GraphName::DefaultGraph => GraphName::Default,
-            oxrdf::GraphName::NamedNode(graph) => GraphName::Iri(iri(graph.as_str())),
-            _ => panic!("projection fixture graph must be the default graph or have an IRI"),
-        };
-        let object = match quad.object {
-            oxrdf::Term::NamedNode(node) => Term::Iri(iri(node.as_str())),
-            oxrdf::Term::Literal(value) => {
-                assert!(value.direction().is_none());
-                let value = if let Some(tag) = value.language() {
-                    Literal::language_tagged(
-                        value.value(),
-                        LanguageTag::try_new(tag.to_owned()).unwrap(),
-                    )
-                } else {
-                    Literal::typed(value.value(), iri(value.datatype().as_str())).unwrap()
-                };
-                Term::Literal(value)
-            }
-            _ => panic!("projection fixture object must be an IRI or a literal"),
-        };
-        writer
-            .write_quad(&Quad::new(
-                Triple::new(
-                    Subject::Iri(iri(subject.as_str())),
-                    iri(quad.predicate.as_str()),
-                    object,
-                ),
-                graph,
-            ))
-            .await?;
+    for quad in common::nquads(&input, "urn:fixture:scope") {
+        assert!(
+            matches!(quad.triple().subject(), Subject::Iri(_)),
+            "projection fixture must have an IRI subject"
+        );
+        assert!(
+            matches!(quad.graph(), GraphName::Default | GraphName::Iri(_)),
+            "projection fixture graph must be the default graph or have an IRI"
+        );
+        assert!(
+            matches!(quad.triple().object(), Term::Iri(_) | Term::Literal(_)),
+            "projection fixture object must be an IRI or a literal"
+        );
+        writer.write_quad(&quad).await?;
     }
     Ok(serde_json::from_slice(&writer.finish().await?).unwrap())
 }

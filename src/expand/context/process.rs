@@ -1,0 +1,284 @@
+//! The Context Processing algorithm.
+
+use std::sync::Arc;
+
+use iri_rfc3987::Iri;
+
+use super::define::DefineScope;
+use super::{ActiveContext, Direction, RemoteStore};
+use crate::error::JsonLdErrorCode as Code;
+use crate::expand::halt::{Expanded, Halt, LimitKind};
+use crate::expand::iri::{is_absolute, is_blank, resolve, resolve_absolute};
+use crate::json::{JsonObject, JsonValue};
+use crate::limits::ReadLimits;
+
+/// Flags of one context processing invocation.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct ProcessFlags {
+    pub(crate) override_protected: bool,
+    pub(crate) propagate: bool,
+    pub(crate) validate_scoped: bool,
+}
+
+impl ProcessFlags {
+    pub(crate) const DEFAULT: Self = Self {
+        override_protected: false,
+        propagate: true,
+        validate_scoped: true,
+    };
+}
+
+/// Processes local contexts against the remote documents loaded so far.
+#[derive(Clone, Copy)]
+pub(crate) struct ContextProcessor<'a> {
+    pub(crate) store: &'a RemoteStore,
+    pub(crate) limits: &'a ReadLimits,
+}
+
+impl ContextProcessor<'_> {
+    pub(crate) fn process(
+        &self,
+        active: &ActiveContext,
+        local: &JsonValue,
+        base_url: Option<&Iri<String>>,
+        flags: ProcessFlags,
+    ) -> Expanded<ActiveContext> {
+        self.process_with(active, local, base_url, &mut Vec::new(), flags)
+    }
+
+    pub(crate) fn process_with(
+        &self,
+        active: &ActiveContext,
+        local: &JsonValue,
+        base_url: Option<&Iri<String>>,
+        remote: &mut Vec<String>,
+        mut flags: ProcessFlags,
+    ) -> Expanded<ActiveContext> {
+        let mut result = active.clone();
+        if let JsonValue::Object(object) = local
+            && let Some(value) = object.get("@propagate")
+        {
+            let JsonValue::Boolean(propagate) = value else {
+                return Err(Halt::code(Code::InvalidPropagateValue, "@propagate"));
+            };
+            flags.propagate = *propagate;
+        }
+        if !flags.propagate && result.previous.is_none() {
+            result.previous = Some(Arc::new(active.clone()));
+        }
+        for context in local.items() {
+            match context {
+                JsonValue::Null => {
+                    if !flags.override_protected && result.has_protected_terms() {
+                        return Err(Halt::code(Code::InvalidContextNullification, "null"));
+                    }
+                    let previous = result.clone();
+                    result = active.reset();
+                    if !flags.propagate {
+                        result.previous = Some(Arc::new(previous));
+                    }
+                }
+                JsonValue::String(reference) => {
+                    result = self.remote(result, reference, base_url, remote, flags)?;
+                }
+                JsonValue::Object(object) => {
+                    self.local(&mut result, object, base_url, remote, flags)?;
+                }
+                _ => return Err(Halt::code(Code::InvalidLocalContext, "context")),
+            }
+        }
+        Ok(result)
+    }
+
+    fn remote(
+        &self,
+        result: ActiveContext,
+        reference: &str,
+        base_url: Option<&Iri<String>>,
+        remote: &mut Vec<String>,
+        flags: ProcessFlags,
+    ) -> Expanded<ActiveContext> {
+        let Some(url) = resolve_absolute(reference, base_url) else {
+            return Err(Halt::code(Code::LoadingRemoteContextFailed, reference));
+        };
+        if !flags.validate_scoped && remote.iter().any(|seen| seen == url.as_str()) {
+            return Ok(result);
+        }
+        if result.is_1_0() && remote.iter().any(|seen| seen == url.as_str()) {
+            return Err(Halt::code(Code::RecursiveContextInclusion, url.as_str()));
+        }
+        if remote.len() >= self.limits.max_remote_context_depth {
+            return Err(Halt::code(Code::ContextOverflow, url.as_str()));
+        }
+        remote.push(url.as_str().to_owned());
+        let document = self.load(&url)?;
+        let Some(body) = &document.body else {
+            return Err(Halt::code(Code::LoadingRemoteContextFailed, url.as_str()));
+        };
+        let Some(context) = body.as_object().and_then(|body| body.get("@context")) else {
+            return Err(Halt::code(Code::InvalidRemoteContext, url.as_str()));
+        };
+        let flags = ProcessFlags {
+            validate_scoped: flags.validate_scoped,
+            ..ProcessFlags::DEFAULT
+        };
+        let processed = self.process_with(
+            &result,
+            context,
+            Some(&document.document_url),
+            remote,
+            flags,
+        );
+        remote.pop();
+        processed
+    }
+
+    pub(crate) fn load(&self, url: &Iri<String>) -> Expanded<Arc<super::RemoteDocumentBody>> {
+        self.store
+            .get(url.as_str())
+            .ok_or_else(|| Halt::Load(url.clone()))
+    }
+
+    fn local(
+        &self,
+        result: &mut ActiveContext,
+        object: &JsonObject,
+        base_url: Option<&Iri<String>>,
+        remote: &mut [String],
+        flags: ProcessFlags,
+    ) -> Expanded<()> {
+        let imported;
+        let mut object = object;
+        if let Some(version) = object.get("@version") {
+            if *version != JsonValue::Number(1.1) {
+                return Err(Halt::code(Code::InvalidVersionValue, "@version"));
+            }
+            if result.is_1_0() {
+                return Err(Halt::code(Code::ProcessingModeConflict, "@version"));
+            }
+        }
+        if result.is_1_0() {
+            for keyword in ["@import", "@direction", "@propagate", "@protected"] {
+                if object.contains_key(keyword) {
+                    return Err(Halt::code(Code::InvalidContextEntry, keyword));
+                }
+            }
+        }
+        if let Some(import) = object.get("@import") {
+            imported = self.import(import, object, base_url)?;
+            object = &imported;
+        }
+        if let Some(base) = object.get("@base")
+            && remote.is_empty()
+        {
+            result.base = match base {
+                JsonValue::Null => None,
+                JsonValue::String(text) if is_absolute(text) => Iri::parse_owned(text.clone()).ok(),
+                JsonValue::String(text) => match &result.base {
+                    Some(current) => resolve_absolute(text, Some(current)),
+                    None => return Err(Halt::code(Code::InvalidBaseIri, text.as_str())),
+                },
+                _ => return Err(Halt::code(Code::InvalidBaseIri, "@base")),
+            };
+        }
+        if let Some(vocab) = object.get("@vocab") {
+            result.vocab = match vocab {
+                JsonValue::Null => None,
+                JsonValue::String(text)
+                    if result.is_1_0() && (is_blank(text) || is_absolute(text)) =>
+                {
+                    Some(text.clone())
+                }
+                JsonValue::String(text) if !result.is_1_0() => {
+                    Some(result.expand_iri(text, true, true).unwrap_or_default())
+                }
+                _ => return Err(Halt::code(Code::InvalidVocabMapping, "@vocab")),
+            };
+        }
+        if let Some(language) = object.get("@language") {
+            result.language = match language {
+                JsonValue::Null => None,
+                JsonValue::String(text) => Some(text.to_ascii_lowercase()),
+                _ => return Err(Halt::code(Code::InvalidDefaultLanguage, "@language")),
+            };
+        }
+        if let Some(direction) = object.get("@direction") {
+            result.direction = match direction {
+                JsonValue::Null => None,
+                JsonValue::String(text) => Some(
+                    Direction::parse(text)
+                        .ok_or_else(|| Halt::code(Code::InvalidBaseDirection, text.as_str()))?,
+                ),
+                _ => return Err(Halt::code(Code::InvalidBaseDirection, "@direction")),
+            };
+        }
+        if let Some(propagate) = object.get("@propagate")
+            && !matches!(propagate, JsonValue::Boolean(_))
+        {
+            return Err(Halt::code(Code::InvalidPropagateValue, "@propagate"));
+        }
+        let protected = match object.get("@protected") {
+            None => false,
+            Some(JsonValue::Boolean(value)) => *value,
+            Some(_) => return Err(Halt::code(Code::InvalidProtectedValue, "@protected")),
+        };
+        let mut scope = DefineScope::new(object, base_url, protected, flags, remote);
+        for key in object.keys() {
+            if matches!(
+                key.as_str(),
+                "@base"
+                    | "@direction"
+                    | "@import"
+                    | "@language"
+                    | "@propagate"
+                    | "@protected"
+                    | "@version"
+                    | "@vocab"
+            ) {
+                continue;
+            }
+            self.define(result, &mut scope, key)?;
+        }
+        if result.terms.len() > self.limits.max_context_terms {
+            return Err(Halt::Limit(LimitKind::ContextTerms));
+        }
+        Ok(())
+    }
+
+    fn import(
+        &self,
+        import: &JsonValue,
+        object: &JsonObject,
+        base_url: Option<&Iri<String>>,
+    ) -> Expanded<JsonObject> {
+        let JsonValue::String(reference) = import else {
+            return Err(Halt::code(Code::InvalidImportValue, "@import"));
+        };
+        let url = resolve_absolute(reference, base_url).ok_or_else(|| {
+            Halt::code(
+                Code::LoadingRemoteContextFailed,
+                resolve(reference, base_url),
+            )
+        })?;
+        let document = self.load(&url)?;
+        let Some(body) = &document.body else {
+            return Err(Halt::code(Code::LoadingRemoteContextFailed, url.as_str()));
+        };
+        let Some(JsonValue::Object(context)) =
+            body.as_object().and_then(|body| body.get("@context"))
+        else {
+            return Err(Halt::code(Code::InvalidRemoteContext, url.as_str()));
+        };
+        if context.contains_key("@import") {
+            return Err(Halt::code(Code::InvalidContextEntry, "@import"));
+        }
+        // bounded: a merged copy of two contexts already held in memory.
+        let mut merged = context.clone();
+        for (key, value) in object {
+            if key != "@import" {
+                merged.insert(key.clone(), value.clone());
+            }
+        }
+        Ok(merged)
+    }
+}

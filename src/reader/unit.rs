@@ -1,0 +1,71 @@
+//! Restartable units of expansion work.
+
+use std::sync::Arc;
+
+use iri_rfc3987::Iri;
+
+use crate::expand::context::{ActiveContext, ProcessFlags};
+use crate::expand::{Expanded, Expander};
+use crate::json::JsonValue;
+
+/// One bounded piece of the document whose expansion can be retried after
+/// a remote document is loaded. Expansion is pure, so a retry is exact.
+#[derive(Debug)]
+pub(super) enum Unit {
+    /// A context that replaces the document's top-level active context.
+    Context(JsonValue),
+    /// A top-level array element.
+    Element(JsonValue),
+    /// A whole top-level object.
+    Document(JsonValue),
+    /// A member of a streamed top-level `@graph`.
+    GraphMember(JsonValue),
+}
+
+/// What a completed unit produced.
+pub(super) enum Outcome {
+    Context(Arc<ActiveContext>),
+    Expanded(JsonValue),
+}
+
+impl Unit {
+    pub(super) fn run(
+        &self,
+        expander: Expander<'_>,
+        active: &ActiveContext,
+        base: Option<&Iri<String>>,
+    ) -> Expanded<Outcome> {
+        match self {
+            Self::Context(context) => Ok(Outcome::Context(Arc::new(expander.contexts.process(
+                active,
+                context,
+                base,
+                ProcessFlags::DEFAULT,
+            )?))),
+            Self::Element(element) => Ok(Outcome::Expanded(
+                expander.expand(active, None, element, base, false)?,
+            )),
+            Self::Document(document) => {
+                let expanded = expander.expand(active, None, document, base, false)?;
+                Ok(Outcome::Expanded(unwrap_default_graph(expanded)))
+            }
+            Self::GraphMember(member) => Ok(Outcome::Expanded(expander.expand(
+                active,
+                Some("@graph"),
+                member,
+                base,
+                false,
+            )?)),
+        }
+    }
+}
+
+/// A top-level map with only `@graph` stands for the default graph.
+fn unwrap_default_graph(expanded: JsonValue) -> JsonValue {
+    match expanded {
+        JsonValue::Object(mut object) if object.len() == 1 && object.contains_key("@graph") => {
+            object.remove("@graph").unwrap_or(JsonValue::Null)
+        }
+        other => other,
+    }
+}

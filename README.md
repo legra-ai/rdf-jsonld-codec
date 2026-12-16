@@ -1,32 +1,51 @@
 # rdf-jsonld-codec
 
-Rust JSON-LD dataset codec. The first implementation provides an offline
-Tokio reader that yields shared RDF quads through `next_quad`. It uses the
-public `oxjsonld` expansion engine and preserves IRI and blank-node graph
-names on emitted quads. The caller supplies a per-document blank-node scope,
-an optional base IRI, a JSON-LD 1.0 or 1.1 processing mode, a byte cap,
-and a maximum number of output quads.
+Rust JSON-LD dataset codec. `JsonLdReader` is a native JSON-LD 1.1
+processor: Context Processing, Expansion and Deserialize JSON-LD to RDF,
+written over `rdf-structural-model` with no Oxigraph dependency. It is one
+Tokio pull API that yields shared RDF quads through `next_quad`, one per
+call, and reads input only when the next statement needs it. There is no
+blocking pool and no synchronous variant. The caller supplies a
+per-document blank-node scope, an optional base IRI, a JSON-LD 1.0 or 1.1
+processing mode, a byte cap and a maximum number of output quads.
 
-`InputForm::General` handles inline contexts and may buffer object data to
-handle members that appear later. `InputForm::Streaming` accepts the key order
-described by the [Streaming JSON-LD Working Group Note](https://www.w3.org/TR/2020/NOTE-json-ld11-streaming-20200507/).
-A streaming fixture checks that a quad arrives while the source remains open.
-Each call advances the source on demand. The byte cap limits input and the
-output cap limits delivered quads. Internal expansion state has no separate
-byte budget yet.
+A bounded incremental tokenizer feeds the reader. `ReadLimits` bounds
+nesting depth, the size of one JSON token, the size of one retained item,
+the term definitions of an active context, the chain of remote contexts
+and the number of labelled blank nodes. JSON-LD cannot always expand a
+member before later members of its object are known, for example when
+`@context` follows data, so the reader retains one item at a time: one
+top-level array element, or one member of a top-level `@graph` in
+streaming form, or a whole top-level object that is itself a node. Its
+statements are then produced one per call from that item rather than
+collected.
 
-The reader uses RDF 1.1 conversion with the engine's default direction
-processing. Set `json_literals` to `JsonLiteralForm::Jcs` for the JSON-LD
-`useJCS` option, which rewrites each RDF JSON literal in
-[RFC 8785](https://www.rfc-editor.org/rfc/rfc8785) form within the input
-byte cap. `JsonLdReader::new` refuses remote contexts.
+`InputForm::General` accepts any member order. `InputForm::Streaming`
+enforces the key order of the [Streaming JSON-LD Working Group Note](https://www.w3.org/TR/json-ld11-streaming/):
+`@context` first, then `@type`, then `@id`, and reports
+`DecodeError::StreamingOrder` otherwise. In streaming form a top-level
+object's `@graph` members are expanded and emitted one by one; a member
+after such a `@graph` is an order error, because it would turn the
+default graph into a named graph after statements were delivered.
+
+The reader supports the JSON-LD API options `rdfDirection` (i18n datatype
+and compound literal), `expandContext`, `processingMode` with the JSON-LD
+1.0 error semantics, and `produceGeneralizedRdf`. Generalized statements
+with blank-node predicates are read with `next_generalized_quad`; `next_quad`
+reports `DecodeError::UnsupportedTerm` for them. Set `json_literals` to
+`JsonLiteralForm::Jcs` for the `useJCS` option, which writes each RDF JSON
+literal in [RFC 8785](https://www.rfc-editor.org/rfc/rfc8785) form.
+JSON-LD processing errors carry their specification code as a
+`JsonLdErrorCode`.
+
+`JsonLdReader::new` refuses remote contexts.
 `JsonLdReader::with_resolver` loads them through a caller's async
 `DocumentLoader` with per-context byte, per-document request, and shared
-cache count and byte limits. See [async context loading](docs/remote-context-loader.md). Its quad API represents graph
-membership on statements. It does not report empty named graph declarations.
-A read can return successful quads before a later error.
-Treat EOF as the success boundary, and discard the reader if an in-progress
-read is cancelled.
+cache count and byte limits. See [async context loading](docs/remote-context-loader.md).
+Its quad API represents graph membership on statements. It does not report
+empty named graph declarations. A read can return successful quads before
+a later error. Treat EOF as the success boundary, and discard the reader
+if an in-progress read is cancelled.
 
 `JsonLdWriter` emits one expanded JSON-LD array item per RDF 1.1 quad.
 `write_dataset_item` also emits explicit named graph declarations as named
@@ -80,8 +99,8 @@ XSD Boolean `0` and `1`. The check preserves graph membership and compares
 properties independently of how the writer groups expanded nodes.
 
 The [pinned W3C ToRDF qualification](tests/w3c/SOURCE.md) runs all 468 cases
-through the public reader with an offline context fixture loader. It
-records 446 passes, 8 unsupported options, and 14 failures.
+through the public reader with an offline context fixture loader, every
+manifest option enabled. All 468 pass.
 
 Full W3C suite qualification, compaction, flattening, and additional RDF conversion modes remain ahead.
 
