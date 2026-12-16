@@ -190,11 +190,12 @@ async fn indexed_writer_folds_pinned_nonempty_lists_in_default_and_named_graphs(
 }
 
 #[tokio::test]
-async fn indexed_writer_preserves_shared_and_cyclic_lists_and_reports_probe_exhaustion() {
+async fn indexed_writer_preserves_cycles_and_reports_probe_exhaustion() {
     for bytes in [
         include_bytes!("w3c/fromRdf/0012-in.nq").as_slice(),
-        include_bytes!("w3c/fromRdf/0020-in.nq").as_slice(),
-        include_bytes!("w3c/fromRdf/0021-in.nq").as_slice(),
+        br#"_:a <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> "value" .
+_:a <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> _:a ."#
+            .as_slice(),
     ] {
         let dataset = Dataset::parse(bytes);
         let actual = JsonLdWriter::new(Vec::new(), options())
@@ -401,4 +402,83 @@ async fn a_probe_failure_after_one_match_cannot_certify_a_single_reference() {
         matches!(error, IndexedWriteError::Source(error) if error.to_string() == "indexed read failed before EOF")
     );
     assert!(sink.is_empty());
+}
+
+fn projected_shared_cells(document: &Value) -> Vec<(String, String, Value)> {
+    const FIRST: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#first";
+    const REST: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#rest";
+    let mut cells = Vec::new();
+    for graph in document.as_array().unwrap() {
+        for node in graph["@graph"].as_array().unwrap() {
+            if let Some(first) = node.get(FIRST) {
+                cells.push((
+                    graph["@id"].as_str().unwrap().to_owned(),
+                    node["@id"].as_str().unwrap().to_owned(),
+                    first[0]["@value"].clone(),
+                ));
+            }
+        }
+    }
+    let mut projected = Vec::new();
+    for graph in document.as_array().unwrap() {
+        let name = graph["@id"].as_str().unwrap();
+        for node in graph["@graph"].as_array().unwrap() {
+            if let Some(rest) = node.get(REST) {
+                let (_, _, first) = cells
+                    .iter()
+                    .find(|(g, id, _)| g == name && node["@id"] == *id)
+                    .unwrap();
+                let value = if let Some(reference) = rest[0]["@id"].as_str()
+                    && reference.starts_with("_:")
+                {
+                    let (_, _, next) = cells
+                        .iter()
+                        .find(|(g, id, _)| g == name && reference == id)
+                        .unwrap();
+                    serde_json::json!({"referenceToCellWithFirst": next})
+                } else {
+                    rest[0].clone()
+                };
+                projected.push((name.to_owned(), first.as_str().unwrap().to_owned(), value));
+            }
+        }
+    }
+    projected.sort_by(|left, right| (&left.0, &left.1).cmp(&(&right.0, &right.1)));
+    projected
+}
+
+async fn assert_pinned_shared_cell_projection(input: &[u8], expected: &[u8]) {
+    let mut dataset = Dataset::parse(input);
+    let expected: Value = serde_json::from_slice(expected).unwrap();
+    for _ in 0..2 {
+        let bytes = JsonLdWriter::new(Vec::new(), options())
+            .write_indexed_dataset(&dataset, budget(1000))
+            .await
+            .unwrap();
+        let actual: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(
+            projected_shared_cells(&actual),
+            projected_shared_cells(&expected)
+        );
+        assert_dataset_equivalent(input, &bytes);
+        dataset.0.reverse();
+    }
+}
+
+#[tokio::test]
+async fn pinned_shared_tail_returns_an_empty_list_without_eliminating_the_cell() {
+    assert_pinned_shared_cell_projection(
+        include_bytes!("w3c/fromRdf/0020-in.nq"),
+        include_bytes!("w3c/fromRdf/0020-out.jsonld"),
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn pinned_shared_head_keeps_its_identity_and_folds_the_private_tail() {
+    assert_pinned_shared_cell_projection(
+        include_bytes!("w3c/fromRdf/0021-in.nq"),
+        include_bytes!("w3c/fromRdf/0021-out.jsonld"),
+    )
+    .await;
 }

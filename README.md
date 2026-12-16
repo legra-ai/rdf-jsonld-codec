@@ -58,8 +58,9 @@ unusable.
 
 For caller-owned immutable datasets with exact indexes, `write_indexed_dataset`
 can fold finite, untyped RDF collections into nonempty `@list` objects.
-It requires an IRI subject at the external anchor and two statements per
-list cell in that graph. The writer checks incoming uses across the whole
+An ordinary property on an IRI subject or a blank node's `rdf:rest`
+edge can anchor a list. Each folded list cell has two statements in that
+graph. The writer checks incoming uses across the whole
 dataset and retains blank nodes that also name graphs. It uses pull cursors
 and a bounded output item, so the caller can serve indexes from spill storage.
 Ordinary `write_quad` continues to stream raw collection statements.
