@@ -17,7 +17,7 @@ ryu-js = "1"
 serde_json = { version = "1", features = ["raw_value"] }
 thiserror = "2"
 tokio = { version = "1", features = ["io-util"] }
-xsd-datatypes = "0.1.0-alpha.4"
+xsd-datatypes = "0.1.0-alpha.5"
 
 [dev-dependencies]
 oxttl = { version = "0.2.6", features = ["rdf-12"] }
