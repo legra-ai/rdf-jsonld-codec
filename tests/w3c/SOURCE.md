@@ -43,5 +43,29 @@ A separate regression forces JSON-LD 1.0 mode and observes the same
 unexpected acceptance. These failures remain visible in
 [to-rdf.tsv](to-rdf.tsv).
 
+The 16 remote-context cases are blocked at the public async engine boundary.
+In [oxjsonld 0.2.8](https://docs.rs/oxjsonld/0.2.8/oxjsonld/), the slice and
+blocking reader variants expose `with_load_document_callback`. The Tokio
+variant exposes no document-loader configuration. The
+`remote_context_requires_a_loader_on_the_tokio_parser` regression feeds
+identical document bytes to the slice engine with a memory-only context
+and to the codec's Tokio reader. The control resolves the predicate, while
+the codec reports `loading remote context failed` and stops. The Tokio
+implementation at [upstream revision 8ee0d5f](https://github.com/oxigraph/oxigraph/blob/8ee0d5fe4fb3437290222a558c31b70b5fe49f30/lib/oxjsonld/src/to_rdf.rs#L517)
+also lacks loader configuration. Those W3C cases require a loader exposed
+through the async engine, with context resolution still under caller control.
+
+The reader also lacks an engine setting for `rdfDirection`. The published
+engine's optional RDF 1.2 conversion only preserves direction when a
+language is present and represents it as a native directional literal.
+The JSON-LD 1.1 i18n-datatype and compound-literal modes need the original
+direction even without a language, as in `tdi09` and `tdi11`. Postprocessing
+the default quads cannot reconstruct that information. Generalized RDF
+requires blank-node predicates, which the public quad and shared triple
+types cannot represent. For `useJCS`, the engine's JSON serializer orders
+object names by Rust string order, while JCS requires UTF-16 code-unit
+order. The quad output also does not distinguish a JSON native value from
+an explicit typed RDF JSON lexical form.
+
 Run the locked qualification with `cargo test --locked --test to_rdf`.
 The tests read local fixtures only.
