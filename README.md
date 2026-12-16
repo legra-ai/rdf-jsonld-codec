@@ -56,6 +56,15 @@ Finish closes the array and flushes the caller's sink without shutting it down.
 An I/O failure or cancelled write may leave partial output and makes the writer
 unusable.
 
+For caller-owned immutable datasets with exact indexes, `write_indexed_dataset`
+can fold finite, untyped RDF collections into nonempty `@list` objects.
+It requires an IRI subject at the external anchor and two statements per
+list cell in that graph. The writer checks incoming uses across the whole
+dataset and retains blank nodes that also name graphs. It uses pull cursors
+and a bounded output item, so the caller can serve indexes from spill storage.
+Ordinary `write_quad` continues to stream raw collection statements.
+See the [indexed projection contract](docs/indexed-from-rdf.md).
+
 The [pinned W3C FromRDF projection check](tests/w3c/SOURCE.md#fromrdf-projections)
 covers 26 cases. Twenty-three projections match, two invalid JSON inputs
 return the expected error, and one fixture differs on native conversion of
