@@ -53,10 +53,11 @@ Finish closes the array and flushes the caller's sink without shutting it down.
 An I/O failure or cancelled write may leave partial output and makes the writer
 unusable.
 
-Writer regressions exercise the RDF type projections of `t0001` and `t0019`,
-the native literal projection of `t0018`, the i18n direction projections of
-`tdi05` and `tdi06`, and the RDF JSON literal cases `tjs01` through `tjs11`
-from the [W3C FromRDF manifest](https://github.com/w3c/json-ld-api/blob/fd4f7eb41f679fb73a54923143c473c3a1d06093/tests/fromRdf-manifest.jsonld).
+The [pinned W3C FromRDF literal projection check](tests/w3c/SOURCE.md#fromrdf-literal-projections)
+covers 21 cases. Eighteen expanded literal projections match, two invalid
+JSON inputs produce the expected error, and one fixture differs on native
+conversion of XSD Boolean `0` and `1`. The check compares literal properties
+independently of top-level node grouping.
 
 The [pinned W3C ToRDF qualification](tests/w3c/SOURCE.md) runs all 468 cases
 through the public reader. It records 406 passes, 47 unsupported cases,

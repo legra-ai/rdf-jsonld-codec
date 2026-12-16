@@ -70,10 +70,35 @@ an explicit typed RDF JSON lexical form.
 Run the locked qualification with `cargo test --locked --test to_rdf`.
 The tests read local fixtures only.
 
-## FromRDF direction fixtures
+## FromRDF literal projections
 
-The `fromRdf/di05-*` and `fromRdf/di06-*` files retain their upstream bytes
-at the same pinned [W3C revision](https://github.com/w3c/json-ld-api/blob/fd4f7eb41f679fb73a54923143c473c3a1d06093/tests/fromRdf-manifest.jsonld).
-The writer tests independently parse the N-Quads and compare the expanded
-JSON values against the pinned expectations. These are two optional
-FromRDF cases. The ToRDF baseline remains unchanged.
+The [pinned FromRDF source manifest](https://github.com/w3c/json-ld-api/blob/fd4f7eb41f679fb73a54923143c473c3a1d06093/tests/fromRdf-manifest.jsonld)
+and all 40 selected input and expected-output files retain their upstream bytes.
+The manifest SHA-256 is
+`c0bcca085187a15c0b869c3902ea130922f837634486724cec38f16bab26b283`.
+
+The runner selects 21 of the 54 cases. It parses each N-Quads fixture
+independently, writes shared RDF quads through the public Tokio writer, and
+compares the expected and actual expanded literal projections as sorted
+lists of subject, predicate, and JSON value object. This accounts only for
+the ordering and grouping of top-level expanded nodes. Nested JSON values,
+lexical forms, datatypes, language and direction remain part of the
+comparison. These fixtures contain only default-graph literal statements
+with named subjects. They provide no whole-dataset, list, or blank-node
+serialization qualification.
+
+| Projection cases | Matches | Expected rejection | Fixture mismatch |
+| --- | ---: | ---: | ---: |
+| Default/native types and language/datatype distinction | 5 | 0 | 1 |
+| i18n datatypes with and without direction projection | 4 | 0 | 0 |
+| RDF JSON literals | 9 | 2 | 0 |
+
+In `t0027`, the fixture expects native `false` and `true` for the two
+`xsd:boolean` lexical forms `0` and `1`. The writer retains the typed
+lexical strings as required by the
+[JSON-LD 1.1 RDF to Object Conversion algorithm](https://www.w3.org/TR/json-ld11-api/#rdf-to-object-conversion).
+The test asserts exactly those two value differences. All other
+`t0027` projections match.
+
+Run the locked check with `cargo test --locked --test from_rdf`. The ToRDF
+baseline remains independent.
