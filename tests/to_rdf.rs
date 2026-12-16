@@ -16,7 +16,7 @@ const LIMIT: usize = 8 * 1024 * 1024;
 async fn qualifies_the_pinned_to_rdf_batch() {
     let manifest: Value = serde_json::from_str(include_str!("w3c/toRdf-manifest.jsonld")).unwrap();
     let entries = manifest["sequence"].as_array().unwrap();
-    assert_eq!(entries.len(), 132);
+    assert_eq!(entries.len(), 468);
     let manifest_base = string(&manifest, "baseIri");
     let mut report = String::new();
     let mut ids = std::collections::HashSet::new();
