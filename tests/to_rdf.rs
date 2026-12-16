@@ -1,11 +1,18 @@
 //! Offline ToRDF qualification through the public pull reader.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
+use std::num::NonZeroUsize;
 use std::path::{Component, Path};
+use std::sync::{Arc, Mutex};
 
 use iri_rfc3987::Iri;
 use oxrdf::{BlankNode, Dataset, GraphName, Literal, NamedNode, NamedOrBlankNode, Quad, Term};
-use rdf_jsonld_codec::{DecodeError, InputForm, JsonLdReader, ProcessingMode, ReadOptions};
+use rdf_jsonld_codec::{
+    ContextCacheLimits, ContextLimits, ContextResolver, DecodeError, DocumentLoader,
+    DocumentRequest, InputForm, JsonLdReader, LoadRefusal, ProcessingMode, ReadOptions,
+    RemoteDocument, RequestProfile,
+};
 use rdf_structural_model as model;
 use serde_json::Value;
 
@@ -20,11 +27,13 @@ async fn qualifies_the_pinned_to_rdf_batch() {
     let manifest_base = string(&manifest, "baseIri");
     let mut report = String::new();
     let mut ids = std::collections::HashSet::new();
+    let requests = Arc::new(Mutex::new(BTreeSet::new()));
+    let resolver = resolver(FixtureLoader::new(manifest_base, Arc::clone(&requests)));
 
     for entry in entries {
         let id = string(entry, "@id");
         assert!(ids.insert(id), "duplicate case {id}");
-        let outcome = qualify(entry, manifest_base).await;
+        let outcome = qualify(entry, manifest_base, &resolver).await;
         writeln!(report, "{id}\t{outcome}").unwrap();
     }
 
@@ -33,9 +42,22 @@ async fn qualifies_the_pinned_to_rdf_batch() {
         println!("BEGIN ToRDF\n{report}END ToRDF");
     }
     assert!(report == baseline, "ToRDF qualification changed");
+    let expected_requests: BTreeSet<_> = REMOTE_DOCUMENTS
+        .iter()
+        .map(|path| format!("{manifest_base}{path}"))
+        .chain(["tag:non-dereferencable-iri".to_owned()])
+        // The engine requests the JSON-LD 1.0 `@import` of tso01 before
+        // rejecting the entry; the loader refuses it and the case passes.
+        .chain([format!("{manifest_base}toRdf/so01-in.jsonld")])
+        .collect();
+    assert_eq!(*requests.lock().unwrap(), expected_requests);
 }
 
-async fn qualify(entry: &Value, manifest_base: &str) -> String {
+async fn qualify(
+    entry: &Value,
+    manifest_base: &str,
+    resolver: &ContextResolver<FixtureLoader>,
+) -> String {
     let input = string(entry, "input");
     let document = fixture(input);
     let mut reasons = Vec::new();
@@ -97,10 +119,15 @@ async fn qualify(entry: &Value, manifest_base: &str) -> String {
         "jld:PositiveSyntaxTest" => None,
         _ => panic!("unclassified manifest case type {case_type}"),
     };
-    let result = decode(&document, base, processing_mode).await;
+    let result = decode(&document, base, processing_mode, resolver).await;
     match (result, expected) {
         (Err(DecodeError::RemoteContext(_)), _) => "unsupported-remote-context".into(),
         (Err(DecodeError::UnsupportedTerm), _) => "unsupported-rdf-term".into(),
+        (Err(DecodeError::ContextLoad { .. }), None)
+            if string(entry, "expectErrorCode") == "loading remote context failed" =>
+        {
+            "pass".into()
+        }
         (Err(DecodeError::Syntax(error)), None) if case_type == "jld:NegativeEvaluationTest" => {
             let received = error
                 .code()
@@ -158,6 +185,7 @@ async fn decode(
     bytes: &[u8],
     base: String,
     processing_mode: ProcessingMode,
+    resolver: &ContextResolver<FixtureLoader>,
 ) -> Result<Dataset, DecodeError> {
     let options = ReadOptions {
         form: InputForm::General,
@@ -167,7 +195,7 @@ async fn decode(
         max_bytes: LIMIT,
         max_quads: LIMIT,
     };
-    let mut reader = JsonLdReader::new(bytes, options)?;
+    let mut reader = JsonLdReader::with_resolver(bytes, options, resolver.clone())?;
     let mut dataset = Dataset::new();
     while let Some(quad) = reader.next_quad().await? {
         dataset.insert(&as_oxrdf(&quad));
@@ -214,10 +242,16 @@ fn as_oxrdf(quad: &model::Quad) -> Quad {
 }
 
 #[tokio::test]
-async fn explicitly_selecting_jsonld_1_0_still_exposes_invalid_vocab_acceptance() {
+async fn explicitly_selecting_jsonld_1_0_keeps_the_engine_outcomes() {
     let manifest: Value = serde_json::from_str(include_str!("w3c/toRdf-manifest.jsonld")).unwrap();
     let base = string(&manifest, "baseIri");
-    for id in ["#te115", "#te116"] {
+    let resolver = resolver(FixtureLoader::new(base, Arc::default()));
+    for (id, outcome) in [
+        ("#te115", "unexpected-accept"),
+        ("#te116", "unexpected-accept"),
+        ("#ter02", "wrong-error:context overflow"),
+        ("#ter03", "wrong-error:context overflow"),
+    ] {
         let mut entry = manifest["sequence"]
             .as_array()
             .unwrap()
@@ -226,16 +260,11 @@ async fn explicitly_selecting_jsonld_1_0_still_exposes_invalid_vocab_acceptance(
             .unwrap()
             .clone();
         entry["option"]["processingMode"] = Value::String("json-ld-1.0".into());
-        assert_eq!(qualify(&entry, base).await, "unexpected-accept", "{id}");
+        assert_eq!(qualify(&entry, base, &resolver).await, outcome, "{id}");
     }
 }
 
-const REMOTE_CONTROLS: &[&str] = &[
-    "#tc031", "#tc034", "#te126", "#te127", "#te128", "#ter02", "#ter03", "#ter04", "#ter05",
-    "#tso03", "#tso05", "#tso06", "#tso07", "#tso08", "#tso09", "#tso10", "#tso11", "#tso12",
-    "#tso13",
-];
-
+/// Context fixtures the pinned remote-context cases request, byte for byte.
 const REMOTE_DOCUMENTS: &[&str] = &[
     "toRdf/c031-context.jsonld",
     "toRdf/c031/c031-context.jsonld",
@@ -260,217 +289,52 @@ const REMOTE_DOCUMENTS: &[&str] = &[
     "toRdf/so13-context.jsonld",
 ];
 
-fn blocking_remote_control(
-    bytes: &[u8],
-    base: String,
-    mode: oxjsonld::JsonLdProcessingMode,
-    documents: std::sync::Arc<std::collections::BTreeMap<String, Vec<u8>>>,
-) -> (
-    Result<Dataset, oxjsonld::JsonLdParseError>,
-    std::collections::BTreeSet<String>,
-) {
-    use oxjsonld::{JsonLdParser, JsonLdRemoteDocument};
-    use std::{
-        collections::BTreeSet,
-        io,
-        sync::{Arc, Mutex},
-    };
-
-    let requests = Arc::new(Mutex::new(BTreeSet::new()));
-    let seen = Arc::clone(&requests);
-    // Diagnostic control only: the public Tokio reader has no loader.
-    let result = JsonLdParser::new()
-        .with_base_iri(base)
-        .unwrap()
-        .with_processing_mode(mode)
-        .for_reader(bytes)
-        .with_load_document_callback(move |url, _| {
-            seen.lock().unwrap().insert(url.to_owned());
-            documents
-                .get(url)
-                .cloned()
-                .map(|document| JsonLdRemoteDocument {
-                    document,
-                    document_url: url.to_owned(),
-                })
-                .ok_or_else(|| io::Error::other("offline fixture loader refused URL").into())
-        })
-        .collect::<Result<Dataset, _>>();
-    let seen = Arc::try_unwrap(requests).unwrap().into_inner().unwrap();
-    (result, seen)
+/// Offline loader: serves the pinned context fixtures under the manifest
+/// base and refuses every other IRI. It records each request it receives.
+struct FixtureLoader {
+    documents: BTreeMap<String, Vec<u8>>,
+    requests: Arc<Mutex<BTreeSet<String>>>,
 }
 
-#[test]
-fn qualifies_remote_context_fixtures_with_the_blocking_backend_loader() {
-    use oxjsonld::{JsonLdParseError, JsonLdProcessingMode};
-    use std::{
-        collections::{BTreeMap, BTreeSet},
-        sync::Arc,
-    };
-
-    let manifest: Value = serde_json::from_str(include_str!("w3c/toRdf-manifest.jsonld")).unwrap();
-    let base = string(&manifest, "baseIri");
-    let documents = Arc::new(
-        REMOTE_DOCUMENTS
+impl FixtureLoader {
+    fn new(manifest_base: &str, requests: Arc<Mutex<BTreeSet<String>>>) -> Self {
+        let documents = REMOTE_DOCUMENTS
             .iter()
-            .map(|path| (format!("{base}{path}"), fixture(path)))
-            .collect::<BTreeMap<_, _>>(),
-    );
-    let mut report = BTreeMap::new();
-    let mut observed_requests = BTreeSet::new();
-    for entry in manifest["sequence"].as_array().unwrap() {
-        let id = string(entry, "@id");
-        if !REMOTE_CONTROLS.contains(&id) {
-            continue;
+            .map(|path| (format!("{manifest_base}{path}"), fixture(path)))
+            .collect();
+        Self {
+            documents,
+            requests,
         }
-        let input = string(entry, "input");
-        let bytes = fixture(input);
-        assert!(entry["option"].get("processingMode").is_none());
-        let (actual, requests) = blocking_remote_control(
-            &bytes,
-            format!("{base}{input}"),
-            JsonLdProcessingMode::JsonLd1_1,
-            Arc::clone(&documents),
-        );
-        observed_requests.extend(requests);
-        let outcome = if let Some(expected) = entry.get("expectErrorCode") {
-            match actual {
-                Err(JsonLdParseError::Syntax(error)) => {
-                    let code = error.code().unwrap().to_string();
-                    if code == expected.as_str().unwrap() {
-                        "pass".to_owned()
-                    } else {
-                        format!("wrong-error:{code}")
-                    }
-                }
-                Err(error) => panic!("test-only loader infrastructure error {id}: {error}"),
-                Ok(_) => "unexpected-accept".to_owned(),
-            }
-        } else {
-            let expected = fixture(string(entry, "expect"));
-            let mut expected = oxttl::NQuadsParser::new()
-                .for_slice(&expected)
-                .collect::<Result<Dataset, _>>()
-                .unwrap();
-            match actual {
-                Ok(mut actual) => {
-                    let method = oxrdf::dataset::CanonicalizationAlgorithm::Unstable;
-                    actual.canonicalize(method);
-                    expected.canonicalize(method);
-                    if actual == expected {
-                        "pass".to_owned()
-                    } else {
-                        "dataset-mismatch".to_owned()
-                    }
-                }
-                Err(error) => format!("unexpected-error:{error}"),
-            }
-        };
-        assert!(report.insert(id, outcome).is_none());
-    }
-    assert_eq!(report.len(), REMOTE_CONTROLS.len());
-    let residual: BTreeMap<_, _> = report
-        .into_iter()
-        .filter(|(_, outcome)| outcome != "pass")
-        .collect();
-    let expected_requests: BTreeSet<_> = documents
-        .keys()
-        .cloned()
-        .chain(["tag:non-dereferencable-iri".to_owned()])
-        .collect();
-    assert_eq!(observed_requests, expected_requests);
-    assert_eq!(
-        residual,
-        BTreeMap::from([
-            ("#ter02", "wrong-error:context overflow".to_owned()),
-            ("#ter03", "wrong-error:context overflow".to_owned()),
-        ]),
-    );
-
-    for case in ["er02", "er03"] {
-        let file = format!("toRdf/{case}-in.jsonld");
-        let (legacy, _) = blocking_remote_control(
-            &fixture(&file),
-            format!("{base}{file}"),
-            JsonLdProcessingMode::JsonLd1_0,
-            Arc::clone(&documents),
-        );
-        let Err(JsonLdParseError::Syntax(error)) = legacy else {
-            panic!("expected a JSON-LD 1.0 syntax error for {case}");
-        };
-        assert!(matches!(
-            error.code(),
-            Some(oxjsonld::JsonLdErrorCode::ContextOverflow)
-        ));
     }
 }
 
-#[test]
-fn the_blocking_backend_resolves_context_links_against_the_final_document_url() {
-    use oxjsonld::{JsonLdParser, JsonLdProfile, JsonLdRemoteDocument};
+impl DocumentLoader for FixtureLoader {
+    type Body = std::io::Cursor<Vec<u8>>;
 
-    let input = br#"{"@context":"https://request.example/context","@id":"urn:s","label":"name"}"#;
-    let quads = JsonLdParser::new()
-        .for_reader(input.as_slice())
-        .with_load_document_callback(|url, options| {
-            assert!(options.request_profile.contains(JsonLdProfile::Context));
-            let (resolved, document) = match url {
-                "https://request.example/context" => (
-                    "https://final.example/directory/context.jsonld",
-                    br#"{"@context":"terms.jsonld"}"#.as_slice(),
-                ),
-                "https://final.example/directory/terms.jsonld" => (
-                    url,
-                    br#"{"@context":{"label":"urn:vocabulary:label"}}"#.as_slice(),
-                ),
-                _ => panic!("unexpected offline loader request {url}"),
-            };
-            Ok(JsonLdRemoteDocument {
-                document: document.to_vec(),
-                document_url: resolved.to_owned(),
-            })
-        })
-        .collect::<Result<Vec<_>, _>>()
-        .unwrap();
-    assert_eq!(quads.len(), 1);
-    assert_eq!(quads[0].predicate.as_str(), "urn:vocabulary:label");
+    async fn load(
+        &self,
+        request: &DocumentRequest,
+    ) -> Result<RemoteDocument<Self::Body>, LoadRefusal> {
+        assert_eq!(request.profile(), RequestProfile::Context);
+        let url = request.url().as_str();
+        self.requests.lock().unwrap().insert(url.to_owned());
+        let document = self
+            .documents
+            .get(url)
+            .ok_or_else(|| LoadRefusal::new("offline fixture loader refused the IRI"))?;
+        Ok(RemoteDocument::new(
+            request.url().clone(),
+            std::io::Cursor::new(document.clone()),
+        ))
+    }
 }
 
-#[test]
-fn sequential_contexts_in_the_blocking_backend_survive_the_active_recursion_limit() {
-    use oxjsonld::{JsonLdParser, JsonLdRemoteDocument};
-    use std::sync::{Arc, Mutex};
-
-    let nodes: Vec<_> = (0..32)
-        .chain([0])
-        .enumerate()
-        .map(|(node, context)| {
-            serde_json::json!({
-                "@context": format!("https://context.example/{context}"),
-                "@id": format!("urn:subject:{node}"),
-                "label": "name",
-            })
-        })
-        .collect();
-    let input = serde_json::to_vec(&nodes).unwrap();
-    let loads = Arc::new(Mutex::new(Vec::new()));
-    let observed = Arc::clone(&loads);
-    let quads = JsonLdParser::new()
-        .for_reader(input.as_slice())
-        .with_load_document_callback(move |url, _| {
-            observed.lock().unwrap().push(url.to_owned());
-            Ok(JsonLdRemoteDocument {
-                document: br#"{"@context":{"label":"urn:vocabulary:label"}}"#.to_vec(),
-                document_url: url.to_owned(),
-            })
-        })
-        .collect::<Result<Vec<_>, _>>()
-        .unwrap();
-    assert_eq!(quads.len(), 33);
-    assert_eq!(
-        *loads.lock().unwrap(),
-        (0..32)
-            .map(|index| format!("https://context.example/{index}"))
-            .collect::<Vec<_>>(),
-    );
+fn resolver(loader: FixtureLoader) -> ContextResolver<FixtureLoader> {
+    let size = |value| NonZeroUsize::new(value).unwrap();
+    ContextResolver::new(
+        loader,
+        ContextLimits::new(size(64 * 1024), size(64)),
+        ContextCacheLimits::new(size(32), size(1024 * 1024)),
+    )
 }

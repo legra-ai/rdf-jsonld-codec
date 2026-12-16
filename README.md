@@ -16,7 +16,10 @@ output cap limits delivered quads. Internal expansion state has no separate
 byte budget yet.
 
 The reader uses RDF 1.1 conversion with the engine's default direction
-processing and refuses remote contexts. Its quad API represents graph
+processing. `JsonLdReader::new` refuses remote contexts.
+`JsonLdReader::with_resolver` loads them through a caller's async
+`DocumentLoader` with per-context byte, per-document request, and shared
+cache count and byte limits. See [async context loading](docs/remote-context-loader.md). Its quad API represents graph
 membership on statements. It does not report empty named graph declarations.
 A read can return successful quads before a later error.
 Treat EOF as the success boundary, and discard the reader if an in-progress
@@ -74,13 +77,10 @@ XSD Boolean `0` and `1`. The check preserves graph membership and compares
 properties independently of how the writer groups expanded nodes.
 
 The [pinned W3C ToRDF qualification](tests/w3c/SOURCE.md) runs all 468 cases
-through the public reader. It records 406 passes, 47 unsupported cases,
-and 15 failures. A separate [offline loader diagnostic](docs/remote-context-loader.md)
-isolates the published backend's synchronous loader and records which pinned
-cases resolve when its inputs are supplied.
+through the public reader with an offline context fixture loader. It
+records 423 passes, 31 unsupported options, and 14 failures.
 
-Full W3C suite qualification, caller-supplied remote context resolution,
-compaction, flattening, and additional RDF conversion modes remain ahead.
+Full W3C suite qualification, compaction, flattening, and additional RDF conversion modes remain ahead.
 
 ## Standards and conformance targets
 

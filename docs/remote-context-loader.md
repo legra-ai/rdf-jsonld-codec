@@ -1,62 +1,76 @@
-# Async JSON-LD remote context boundary
+# Async JSON-LD remote context loading
 
-The public codec uses the Tokio parser in [oxjsonld 0.2.8](https://docs.rs/oxjsonld/0.2.8/oxjsonld/struct.TokioAsyncReaderJsonLdParser.html).
-Its slice and blocking parsers expose a synchronous document callback. The
-Tokio parser has no loader setter. The same boundary appears in
-[Oxigraph revision 8ee0d5f](https://github.com/oxigraph/oxigraph/blob/8ee0d5fe4fb3437290222a558c31b70b5fe49f30/lib/oxjsonld/src/to_rdf.rs#L517).
-The Tokio path awaits a JSON event, then expands it synchronously. A cold
-remote context load occurs during that expansion. The
-[upstream loader](https://github.com/oxigraph/oxigraph/blob/8ee0d5fe4fb3437290222a558c31b70b5fe49f30/lib/oxjsonld/src/context.rs#L1366)
-holds its cache mutex while invoking the callback and parsing the returned
-document. Adding a Tokio setter for that callback would still make the
-expansion step wait synchronously on remote I/O.
+`JsonLdReader::with_resolver` loads remote contexts through a caller's
+`DocumentLoader`. The loader is an async trait: it receives a
+`DocumentRequest` with the absolute request IRI and the requested profile,
+and returns a `RemoteDocument` with the final IRI after redirects and a
+streamed `AsyncRead` body. Relative context references in that body resolve
+against the final IRI. A loader can refuse any request with a `LoadRefusal`.
+No network loader ships with the codec.
 
-The cache keeps decoded contexts by request URL. The active recursion
-threshold of eight applies to nesting, and sequential documents can each
-create a cache entry. The independent control processes 32 different
-contexts at depth one and then reuses the first without a loader call.
-Remote response bytes and retained cache allocations bypass the codec's
-main-document byte budget.
+## Execution model
 
-## Published backend controls
+The expansion engine in [oxjsonld 0.2.8](https://docs.rs/oxjsonld/0.2.8/oxjsonld/)
+loads contexts only through a synchronous callback, and its Tokio parser
+exposes no loader at all. A reader with a resolver therefore runs the
+engine's reader variant on Tokio's blocking pool. The engine and the async
+reader meet at two one-slot channels. Each input chunk, each context
+request, and each result is a demand that the pending `next_quad` call
+serves. The async side reads the main source, awaits the loader, and
+enforces the budgets. No async worker thread blocks, and neither the source
+nor the loader advances without a pending call. At most one context request
+is in flight per reader. Dropping `next_quad` drops the loader future, and
+the next call returns `Interrupted`, as for an interrupted source read.
+Dropping the reader closes the channels, and the engine thread then stops.
 
-The blocking reader is used only in offline tests. A fixed in-memory
-allowlist supplies the unchanged context fixture bytes from the same pinned
-ToRDF revision as the production Tokio qualification. The control covers
-the 16 remote-context outcomes and three scoped errors involving remote
-contexts or imports. Seventeen cases match the expected graph or error.
+A reader built with `JsonLdReader::new` keeps the engine's Tokio parser on
+the calling task and refuses remote contexts with `DecodeError::RemoteContext`.
+
+## Budgets
+
+`ContextLimits` bounds one document. `max_context_bytes` caps each response
+body. Reading stops one byte past the cap and reports
+`ContextLoadError::TooLarge`. `max_loads_per_document` caps the context
+requests one document can issue, including shared cache hits, and reports
+`ContextLoadError::LoadLimit`. The engine keeps each distinct context for
+the rest of the document, so its retained context source is bounded by the
+product of the two limits. The engine also limits nesting to eight active
+remote contexts and reports `context overflow`.
+
+`ContextCacheLimits` bounds the cache shared by clones of one
+`ContextResolver`. It holds accepted response bodies keyed by request IRI
+and evicts the least recently used entry to stay within its entry count
+and accounted bytes, which are the body plus the request and final IRIs.
+A response larger than the byte limit is used but not cached. The cache
+lock is never held across an await.
+
+## Errors
+
+A loader refusal, an I/O failure while reading a body, an oversized body,
+an exhausted load budget, and an invalid request IRI are distinct
+`ContextLoadError` values inside `DecodeError::ContextLoad`, together with
+the request IRI. A body that is not a JSON object with an `@context` entry
+keeps its JSON-LD error code in `DecodeError::Syntax`.
+
+## Pinned evidence
+
+The ToRDF qualification runs every pinned case through the public reader
+with an offline fixture loader. It serves 21 byte-pinned context documents
+from the same W3C revision and refuses every other IRI. All 16 cases that
+the loader-less reader reported as unsupported remote contexts now pass,
+as do `tc034`, `tso05`, and `tso06`, whose scoped contexts are remote.
+`ter04` passes through a refused `tag:` IRI.
+
 `ter02` and `ter03` still report `context overflow` where the fixtures
-expect `recursive context inclusion`, including when the test explicitly
-selects JSON-LD 1.0. A separate redirect control verifies that a nested
-context URL resolves against the final document URL returned by the loader.
-The production Tokio qualification has the same outcomes as before.
+expect `recursive context inclusion`, also with JSON-LD 1.0 explicitly
+selected. They are JSON-LD 1.0 specification cases. JSON-LD 1.1
+Context Processing (step 5.2.2) only skips an already active remote
+context while validating a scoped context, and otherwise reports
+`context overflow` once the processor's limit is reached (step 5.2.3).
+The engine applies the 1.1 rule in both processing modes and offers no
+setting for the 1.0 error.
 
-## Continuation contract
-
-An async engine interface can suspend expansion on a cache miss and return
-the resolved request IRI, request profile, and an opaque continuation to
-its caller. The caller can supply a bounded async response with its final
-document IRI or a typed load failure. Resuming applies the context to the
-suspended operation before the engine consumes the next JSON event. This
-keeps the loading decision and transport with the caller and preserves the
-relative base for nested contexts and imports.
-
-The continuation must retain the in-progress context-processing state,
-including scoped definitions and import rules. An ordinary retry of the
-event can duplicate mutations or results unless the engine makes the
-event transactional. The cache must be released before requesting I/O,
-with response and cache changes committed only upon successful resumption.
-A parser should also preserve the distinction between a refused load,
-malformed context, recursion error, exhausted resource budget, and
-cancellation.
-
-A cold request needs a separate limit on response bytes before parsing,
-and the reader needs aggregate limits for requests and retained decoded
-cache state. These limits are independent of recursion depth and the main
-input and output budgets. Polling for the next quad should advance at most
-one loader request at a time, with cancellation dropping the pending
-request. A controlled-loader acceptance test can suspend the response on a
-Tokio channel, check that the main source and loader make no extra progress,
-then release the response and compare the emitted quad. The pinned controls
-provide redirect, scoped context, import, and recursive-error cases for an
-eventual async integration.
+The separate `context_loader` tests cover redirect-relative resolution,
+shared cache reuse and its limits, both per-document budgets, typed
+refusal and malformed-context errors, a load suspended on a semaphore while
+the main source makes no progress, and cancellation during a load.

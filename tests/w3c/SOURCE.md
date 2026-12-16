@@ -23,19 +23,18 @@ fails the qualification run.
 
 | Result | Cases |
 | --- | ---: |
-| Pass | 406 |
+| Pass | 423 |
 | Unsupported option | 31 |
-| Unsupported remote context | 16 |
 | Dataset mismatch | 5 |
 | Unexpected acceptance | 4 |
-| Unexpected syntax error | 6 |
+| Unexpected syntax error | 3 |
+| Wrong error code | 2 |
 
 The IRI resolution cases `t0122` and `t0123` retain dot segments from
 the active base path in relative resolutions. For example, `t0123`
 produces `http://a/bb/ccc/../g` where the expected object is
 `http://a/bb/g`. One other dataset mismatch is scoped-context case
-`tc013`. Scoped-context case `tc034` reports an invalid scoped context
-instead of producing its expected RDF dataset.
+`tc013`.
 
 Cases `te115` and `te116` expect invalid vocabulary mapping errors for
 JSON-LD 1.0 specification cases that omit an explicit processing mode.
@@ -43,26 +42,13 @@ A separate regression forces JSON-LD 1.0 mode and observes the same
 unexpected acceptance. These failures remain visible in
 [to-rdf.tsv](to-rdf.tsv).
 
-The 16 remote-context cases are blocked at the public async engine boundary.
-In [oxjsonld 0.2.8](https://docs.rs/oxjsonld/0.2.8/oxjsonld/), the slice and
-blocking reader variants expose `with_load_document_callback`. The Tokio
-variant exposes no document-loader configuration. The
-`remote_context_requires_a_loader_on_the_tokio_parser` regression feeds
-identical document bytes to the slice engine with a memory-only context
-and to the codec's Tokio reader. The control resolves the predicate, while
-the codec reports `loading remote context failed` and stops. The Tokio
-implementation at [upstream revision 8ee0d5f](https://github.com/oxigraph/oxigraph/blob/8ee0d5fe4fb3437290222a558c31b70b5fe49f30/lib/oxjsonld/src/to_rdf.rs#L517)
-also lacks loader configuration. Those W3C cases require a loader exposed
-through the async engine, with context resolution still under caller control.
-
-The offline blocking-backend control replays 19 of those context-related
-cases, using 16 additional byte-pinned context files and the existing
-fixtures. It gets 17 exact graph or error matches. `ter02` and `ter03`
-report `context overflow`, including in forced JSON-LD 1.0 mode.
-The control also exercises redirect-relative context resolution and 32
-sequential distinct cached contexts. See the [async loader boundary](../../docs/remote-context-loader.md)
-for the engine and budget implications. The blocking control leaves the
-Tokio ToRDF outcomes unchanged.
+Remote contexts resolve through an offline fixture loader passed to the
+public reader. It serves 21 byte-pinned context files from this revision
+and refuses every other IRI, and the run checks the exact set of requested
+IRIs. `ter02` and `ter03` report `context overflow` where the JSON-LD 1.0
+fixtures expect `recursive context inclusion`, including in forced
+JSON-LD 1.0 mode. See the [async context loader](../../docs/remote-context-loader.md)
+for the loader, its budgets, and the reason for those two outcomes.
 
 The reader also lacks an engine setting for `rdfDirection`. The published
 engine's optional RDF 1.2 conversion only preserves direction when a

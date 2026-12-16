@@ -84,10 +84,10 @@
 #tc028	pass
 #tc029	pass
 #tc030	pass
-#tc031	unsupported-remote-context
+#tc031	pass
 #tc032	pass
 #tc033	pass
-#tc034	unexpected-syntax:invalid scoped context
+#tc034	pass
 #tc035	pass
 #tc036	pass
 #tc037	pass
@@ -230,9 +230,9 @@
 #te123	pass
 #te124	pass
 #te125	pass
-#te126	unsupported-remote-context
-#te127	unsupported-remote-context
-#te128	unsupported-remote-context
+#te126	pass
+#te127	pass
+#te128	pass
 #te129	pass
 #te130	pass
 #tec01	pass
@@ -247,10 +247,10 @@
 #tep02	pass
 #tep03	pass
 #ter01	pass
-#ter02	unsupported-remote-context
-#ter03	unsupported-remote-context
-#ter04	unsupported-remote-context
-#ter05	unsupported-remote-context
+#ter02	wrong-error:context overflow
+#ter03	wrong-error:context overflow
+#ter04	pass
+#ter05	pass
 #ter06	pass
 #ter07	pass
 #ter08	pass
@@ -448,16 +448,16 @@
 #trt01	pass
 #tso01	pass
 #tso02	pass
-#tso03	unsupported-remote-context
-#tso05	unexpected-syntax:invalid scoped context
-#tso06	unexpected-syntax:invalid scoped context
-#tso07	unsupported-remote-context
-#tso08	unsupported-remote-context
-#tso09	unsupported-remote-context
-#tso10	unsupported-remote-context
-#tso11	unsupported-remote-context
-#tso12	unsupported-remote-context
-#tso13	unsupported-remote-context
+#tso03	pass
+#tso05	pass
+#tso06	pass
+#tso07	pass
+#tso08	pass
+#tso09	pass
+#tso10	pass
+#tso11	pass
+#tso12	pass
+#tso13	pass
 #ttn01	pass
 #ttn02	pass
 #twf01	pass
