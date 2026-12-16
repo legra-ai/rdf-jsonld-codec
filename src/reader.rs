@@ -10,7 +10,9 @@ use rdf_structural_model::{
 };
 use tokio::io::AsyncRead;
 
+use crate::context::{ContextLoadError, ContextResolver, DocumentLoader, NoDocumentLoader};
 use crate::limit::{LimitReached, LimitedInput};
+use crate::worker::{ExpansionWorker, Step};
 
 /// Whether incoming objects follow the streaming profile's ordering rules.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -57,6 +59,12 @@ pub enum DecodeError {
     Syntax(#[source] JsonLdSyntaxError),
     #[error("remote context loading is disabled: {0}")]
     RemoteContext(#[source] JsonLdSyntaxError),
+    #[error("loading remote context {url:?} failed: {source}")]
+    ContextLoad {
+        url: String,
+        #[source]
+        source: ContextLoadError,
+    },
     #[error("invalid JSON-LD base IRI: {0}")]
     InvalidBase(String),
     #[error("the expanded value is incompatible with the shared RDF model")]
@@ -79,45 +87,66 @@ enum State {
 
 /// Read JSON-LD over Tokio and expose RDF 1.1 quads on demand.
 ///
-/// Remote context loading is disabled. The input byte cap limits the bytes
-/// available to the expansion engine. It does not bound expanded state in
-/// bytes. General form may buffer object data to handle later members.
-pub struct JsonLdReader<R: AsyncRead + Unpin> {
-    parser: TokioAsyncReaderJsonLdParser<LimitedInput<R>>,
+/// A reader built with [`JsonLdReader::new`] refuses remote contexts and
+/// expands on the calling task. [`JsonLdReader::with_resolver`] loads them
+/// through a caller's [`DocumentLoader`] under [`ContextResolver`] limits and
+/// expands on Tokio's blocking pool, which requires a Tokio runtime with
+/// blocking threads enabled. The input byte cap limits the bytes available
+/// to the expansion engine. It does not bound expanded state in bytes.
+/// General form may buffer object data to handle later members.
+pub struct JsonLdReader<R: AsyncRead + Unpin, L = NoDocumentLoader> {
+    engine: Engine<R, L>,
     options: ReadOptions,
     emitted: usize,
     state: State,
 }
 
+enum Engine<R: AsyncRead + Unpin, L> {
+    Local(Box<TokioAsyncReaderJsonLdParser<LimitedInput<R>>>),
+    Worker(ExpansionWorker<R, L>),
+}
+
 impl<R: AsyncRead + Unpin> JsonLdReader<R> {
     pub fn new(input: R, options: ReadOptions) -> Result<Self, DecodeError> {
-        let mode = match options.processing_mode {
-            ProcessingMode::JsonLd1_0 => JsonLdProcessingMode::JsonLd1_0,
-            ProcessingMode::JsonLd1_1 => JsonLdProcessingMode::JsonLd1_1,
-        };
-        let mut parser = JsonLdParser::new().with_processing_mode(mode);
-        if let Some(base) = &options.base {
-            parser = parser
-                .with_base_iri(base.as_str())
-                .map_err(|error| DecodeError::InvalidBase(error.to_string()))?;
-        }
-        if options.form == InputForm::Streaming {
-            parser = parser.with_profile(JsonLdProfile::Streaming);
-        }
+        let parser = options.parser()?;
         let input = LimitedInput::new(input, options.max_bytes);
-        Ok(Self {
-            parser: parser.for_tokio_async_reader(input),
+        Ok(Self::start(
+            Engine::Local(Box::new(parser.for_tokio_async_reader(input))),
+            options,
+        ))
+    }
+}
+
+impl<R: AsyncRead + Unpin, L: DocumentLoader> JsonLdReader<R, L> {
+    /// Resolve remote contexts through `resolver`. Its per-document load
+    /// budget applies to this reader; its cache is shared with its clones.
+    pub fn with_resolver(
+        input: R,
+        options: ReadOptions,
+        resolver: ContextResolver<L>,
+    ) -> Result<Self, DecodeError> {
+        let parser = options.parser()?;
+        let input = LimitedInput::new(input, options.max_bytes);
+        Ok(Self::start(
+            Engine::Worker(ExpansionWorker::new(parser, input, resolver)),
+            options,
+        ))
+    }
+
+    fn start(engine: Engine<R, L>, options: ReadOptions) -> Self {
+        Self {
+            engine,
             options,
             emitted: 0,
             state: State::Ready,
-        })
+        }
     }
 
     /// Return a quad or end of input. A late failure can follow earlier
     /// successful emissions. Commit an atomic import only after successful EOF.
     ///
     /// Cancelling an in-progress call invalidates the reader. No source reads
-    /// are scheduled without a pending call.
+    /// or context loads are scheduled without a pending call.
     pub async fn next_quad(&mut self) -> Result<Option<Quad>, DecodeError> {
         match self.state {
             State::Ready => {}
@@ -129,12 +158,12 @@ impl<R: AsyncRead + Unpin> JsonLdReader<R> {
             }
         }
         self.state = State::Reading;
-        let Some(result) = self.parser.next().await else {
+        let Some(result) = self.engine.next().await else {
             self.state = State::Done;
             return Ok(None);
         };
         self.state = State::Failed;
-        let quad = result.map_err(map_parse_error)?;
+        let quad = result?;
         if self.emitted == self.options.max_quads {
             return Err(DecodeError::QuadLimit {
                 limit: self.options.max_quads,
@@ -144,6 +173,61 @@ impl<R: AsyncRead + Unpin> JsonLdReader<R> {
         self.emitted += 1;
         self.state = State::Ready;
         Ok(Some(quad))
+    }
+}
+
+impl<R: AsyncRead + Unpin, L: DocumentLoader> Engine<R, L> {
+    async fn next(&mut self) -> Option<Result<oxrdf::Quad, DecodeError>> {
+        match self {
+            Self::Local(parser) => Some(parser.next().await?.map_err(map_parse_error)),
+            Self::Worker(worker) => match worker.step().await {
+                Step::Quad(quad) => Some(Ok(quad)),
+                Step::End => None,
+                Step::Failed(error, failure) => Some(Err(map_loader_error(error, failure))),
+                Step::Stopped => Some(Err(DecodeError::Io(io::Error::other(
+                    "the JSON-LD expansion thread stopped",
+                )))),
+            },
+        }
+    }
+}
+
+impl ReadOptions {
+    fn parser(&self) -> Result<JsonLdParser, DecodeError> {
+        let mode = match self.processing_mode {
+            ProcessingMode::JsonLd1_0 => JsonLdProcessingMode::JsonLd1_0,
+            ProcessingMode::JsonLd1_1 => JsonLdProcessingMode::JsonLd1_1,
+        };
+        let mut parser = JsonLdParser::new().with_processing_mode(mode);
+        if let Some(base) = &self.base {
+            parser = parser
+                .with_base_iri(base.as_str())
+                .map_err(|error| DecodeError::InvalidBase(error.to_string()))?;
+        }
+        if self.form == InputForm::Streaming {
+            parser = parser.with_profile(JsonLdProfile::Streaming);
+        }
+        Ok(parser)
+    }
+}
+
+/// With a resolver, only a recorded resolver failure is a load failure.
+/// A malformed or invalid context keeps its JSON-LD error code.
+fn map_loader_error(
+    error: JsonLdParseError,
+    failure: Option<(String, ContextLoadError)>,
+) -> DecodeError {
+    match (error, failure) {
+        (JsonLdParseError::Syntax(error), Some((url, source)))
+            if matches!(
+                error.code(),
+                Some(JsonLdErrorCode::LoadingRemoteContextFailed)
+            ) =>
+        {
+            DecodeError::ContextLoad { url, source }
+        }
+        (JsonLdParseError::Syntax(error), _) => DecodeError::Syntax(error),
+        (error, _) => map_parse_error(error),
     }
 }
 
