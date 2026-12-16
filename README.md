@@ -40,8 +40,10 @@ item both use the item byte budget. Invalid lexical forms, nonfinite values,
 and other datatypes retain typed strings. Converting to native numbers can
 round large integers and lose the original lexical form or datatype.
 The writer validates the lexical form of an RDF JSON literal within the item byte limit and emits
-it as a native JSON value with type `@json`. An invalid value fails before
-any bytes for that item reach the sink. Reading the result back can canonicalize
+it as a native JSON value with type `@json`. The writer checks JSON events
+with the reader's tokenizer. Invalid Unicode escapes, including unpaired
+surrogates in strings or member names, fail before any bytes for that item
+reach the sink. Reading the result back can canonicalize
 the RDF JSON lexical form, so JSON value round trips can change that spelling.
 Set `rdf_direction` to `Some(RdfDirection::I18nDatatype)` to decode JSON-LD
 1.1 i18n datatypes into expanded value objects with `@direction` and an

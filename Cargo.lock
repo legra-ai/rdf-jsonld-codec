@@ -329,6 +329,7 @@ name = "rdf-jsonld-codec"
 version = "0.0.0"
 dependencies = [
  "iri-rfc3987",
+ "json-event-parser",
  "oxjsonld",
  "oxrdf",
  "oxttl",
