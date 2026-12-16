@@ -6,15 +6,16 @@ use std::num::NonZeroUsize;
 use std::path::{Component, Path};
 use std::sync::{Arc, Mutex};
 
+use common::Dataset;
 use iri_rfc3987::Iri;
-use oxrdf::{BlankNode, Dataset, GraphName, Literal, NamedNode, NamedOrBlankNode, Quad, Term};
 use rdf_jsonld_codec::{
     ContextCacheLimits, ContextLimits, ContextResolver, DecodeError, DocumentLoader,
-    DocumentRequest, InputForm, JsonLdReader, JsonLiteralForm, LoadRefusal, ProcessingMode,
-    ReadOptions, RemoteDocument, RequestProfile,
+    DocumentRequest, ExpandContext, InputForm, JsonLdReader, JsonLiteralForm, LoadRefusal,
+    ProcessingMode, RdfDirection, ReadLimits, ReadOptions, RemoteDocument, RequestProfile,
 };
-use rdf_structural_model as model;
 use serde_json::Value;
+
+mod common;
 
 const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/w3c");
 const LIMIT: usize = 8 * 1024 * 1024;
@@ -46,11 +47,77 @@ async fn qualifies_the_pinned_to_rdf_batch() {
         .iter()
         .map(|path| format!("{manifest_base}{path}"))
         .chain(["tag:non-dereferencable-iri".to_owned()])
-        // The engine requests the JSON-LD 1.0 `@import` of tso01 before
-        // rejecting the entry; the loader refuses it and the case passes.
-        .chain([format!("{manifest_base}toRdf/so01-in.jsonld")])
         .collect();
     assert_eq!(*requests.lock().unwrap(), expected_requests);
+}
+
+/// Per-case reader configuration taken from the manifest options.
+struct CaseOptions {
+    base: String,
+    processing_mode: Option<ProcessingMode>,
+    spec_version: Option<ProcessingMode>,
+    json_literals: JsonLiteralForm,
+    rdf_direction: Option<RdfDirection>,
+    expand_context: Option<ExpandContext>,
+    generalized: bool,
+}
+
+impl CaseOptions {
+    fn new(entry: &Value, manifest_base: &str) -> Self {
+        let mode = |value: &Value| match value.as_str().unwrap() {
+            "json-ld-1.0" => ProcessingMode::JsonLd1_0,
+            "json-ld-1.1" => ProcessingMode::JsonLd1_1,
+            mode => panic!("unrecognized processing mode {mode}"),
+        };
+        let mut options = Self {
+            base: format!("{manifest_base}{}", string(entry, "input")),
+            processing_mode: None,
+            spec_version: None,
+            json_literals: JsonLiteralForm::Engine,
+            rdf_direction: None,
+            expand_context: None,
+            generalized: false,
+        };
+        let Some(entries) = entry.get("option") else {
+            return options;
+        };
+        for (name, value) in entries.as_object().unwrap() {
+            match name.as_str() {
+                "base" => options.base = value.as_str().unwrap().to_owned(),
+                "processingMode" => options.processing_mode = Some(mode(value)),
+                "specVersion" => options.spec_version = Some(mode(value)),
+                "normative" => assert!(value.is_boolean()),
+                "useJCS" => {
+                    if value.as_bool().unwrap() {
+                        options.json_literals = JsonLiteralForm::Jcs;
+                    }
+                }
+                "produceGeneralizedRdf" => options.generalized = value.as_bool().unwrap(),
+                "rdfDirection" => {
+                    options.rdf_direction = Some(match value.as_str().unwrap() {
+                        "i18n-datatype" => RdfDirection::I18nDatatype,
+                        "compound-literal" => RdfDirection::CompoundLiteral,
+                        other => panic!("unrecognized rdfDirection {other}"),
+                    });
+                }
+                "expandContext" => {
+                    let iri = format!("{manifest_base}{}", value.as_str().unwrap());
+                    options.expand_context =
+                        Some(ExpandContext::Iri(Iri::parse_owned(iri).unwrap()));
+                }
+                _ => panic!("unclassified manifest option {name}"),
+            }
+        }
+        options
+    }
+
+    /// The suite's default mode is JSON-LD 1.1. A case written for the
+    /// JSON-LD 1.0 specification applies to a processor in 1.0 mode.
+    fn mode(&self) -> ProcessingMode {
+        self.processing_mode
+            .or(self.spec_version)
+            .unwrap_or(ProcessingMode::JsonLd1_1)
+    }
 }
 
 async fn qualify(
@@ -58,43 +125,8 @@ async fn qualify(
     manifest_base: &str,
     resolver: &ContextResolver<FixtureLoader>,
 ) -> String {
-    let input = string(entry, "input");
-    let document = fixture(input);
-    let mut reasons = Vec::new();
-    let mut processing_mode = ProcessingMode::JsonLd1_1;
-    let mut json_literals = JsonLiteralForm::Engine;
-    let mut base = format!("{manifest_base}{input}");
-    if let Some(options) = entry.get("option") {
-        for (name, value) in options.as_object().unwrap() {
-            match name.as_str() {
-                "base" => base = value.as_str().unwrap().to_owned(),
-                "processingMode" => {
-                    processing_mode = match value.as_str().unwrap() {
-                        "json-ld-1.0" => ProcessingMode::JsonLd1_0,
-                        "json-ld-1.1" => ProcessingMode::JsonLd1_1,
-                        mode => panic!("unrecognized processing mode {mode}"),
-                    };
-                }
-                "specVersion" => assert!(matches!(
-                    value.as_str(),
-                    Some("json-ld-1.0" | "json-ld-1.1")
-                )),
-                "normative" => assert!(value.is_boolean()),
-                "useJCS" => {
-                    if value.as_bool().unwrap() {
-                        json_literals = JsonLiteralForm::Jcs;
-                    }
-                }
-                "produceGeneralizedRdf" => {
-                    if value.as_bool().unwrap() {
-                        reasons.push(name.as_str());
-                    }
-                }
-                "rdfDirection" | "expandContext" => reasons.push(name.as_str()),
-                _ => panic!("unclassified manifest option {name}"),
-            }
-        }
-    }
+    let document = fixture(string(entry, "input"));
+    let options = CaseOptions::new(entry, manifest_base);
     let types = entry["@type"].as_array().unwrap();
     assert!(types.iter().any(|kind| kind == "jld:ToRDFTest"));
     let case_type = types
@@ -102,21 +134,9 @@ async fn qualify(
         .filter_map(Value::as_str)
         .find(|kind| *kind != "jld:ToRDFTest")
         .unwrap();
-    if !reasons.is_empty() {
-        if case_type == "jld:PositiveEvaluationTest" {
-            fixture(string(entry, "expect"));
-        }
-        return format!("unsupported-option:{}", reasons.join(","));
-    }
     let expected = match case_type {
         "jld:PositiveEvaluationTest" => {
-            let bytes = fixture(string(entry, "expect"));
-            Some(
-                oxttl::NQuadsParser::new()
-                    .for_slice(&bytes)
-                    .collect::<Result<Dataset, _>>()
-                    .unwrap(),
-            )
+            Some(Dataset::parse_nquads(&fixture(string(entry, "expect"))))
         }
         "jld:NegativeEvaluationTest" => {
             string(entry, "expectErrorCode");
@@ -125,47 +145,37 @@ async fn qualify(
         "jld:PositiveSyntaxTest" => None,
         _ => panic!("unclassified manifest case type {case_type}"),
     };
-    let result = decode(&document, base, processing_mode, json_literals, resolver).await;
+    let result = decode(&document, &options, resolver).await;
     match (result, expected) {
-        (Err(DecodeError::RemoteContext(_)), _) => "unsupported-remote-context".into(),
-        (Err(DecodeError::UnsupportedTerm), _) => "unsupported-rdf-term".into(),
-        (Err(DecodeError::ContextLoad { .. }), None)
+        (Err(DecodeError::ContextLoad { .. } | DecodeError::RemoteContext(_)), None)
             if string(entry, "expectErrorCode") == "loading remote context failed" =>
         {
             "pass".into()
         }
         (Err(DecodeError::Syntax(error)), None) if case_type == "jld:NegativeEvaluationTest" => {
-            let received = error
-                .code()
-                .map_or_else(|| "no-code".into(), |code| code.to_string());
+            let received = error.code().as_str();
             if received == string(entry, "expectErrorCode") {
                 "pass".into()
             } else {
                 format!("wrong-error:{received}")
             }
         }
-        (Err(DecodeError::Syntax(error)), _) => {
-            format!(
-                "unexpected-syntax:{}",
-                error
-                    .code()
-                    .map_or_else(|| "no-code".into(), |code| code.to_string())
-            )
-        }
-        (Err(DecodeError::Model), _) => "model-failure".into(),
-        (Err(error), _) => panic!(
-            "infrastructure or resource failure at {}: {error}",
-            string(entry, "@id")
-        ),
+        (Err(DecodeError::Syntax(error)), _) => format!("unexpected-error:{}", error.code()),
+        (Err(error), _) => format!("failure:{error}"),
         (Ok(_), None) if case_type == "jld:NegativeEvaluationTest" => "unexpected-accept".into(),
         (Ok(_), None) => "pass".into(),
-        (Ok(mut actual), Some(mut expected)) => {
-            let algorithm = oxrdf::dataset::CanonicalizationAlgorithm::Unstable;
-            actual.canonicalize(algorithm);
-            expected.canonicalize(algorithm);
-            if actual == expected {
+        (Ok(actual), Some(expected)) => {
+            if actual.isomorphic(&expected) {
                 "pass".into()
             } else {
+                if std::env::var("TORDF_TRACE").as_deref() == Ok(string(entry, "@id")) {
+                    for extra in actual.0.difference(&expected.0) {
+                        println!("+ {extra:?}");
+                    }
+                    for missing in expected.0.difference(&actual.0) {
+                        println!("- {missing:?}");
+                    }
+                }
                 "dataset-mismatch".into()
             }
         }
@@ -189,87 +199,28 @@ fn string<'a>(value: &'a Value, key: &str) -> &'a str {
 
 async fn decode(
     bytes: &[u8],
-    base: String,
-    processing_mode: ProcessingMode,
-    json_literals: JsonLiteralForm,
+    case: &CaseOptions,
     resolver: &ContextResolver<FixtureLoader>,
 ) -> Result<Dataset, DecodeError> {
     let options = ReadOptions {
         form: InputForm::General,
-        processing_mode,
+        processing_mode: case.mode(),
         scope: Iri::parse_owned("urn:w3c:tordf".into()).unwrap(),
-        base: Some(Iri::parse_owned(base).unwrap()),
+        base: Some(Iri::parse_owned(case.base.clone()).unwrap()),
         max_bytes: LIMIT,
         max_quads: LIMIT,
-        json_literals,
+        json_literals: case.json_literals,
+        rdf_direction: case.rdf_direction,
+        expand_context: case.expand_context.clone(),
+        produce_generalized_rdf: case.generalized,
+        limits: ReadLimits::default(),
     };
     let mut reader = JsonLdReader::with_resolver(bytes, options, resolver.clone())?;
-    let mut dataset = Dataset::new();
-    while let Some(quad) = reader.next_quad().await? {
-        dataset.insert(&as_oxrdf(&quad));
+    let mut dataset = Dataset::default();
+    while let Some(quad) = reader.next_generalized_quad().await? {
+        dataset.insert_generalized(&quad);
     }
     Ok(dataset)
-}
-
-fn as_oxrdf(quad: &model::Quad) -> Quad {
-    let triple = quad.triple();
-    let name = |iri: &Iri<String>| NamedNode::new(iri.as_str()).unwrap();
-    let blank = |node: &model::BlankNodeId| {
-        assert_eq!(node.scope().as_str(), "urn:w3c:tordf");
-        BlankNode::new(node.label()).unwrap()
-    };
-    let subject = match triple.subject() {
-        model::Subject::Iri(iri) => NamedOrBlankNode::NamedNode(name(iri)),
-        model::Subject::BlankNode(node) => NamedOrBlankNode::BlankNode(blank(node)),
-        model::Subject::Extension(never) => match *never {},
-    };
-    let object = match triple.object() {
-        model::Term::Iri(iri) => Term::NamedNode(name(iri)),
-        model::Term::BlankNode(node) => Term::BlankNode(blank(node)),
-        model::Term::Literal(literal) => Term::Literal(match literal.metadata().facets() {
-            model::LiteralFacets::None => {
-                Literal::new_typed_literal(literal.lexical(), name(literal.metadata().datatype()))
-            }
-            model::LiteralFacets::Language(language) => {
-                Literal::new_language_tagged_literal(literal.lexical(), language.as_str()).unwrap()
-            }
-            model::LiteralFacets::Directional { .. } => {
-                panic!("reader returned an RDF 1.2 literal")
-            }
-        }),
-        model::Term::Triple(_) => panic!("reader returned an RDF 1.2 triple term"),
-        model::Term::Extension(never) => match *never {},
-    };
-    let graph_name = match quad.graph() {
-        model::GraphName::Default => GraphName::DefaultGraph,
-        model::GraphName::Iri(iri) => GraphName::NamedNode(name(iri)),
-        model::GraphName::BlankNode(node) => GraphName::BlankNode(blank(node)),
-        model::GraphName::Extension(never) => match *never {},
-    };
-    Quad::new(subject, name(triple.predicate()), object, graph_name)
-}
-
-#[tokio::test]
-async fn explicitly_selecting_jsonld_1_0_keeps_the_engine_outcomes() {
-    let manifest: Value = serde_json::from_str(include_str!("w3c/toRdf-manifest.jsonld")).unwrap();
-    let base = string(&manifest, "baseIri");
-    let resolver = resolver(FixtureLoader::new(base, Arc::default()));
-    for (id, outcome) in [
-        ("#te115", "unexpected-accept"),
-        ("#te116", "unexpected-accept"),
-        ("#ter02", "wrong-error:context overflow"),
-        ("#ter03", "wrong-error:context overflow"),
-    ] {
-        let mut entry = manifest["sequence"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|entry| string(entry, "@id") == id)
-            .unwrap()
-            .clone();
-        entry["option"]["processingMode"] = Value::String("json-ld-1.0".into());
-        assert_eq!(qualify(&entry, base, &resolver).await, outcome, "{id}");
-    }
 }
 
 /// Context fixtures the pinned remote-context cases request, byte for byte.
@@ -277,6 +228,7 @@ const REMOTE_DOCUMENTS: &[&str] = &[
     "toRdf/c031-context.jsonld",
     "toRdf/c031/c031-context.jsonld",
     "toRdf/c034-context.jsonld",
+    "toRdf/e077-context.jsonld",
     "toRdf/e126-context.jsonld",
     "toRdf/e127-context-1.jsonld",
     "toRdf/e127-context-2.jsonld",

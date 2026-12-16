@@ -34,6 +34,7 @@ fn options() -> ReadOptions {
         max_bytes: 64 * 1024,
         max_quads: 1024,
         json_literals: JsonLiteralForm::Engine,
+        ..ReadOptions::new(Iri::parse_owned("urn:unused".to_owned()).unwrap())
     }
 }
 
@@ -268,7 +269,7 @@ async fn reports_a_malformed_context_with_its_json_ld_error_code() {
     let DecodeError::Syntax(error) = error else {
         panic!("unexpected {error:?}");
     };
-    assert_eq!(error.code().unwrap().to_string(), "invalid remote context");
+    assert_eq!(error.code().as_str(), "invalid remote context");
 }
 
 /// Counts bytes handed to the engine from the main document.

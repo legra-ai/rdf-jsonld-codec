@@ -10,16 +10,19 @@ publish = false
 
 [dependencies]
 iri-rfc3987 = "0.3.22"
-json-event-parser = "0.2.3"
-oxjsonld = { version = "0.2.8", features = ["async-tokio"] }
-oxrdf = { version = "0.3.6", features = ["rdf-12"] }
 rdf-structural-model = "0.7.32"
 ryu-js = "1"
 serde_json = "1"
 thiserror = "2"
-tokio = { version = "1", features = ["io-util", "rt", "sync"] }
+tokio = { version = "1", features = ["io-util"] }
 xsd-datatypes = "0.1.0-alpha.5"
 
 [dev-dependencies]
-oxttl = { version = "0.2.6", features = ["rdf-12"] }
+oxjsonld = { version = "0.2.8", features = ["async-tokio"] }
+oxrdf = "0.3.6"
+rdf-line-codec = "0.0.12"
 tokio = { version = "1", features = ["macros", "rt", "rt-multi-thread", "sync", "time"] }
+
+[[bench]]
+name = "codec"
+harness = false

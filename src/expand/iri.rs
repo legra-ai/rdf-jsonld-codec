@@ -1,0 +1,79 @@
+//! IRI classification and resolution used by JSON-LD processing.
+
+use iri_rfc3987::Iri;
+
+use super::reference::Reference;
+
+/// JSON-LD keywords recognised by expansion.
+pub(crate) const KEYWORDS: &[&str] = &[
+    "@base",
+    "@container",
+    "@context",
+    "@default",
+    "@direction",
+    "@embed",
+    "@explicit",
+    "@graph",
+    "@id",
+    "@import",
+    "@included",
+    "@index",
+    "@json",
+    "@language",
+    "@list",
+    "@nest",
+    "@none",
+    "@omitDefault",
+    "@prefix",
+    "@preserve",
+    "@propagate",
+    "@protected",
+    "@requireAll",
+    "@reverse",
+    "@set",
+    "@type",
+    "@value",
+    "@version",
+    "@vocab",
+];
+
+pub(crate) fn is_keyword(value: &str) -> bool {
+    KEYWORDS.contains(&value)
+}
+
+/// `@` followed by one or more ASCII letters: reserved for future keywords.
+pub(crate) fn has_keyword_form(value: &str) -> bool {
+    value
+        .strip_prefix('@')
+        .is_some_and(|rest| !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_alphabetic()))
+}
+
+pub(crate) fn is_blank(value: &str) -> bool {
+    value.starts_with("_:")
+}
+
+pub(crate) fn is_absolute(value: &str) -> bool {
+    Iri::parse(value).is_ok()
+}
+
+/// Whether the IRI ends with a gen-delim, so a term for it is a prefix.
+pub(crate) fn ends_with_gen_delim(value: &str) -> bool {
+    matches!(
+        value.as_bytes().last(),
+        Some(b':' | b'/' | b'?' | b'#' | b'[' | b']' | b'@')
+    )
+}
+
+/// Resolve a reference against an optional base (RFC 3986 §5.2); without a
+/// base the text is kept.
+pub(crate) fn resolve(reference: &str, base: Option<&Iri<String>>) -> String {
+    match base {
+        Some(base) => Reference::parse(reference).resolve(&Reference::parse(base.as_str())),
+        None => reference.to_owned(),
+    }
+}
+
+/// Resolve to an absolute IRI, failing when the result is not absolute.
+pub(crate) fn resolve_absolute(reference: &str, base: Option<&Iri<String>>) -> Option<Iri<String>> {
+    Iri::parse_owned(resolve(reference, base)).ok()
+}

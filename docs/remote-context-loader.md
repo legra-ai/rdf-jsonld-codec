@@ -10,21 +10,22 @@ No network loader ships with the codec.
 
 ## Execution model
 
-The expansion engine in [oxjsonld 0.2.8](https://docs.rs/oxjsonld/0.2.8/oxjsonld/)
-loads contexts only through a synchronous callback, and its Tokio parser
-exposes no loader at all. A reader with a resolver therefore runs the
-engine's reader variant on Tokio's blocking pool. The engine and the async
-reader meet at two one-slot channels. Each input chunk, each context
-request, and each result is a demand that the pending `next_quad` call
-serves. The async side reads the main source, awaits the loader, and
-enforces the budgets. No async worker thread blocks, and neither the source
-nor the loader advances without a pending call. At most one context request
-is in flight per reader. Dropping `next_quad` drops the loader future, and
-the next call returns `Interrupted`, as for an interrupted source read.
-Dropping the reader closes the channels, and the engine thread then stops.
+The reader is a single Tokio pull API. Expansion runs on the calling task:
+there is no blocking pool, no worker thread and no synchronous twin. Context
+processing is pure over the remote documents loaded so far. When it meets a
+remote context that the document has not loaded yet, the current unit of
+work stops, the pending `next_quad` call awaits the loader, and the unit is
+expanded again from its retained input. A unit is one context, one
+top-level array element, one member of a streamed top-level `@graph`, or a
+whole top-level object. Expansion has no side effects, so the retry is
+exact. Blank node labels are issued only while statements are produced,
+after expansion succeeds.
 
-A reader built with `JsonLdReader::new` keeps the engine's Tokio parser on
-the calling task and refuses remote contexts with `DecodeError::RemoteContext`.
+Neither the source nor the loader advances without a pending call, and at
+most one context request is in flight per reader. Dropping `next_quad`
+drops the loader future, and the next call returns `Interrupted`, as for an
+interrupted source read. A reader built with `JsonLdReader::new` refuses
+remote contexts with `DecodeError::RemoteContext`.
 
 ## Budgets
 
@@ -32,10 +33,11 @@ the calling task and refuses remote contexts with `DecodeError::RemoteContext`.
 body. Reading stops one byte past the cap and reports
 `ContextLoadError::TooLarge`. `max_loads_per_document` caps the context
 requests one document can issue, including shared cache hits, and reports
-`ContextLoadError::LoadLimit`. The engine keeps each distinct context for
-the rest of the document, so its retained context source is bounded by the
-product of the two limits. The engine also limits nesting to eight active
-remote contexts and reports `context overflow`.
+`ContextLoadError::LoadLimit`. Each distinct context IRI is requested once
+per document and its parsed body is kept for the rest of the document, so
+retained context source is bounded by the product of the two limits.
+`ReadLimits::max_remote_context_depth` bounds the chain of remote contexts
+being processed; beyond it the reader reports `context overflow`.
 
 `ContextCacheLimits` bounds the cache shared by clones of one
 `ContextResolver`. It holds accepted response bodies keyed by request IRI
@@ -50,25 +52,23 @@ A loader refusal, an I/O failure while reading a body, an oversized body,
 an exhausted load budget, and an invalid request IRI are distinct
 `ContextLoadError` values inside `DecodeError::ContextLoad`, together with
 the request IRI. A body that is not a JSON object with an `@context` entry
-keeps its JSON-LD error code in `DecodeError::Syntax`.
+keeps its JSON-LD error code (`invalid remote context`) in
+`DecodeError::Syntax`. A body that is not JSON reports
+`loading remote context failed`.
 
 ## Pinned evidence
 
 The ToRDF qualification runs every pinned case through the public reader
-with an offline fixture loader. It serves 21 byte-pinned context documents
-from the same W3C revision and refuses every other IRI. All 16 cases that
-the loader-less reader reported as unsupported remote contexts now pass,
-as do `tc034`, `tso05`, and `tso06`, whose scoped contexts are remote.
-`ter04` passes through a refused `tag:` IRI.
+with an offline fixture loader. It serves 22 byte-pinned context documents
+from the same W3C revision, including the `expandContext` document of
+`te077`, and refuses every other IRI. The run checks the exact set of
+requested IRIs. `ter04` passes through a refused `tag:` IRI.
 
-`ter02` and `ter03` still report `context overflow` where the fixtures
-expect `recursive context inclusion`, also with JSON-LD 1.0 explicitly
-selected. They are JSON-LD 1.0 specification cases. JSON-LD 1.1
-Context Processing (step 5.2.2) only skips an already active remote
-context while validating a scoped context, and otherwise reports
-`context overflow` once the processor's limit is reached (step 5.2.3).
-The engine applies the 1.1 rule in both processing modes and offers no
-setting for the 1.0 error.
+`ter02` and `ter03` are JSON-LD 1.0 specification cases. In JSON-LD 1.0
+mode a remote context that is already being processed reports
+`recursive context inclusion`. JSON-LD 1.1 Context Processing instead
+reports `context overflow` at the processor's limit (step 5.2.3) and skips
+an active context only while validating a scoped context (step 5.2.2).
 
 The separate `context_loader` tests cover redirect-relative resolution,
 shared cache reuse and its limits, both per-document budgets, typed

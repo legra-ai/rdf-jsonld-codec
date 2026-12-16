@@ -1,0 +1,94 @@
+//! Element dispatch of the Expansion algorithm.
+
+use iri_rfc3987::Iri;
+
+use super::context::{ActiveContext, Container, ContextProcessor, ProcessFlags};
+use super::halt::{Expanded, Halt};
+use crate::error::JsonLdErrorCode as Code;
+use crate::json::{JsonValue, Key};
+
+/// Expands elements against active contexts and loaded remote documents.
+#[derive(Clone, Copy)]
+pub(crate) struct Expander<'a> {
+    pub(crate) contexts: ContextProcessor<'a>,
+}
+
+impl Expander<'_> {
+    /// Expand one element. A `Null` result means the element vanished.
+    pub(crate) fn expand(
+        &self,
+        active: &ActiveContext,
+        property: Option<&str>,
+        element: &JsonValue,
+        base_url: Option<&Iri<String>>,
+        from_map: bool,
+    ) -> Expanded<JsonValue> {
+        match element {
+            JsonValue::Null => Ok(JsonValue::Null),
+            JsonValue::Array(items) => self.array(active, property, items, base_url, from_map),
+            JsonValue::Object(object) => self.object(active, property, object, base_url, from_map),
+            scalar => {
+                if property.is_none() || property == Some("@graph") {
+                    return Ok(JsonValue::Null);
+                }
+                let scoped;
+                let mut active = active;
+                if let Some(definition) = property.and_then(|name| active.term(name))
+                    && let Some(context) = &definition.context
+                {
+                    scoped = self.contexts.process(
+                        active,
+                        context,
+                        definition.base_url.as_ref(),
+                        ProcessFlags::DEFAULT,
+                    )?;
+                    active = &scoped;
+                }
+                Ok(self.value(active, property, scalar))
+            }
+        }
+    }
+
+    fn array(
+        &self,
+        active: &ActiveContext,
+        property: Option<&str>,
+        items: &[JsonValue],
+        base_url: Option<&Iri<String>>,
+        from_map: bool,
+    ) -> Expanded<JsonValue> {
+        let list = property
+            .and_then(|name| active.term(name))
+            .is_some_and(|definition| definition.container.has(Container::LIST));
+        let mut result = Vec::new();
+        for item in items {
+            let mut expanded = self.expand(active, property, item, base_url, from_map)?;
+            if list
+                && active.is_1_0()
+                && expanded
+                    .as_object()
+                    .is_some_and(|object| object.contains_key("@list"))
+            {
+                return Err(Halt::code(Code::ListOfLists, property.unwrap_or_default()));
+            }
+            if let JsonValue::Array(inner) = &expanded
+                && list
+            {
+                if active.is_1_0() {
+                    return Err(Halt::code(Code::ListOfLists, property.unwrap_or_default()));
+                }
+                expanded = list_object(inner.clone());
+            }
+            match expanded {
+                JsonValue::Array(inner) => result.extend(inner),
+                JsonValue::Null => {}
+                other => result.push(other),
+            }
+        }
+        Ok(JsonValue::Array(result))
+    }
+}
+
+pub(crate) fn list_object(items: Vec<JsonValue>) -> JsonValue {
+    JsonValue::Object([(Key::from("@list"), JsonValue::Array(items))].into())
+}

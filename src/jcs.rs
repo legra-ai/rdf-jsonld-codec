@@ -3,12 +3,12 @@
 use std::cmp::Ordering;
 use std::fmt::Write;
 
-use json_event_parser::{JsonEvent, SliceJsonParser};
+use crate::json::{JsonEvent, JsonLexer, LexerLimits, Step};
 
 /// Lexical form the reader gives RDF JSON literals produced from `@json` values.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum JsonLiteralForm {
-    /// Keep the expansion engine's serialization. It sorts object members by
+    /// The reader's default serialization. It sorts object members by
     /// UTF-8 byte order and formats numbers as ECMAScript does.
     #[default]
     Engine,
@@ -51,13 +51,19 @@ enum Task<'a> {
 
 impl JcsValue {
     fn parse(lexical: &str) -> Option<Self> {
-        let mut parser = SliceJsonParser::new(lexical.as_bytes());
+        let limits = LexerLimits {
+            max_value_bytes: lexical.len(),
+            max_depth: usize::MAX,
+        };
+        let mut parser = JsonLexer::for_slice(lexical.as_bytes(), limits);
         let mut stack: Vec<Frame> = Vec::new();
         let mut root = None;
         loop {
-            let event = parser.parse_next().ok()?;
+            let event = match parser.next().ok()? {
+                Step::Event(event) => event,
+                Step::End | Step::NeedInput => return root,
+            };
             let complete = match event {
-                JsonEvent::Eof => return root,
                 JsonEvent::StartArray => {
                     stack.push(Frame::Array(Vec::new()));
                     continue;
@@ -66,11 +72,11 @@ impl JcsValue {
                     stack.push(Frame::Object(Vec::new(), None));
                     continue;
                 }
-                JsonEvent::ObjectKey(key) => {
+                JsonEvent::Key(key) => {
                     let Some(Frame::Object(_, pending)) = stack.last_mut() else {
                         return None;
                     };
-                    *pending = Some(key.into_owned());
+                    *pending = Some(key);
                     continue;
                 }
                 JsonEvent::EndArray => match stack.pop()? {
@@ -85,7 +91,7 @@ impl JcsValue {
                     _ => return None,
                 },
                 JsonEvent::String(text) => Self::Scalar(quote(&text)),
-                JsonEvent::Number(text) => Self::Scalar(number(&text)?),
+                JsonEvent::Number(value) => Self::Scalar(number(value)?),
                 JsonEvent::Boolean(true) => Self::Scalar("true".into()),
                 JsonEvent::Boolean(false) => Self::Scalar("false".into()),
                 JsonEvent::Null => Self::Scalar("null".into()),
@@ -182,8 +188,7 @@ fn quote(text: &str) -> String {
 }
 
 /// RFC 8785 §3.2.2.3 serializes numbers as ECMAScript does for IEEE 754 doubles.
-fn number(text: &str) -> Option<String> {
-    let value: f64 = text.parse().ok()?;
+fn number(value: f64) -> Option<String> {
     value
         .is_finite()
         .then(|| ryu_js::Buffer::new().format(value).to_owned())

@@ -1,0 +1,55 @@
+//! The active context threaded through expansion.
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use iri_rfc3987::Iri;
+
+use super::term::{Direction, TermDefinition};
+use crate::reader::ProcessingMode;
+
+/// Mapping state for expansion of one document.
+#[derive(Debug, Clone)]
+pub(crate) struct ActiveContext {
+    pub(crate) base: Option<Iri<String>>,
+    pub(crate) original_base: Option<Iri<String>>,
+    pub(crate) vocab: Option<String>,
+    pub(crate) language: Option<String>,
+    pub(crate) direction: Option<Direction>,
+    // bounded: by `ReadLimits::max_context_terms`.
+    pub(crate) terms: Arc<BTreeMap<String, TermDefinition>>,
+    pub(crate) previous: Option<Arc<ActiveContext>>,
+    pub(crate) mode: ProcessingMode,
+}
+
+impl ActiveContext {
+    pub(crate) fn new(base: Option<Iri<String>>, mode: ProcessingMode) -> Self {
+        Self {
+            original_base: base.clone(),
+            base,
+            vocab: None,
+            language: None,
+            direction: None,
+            terms: Arc::default(),
+            previous: None,
+            mode,
+        }
+    }
+
+    pub(crate) fn term(&self, name: &str) -> Option<&TermDefinition> {
+        self.terms.get(name)
+    }
+
+    pub(crate) fn is_1_0(&self) -> bool {
+        self.mode == ProcessingMode::JsonLd1_0
+    }
+
+    pub(crate) fn has_protected_terms(&self) -> bool {
+        self.terms.values().any(|definition| definition.protected)
+    }
+
+    /// A fresh context that keeps only the original base.
+    pub(crate) fn reset(&self) -> Self {
+        Self::new(self.original_base.clone(), self.mode)
+    }
+}

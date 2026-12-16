@@ -38,12 +38,12 @@
 #t0115	pass
 #t0116	pass
 #t0117	pass
-#t0118	unsupported-option:produceGeneralizedRdf
+#t0118	pass
 #t0119	pass
 #t0120	pass
 #t0121	pass
-#t0122	dataset-mismatch
-#t0123	dataset-mismatch
+#t0122	pass
+#t0123	pass
 #t0124	pass
 #t0125	pass
 #t0126	pass
@@ -66,7 +66,7 @@
 #tc010	pass
 #tc011	pass
 #tc012	pass
-#tc013	dataset-mismatch
+#tc013	pass
 #tc014	pass
 #tc015	pass
 #tc016	pass
@@ -100,11 +100,11 @@
 #tdi06	pass
 #tdi07	pass
 #tdi08	pass
-#tdi09	unsupported-option:rdfDirection
-#tdi10	unsupported-option:rdfDirection
-#tdi11	unsupported-option:rdfDirection
-#tdi12	unsupported-option:rdfDirection
-#tdi13	unsupported-option:rdfDirection
+#tdi09	pass
+#tdi10	pass
+#tdi11	pass
+#tdi12	pass
+#tdi13	pass
 #te001	pass
 #te002	pass
 #te003	pass
@@ -130,7 +130,7 @@
 #te023	pass
 #te024	pass
 #te025	pass
-#te026	unexpected-syntax:invalid IRI mapping
+#te026	pass
 #te027	pass
 #te028	pass
 #te029	pass
@@ -166,7 +166,7 @@
 #te059	pass
 #te060	pass
 #te061	pass
-#te062	dataset-mismatch
+#te062	pass
 #te063	pass
 #te064	pass
 #te065	pass
@@ -175,13 +175,13 @@
 #te068	pass
 #te069	pass
 #te070	pass
-#te071	unexpected-syntax:invalid IRI mapping
+#te071	pass
 #te072	pass
 #te073	pass
 #te074	pass
-#te075	unsupported-option:produceGeneralizedRdf
+#te075	pass
 #te076	pass
-#te077	unsupported-option:expandContext
+#te077	pass
 #te078	pass
 #te079	pass
 #te080	pass
@@ -195,7 +195,7 @@
 #te088	pass
 #te089	pass
 #te090	pass
-#te091	dataset-mismatch
+#te091	pass
 #te092	pass
 #te093	pass
 #te094	pass
@@ -219,8 +219,8 @@
 #te112	pass
 #te113	pass
 #te114	pass
-#te115	unexpected-accept
-#te116	unexpected-accept
+#te115	pass
+#te116	pass
 #te117	pass
 #te118	pass
 #te119	pass
@@ -247,8 +247,8 @@
 #tep02	pass
 #tep03	pass
 #ter01	pass
-#ter02	wrong-error:context overflow
-#ter03	wrong-error:context overflow
+#ter02	pass
+#ter03	pass
 #ter04	pass
 #ter05	pass
 #ter06	pass
@@ -268,7 +268,7 @@
 #ter21	pass
 #ter22	pass
 #ter23	pass
-#ter24	unexpected-accept
+#ter24	pass
 #ter25	pass
 #ter26	pass
 #ter27	pass
@@ -276,7 +276,7 @@
 #ter29	pass
 #ter30	pass
 #ter31	pass
-#ter32	unexpected-accept
+#ter32	pass
 #ter33	pass
 #ter34	pass
 #ter35	pass
@@ -341,7 +341,7 @@
 #tli09	pass
 #tli10	pass
 #tli11	pass
-#tli12	unexpected-syntax:invalid base IRI
+#tli12	pass
 #tli13	pass
 #tli14	pass
 #tm001	pass

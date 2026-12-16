@@ -1,0 +1,381 @@
+//! The Create Term Definition algorithm.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use iri_rfc3987::Iri;
+
+use super::term::{Container, TermDefinition};
+use super::{ActiveContext, ContextProcessor, ProcessFlags, split_compact};
+use crate::error::JsonLdErrorCode as Code;
+use crate::expand::halt::{Expanded, Halt};
+use crate::expand::iri::{
+    ends_with_gen_delim, has_keyword_form, is_absolute, is_blank, is_keyword,
+};
+use crate::json::{JsonObject, JsonValue};
+
+/// The local context being defined and the per-term progress markers.
+pub(crate) struct DefineScope<'a> {
+    local: &'a JsonObject,
+    // bounded: one marker per key of the bounded local context.
+    defined: HashMap<String, bool>,
+    base_url: Option<&'a Iri<String>>,
+    protected: bool,
+    flags: ProcessFlags,
+    remote: Vec<String>,
+}
+
+impl<'a> DefineScope<'a> {
+    pub(crate) fn new(
+        local: &'a JsonObject,
+        base_url: Option<&'a Iri<String>>,
+        protected: bool,
+        flags: ProcessFlags,
+        remote: &[String],
+    ) -> Self {
+        Self {
+            local,
+            defined: HashMap::new(),
+            base_url,
+            protected,
+            flags,
+            remote: remote.to_vec(),
+        }
+    }
+
+    fn pending(&self, term: &str) -> bool {
+        self.local.contains_key(term) && self.defined.get(term) != Some(&true)
+    }
+}
+
+const ENTRIES: &[&str] = &[
+    "@id",
+    "@reverse",
+    "@container",
+    "@context",
+    "@direction",
+    "@index",
+    "@language",
+    "@nest",
+    "@prefix",
+    "@protected",
+    "@type",
+];
+
+impl ContextProcessor<'_> {
+    /// IRI expansion that first defines terms of the local context.
+    fn expand_defining(
+        &self,
+        active: &mut ActiveContext,
+        scope: &mut DefineScope<'_>,
+        value: &str,
+        vocab: bool,
+    ) -> Expanded<Option<String>> {
+        if !is_keyword(value) && !has_keyword_form(value) {
+            if scope.pending(value) {
+                self.define(active, scope, value)?;
+            }
+            if let Some((prefix, suffix)) = split_compact(value)
+                && prefix != "_"
+                && !suffix.starts_with("//")
+                && scope.pending(prefix)
+            {
+                self.define(active, scope, prefix)?;
+            }
+        }
+        Ok(active.expand_iri(value, false, vocab))
+    }
+
+    pub(crate) fn define(
+        &self,
+        active: &mut ActiveContext,
+        scope: &mut DefineScope<'_>,
+        term: &str,
+    ) -> Expanded<()> {
+        match scope.defined.get(term) {
+            Some(true) => return Ok(()),
+            Some(false) => return Err(Halt::code(Code::CyclicIriMapping, term)),
+            None => {}
+        }
+        if term.is_empty() {
+            return Err(Halt::code(Code::InvalidTermDefinition, "empty term"));
+        }
+        scope.defined.insert(term.to_owned(), false);
+        let value = scope.local.get(term).cloned().unwrap_or(JsonValue::Null);
+        if is_keyword(term) {
+            let allowed = term == "@type"
+                && !active.is_1_0()
+                && value.as_object().is_some_and(|map| {
+                    !map.is_empty()
+                        && map.iter().all(|(key, entry)| match key.as_str() {
+                            "@container" => *entry == JsonValue::String("@set".into()),
+                            "@protected" => true,
+                            _ => false,
+                        })
+                });
+            if !allowed {
+                return Err(Halt::code(Code::KeywordRedefinition, term));
+            }
+        } else if has_keyword_form(term) {
+            scope.defined.insert(term.to_owned(), true);
+            return Ok(());
+        }
+        let previous = Arc::make_mut(&mut active.terms).remove(term);
+        let (map, simple) = match &value {
+            JsonValue::Null => (JsonObject::from([("@id".into(), JsonValue::Null)]), false),
+            JsonValue::String(text) => (
+                JsonObject::from([("@id".into(), JsonValue::String(text.clone()))]),
+                true,
+            ),
+            JsonValue::Object(map) => (map.clone(), false),
+            _ => return Err(Halt::code(Code::InvalidTermDefinition, term)),
+        };
+        let Some(mut definition) = self.build(active, scope, term, &map, simple)? else {
+            // A keyword-like IRI mapping: ignore the term entirely.
+            scope.defined.insert(term.to_owned(), true);
+            return Ok(());
+        };
+        if definition.reverse {
+            scope.defined.insert(term.to_owned(), true);
+            Arc::make_mut(&mut active.terms).insert(term.to_owned(), definition);
+            return Ok(());
+        }
+        if let Some(previous) = previous
+            && previous.protected
+            && !scope.flags.override_protected
+        {
+            if !definition.same_except_protection(&previous) {
+                return Err(Halt::code(Code::ProtectedTermRedefinition, term));
+            }
+            definition = previous;
+        }
+        Arc::make_mut(&mut active.terms).insert(term.to_owned(), definition);
+        scope.defined.insert(term.to_owned(), true);
+        Ok(())
+    }
+
+    fn build(
+        &self,
+        active: &mut ActiveContext,
+        scope: &mut DefineScope<'_>,
+        term: &str,
+        map: &JsonObject,
+        simple: bool,
+    ) -> Expanded<Option<TermDefinition>> {
+        let mut definition = TermDefinition {
+            protected: scope.protected,
+            ..TermDefinition::default()
+        };
+        if let Some(protected) = map.get("@protected") {
+            if active.is_1_0() {
+                return Err(Halt::code(Code::InvalidTermDefinition, term));
+            }
+            let JsonValue::Boolean(protected) = protected else {
+                return Err(Halt::code(Code::InvalidProtectedValue, term));
+            };
+            definition.protected = *protected;
+        }
+        if let Some(kind) = map.get("@type") {
+            definition.type_mapping = Some(self.type_mapping(active, scope, term, kind)?);
+        }
+        if let Some(reverse) = map.get("@reverse") {
+            if !self.reverse(active, scope, term, map, reverse, &mut definition)? {
+                return Ok(None);
+            }
+            return Ok(Some(definition));
+        }
+        if !self.iri_mapping(active, scope, term, map, simple, &mut definition)? {
+            return Ok(None);
+        }
+        if let Some(container) = map.get("@container") {
+            definition.container = Self::container(active, term, container)?;
+            if definition.container.has(Container::TYPE) {
+                match definition.type_mapping.as_deref() {
+                    None => definition.type_mapping = Some("@id".into()),
+                    Some("@id" | "@vocab") => {}
+                    Some(_) => return Err(Halt::code(Code::InvalidTypeMapping, term)),
+                }
+            }
+        }
+        if let Some(index) = map.get("@index") {
+            if active.is_1_0() || !definition.container.has(Container::INDEX) {
+                return Err(Halt::code(Code::InvalidTermDefinition, term));
+            }
+            let JsonValue::String(index) = index else {
+                return Err(Halt::code(Code::InvalidTermDefinition, term));
+            };
+            match active.expand_iri(index, false, true) {
+                Some(iri) if is_absolute(&iri) && !is_keyword(&iri) => {}
+                _ => return Err(Halt::code(Code::InvalidTermDefinition, term)),
+            }
+            definition.index = Some(index.clone());
+        }
+        if let Some(context) = map.get("@context") {
+            if active.is_1_0() {
+                return Err(Halt::code(Code::InvalidTermDefinition, term));
+            }
+            let flags = ProcessFlags {
+                override_protected: true,
+                propagate: true,
+                validate_scoped: false,
+            };
+            let mut remote = scope.remote.clone();
+            match self.process_with(active, context, scope.base_url, &mut remote, flags) {
+                Ok(_) => {}
+                Err(Halt::Error(error)) => {
+                    return Err(Halt::code(Code::InvalidScopedContext, error.to_string()));
+                }
+                Err(other) => return Err(other),
+            }
+            definition.context = Some(Arc::new(context.clone()));
+            definition.base_url = scope.base_url.cloned();
+        }
+        self.value_mappings(active, term, map, &mut definition)?;
+        if map.keys().any(|key| !ENTRIES.contains(&key.as_str())) {
+            return Err(Halt::code(Code::InvalidTermDefinition, term));
+        }
+        Ok(Some(definition))
+    }
+
+    fn type_mapping(
+        &self,
+        active: &mut ActiveContext,
+        scope: &mut DefineScope<'_>,
+        term: &str,
+        kind: &JsonValue,
+    ) -> Expanded<String> {
+        let JsonValue::String(kind) = kind else {
+            return Err(Halt::code(Code::InvalidTypeMapping, term));
+        };
+        let expanded = self
+            .expand_defining(active, scope, kind, true)?
+            .ok_or_else(|| Halt::code(Code::InvalidTypeMapping, term))?;
+        let valid = match expanded.as_str() {
+            "@id" | "@vocab" => true,
+            "@json" | "@none" => !active.is_1_0(),
+            other => is_absolute(other),
+        };
+        if !valid {
+            return Err(Halt::code(Code::InvalidTypeMapping, term));
+        }
+        Ok(expanded)
+    }
+
+    fn reverse(
+        &self,
+        active: &mut ActiveContext,
+        scope: &mut DefineScope<'_>,
+        term: &str,
+        map: &JsonObject,
+        reverse: &JsonValue,
+        definition: &mut TermDefinition,
+    ) -> Expanded<bool> {
+        if map.contains_key("@id") || map.contains_key("@nest") {
+            return Err(Halt::code(Code::InvalidReverseProperty, term));
+        }
+        let JsonValue::String(reverse) = reverse else {
+            return Err(Halt::code(Code::InvalidIriMapping, term));
+        };
+        if has_keyword_form(reverse) {
+            return Ok(false);
+        }
+        match self.expand_defining(active, scope, reverse, true)? {
+            Some(iri) if is_absolute(&iri) || is_blank(&iri) => definition.iri = Some(iri),
+            _ => return Err(Halt::code(Code::InvalidIriMapping, term)),
+        }
+        if let Some(container) = map.get("@container") {
+            definition.container = match container {
+                JsonValue::Null => Container::default(),
+                JsonValue::String(text) if text == "@set" || text == "@index" => {
+                    Container::keyword(text).unwrap_or_default()
+                }
+                _ => return Err(Halt::code(Code::InvalidReverseProperty, term)),
+            };
+        }
+        definition.reverse = true;
+        Ok(true)
+    }
+
+    fn iri_mapping(
+        &self,
+        active: &mut ActiveContext,
+        scope: &mut DefineScope<'_>,
+        term: &str,
+        map: &JsonObject,
+        simple: bool,
+        definition: &mut TermDefinition,
+    ) -> Expanded<bool> {
+        match map.get("@id") {
+            Some(id) if id.as_str() != Some(term) => {
+                let JsonValue::String(id) = id else {
+                    if *id == JsonValue::Null {
+                        return Ok(true);
+                    }
+                    return Err(Halt::code(Code::InvalidIriMapping, term));
+                };
+                if !is_keyword(id) && has_keyword_form(id) {
+                    return Ok(false);
+                }
+                let iri = self
+                    .expand_defining(active, scope, id, true)?
+                    .filter(|iri| is_keyword(iri) || is_absolute(iri) || is_blank(iri))
+                    .ok_or_else(|| Halt::code(Code::InvalidIriMapping, term))?;
+                if iri == "@context" {
+                    return Err(Halt::code(Code::InvalidKeywordAlias, term));
+                }
+                let compact = term
+                    .get(1..term.len().saturating_sub(1))
+                    .is_some_and(|inner| inner.contains(':'));
+                if (compact || term.contains('/')) && !active.is_1_0() {
+                    scope.defined.insert(term.to_owned(), true);
+                    if self.expand_defining(active, scope, term, true)?.as_deref()
+                        != Some(iri.as_str())
+                    {
+                        return Err(Halt::code(Code::InvalidIriMapping, term));
+                    }
+                }
+                if !term.contains(':')
+                    && !term.contains('/')
+                    && simple
+                    && (ends_with_gen_delim(&iri) || is_blank(&iri))
+                {
+                    definition.prefix = true;
+                }
+                definition.iri = Some(iri);
+            }
+            _ => definition.iri = Some(self.implicit_iri(active, scope, term)?),
+        }
+        Ok(true)
+    }
+
+    fn implicit_iri(
+        &self,
+        active: &mut ActiveContext,
+        scope: &mut DefineScope<'_>,
+        term: &str,
+    ) -> Expanded<String> {
+        if let Some((prefix, suffix)) = split_compact(term) {
+            if prefix != "_" && !suffix.starts_with("//") && scope.pending(prefix) {
+                self.define(active, scope, prefix)?;
+            }
+            if let Some(iri) = active.term(prefix).and_then(|def| def.iri.as_ref()) {
+                return Ok(format!("{iri}{suffix}"));
+            }
+            return Ok(term.to_owned());
+        }
+        if term.contains('/') {
+            return active
+                .expand_iri(term, false, true)
+                .filter(|iri| is_absolute(iri))
+                .ok_or_else(|| Halt::code(Code::InvalidIriMapping, term));
+        }
+        if term == "@type" {
+            return Ok("@type".into());
+        }
+        active
+            .vocab
+            .as_ref()
+            .map(|vocab| format!("{vocab}{term}"))
+            .ok_or_else(|| Halt::code(Code::InvalidIriMapping, term))
+    }
+}

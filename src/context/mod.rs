@@ -6,7 +6,6 @@ mod limits;
 mod loader;
 mod resolver;
 
-pub(crate) use cache::ResolvedContext;
 pub use error::{ContextLoadError, LoadRefusal};
 pub use limits::{ContextCacheLimits, ContextLimits};
 pub use loader::{

@@ -1,0 +1,49 @@
+use std::io;
+
+use crate::context::ContextLoadError;
+use crate::error::JsonLdError;
+use crate::json::JsonSyntaxError;
+
+/// A configured bound of [`crate::ReadLimits`] that the document exceeded.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum ResourceLimit {
+    #[error("a retained JSON-LD item exceeds {limit} bytes")]
+    ItemBytes { limit: usize },
+    #[error("an active context exceeds {limit} term definitions")]
+    ContextTerms { limit: usize },
+    #[error("the document labels more than {limit} blank nodes")]
+    BlankNodes { limit: usize },
+}
+
+/// Failure to produce the next complete RDF quad.
+#[derive(Debug, thiserror::Error)]
+pub enum DecodeError {
+    #[error("JSON-LD input exceeds {limit} bytes")]
+    InputLimit { limit: usize },
+    #[error("JSON-LD output exceeds {limit} quads")]
+    QuadLimit { limit: usize },
+    #[error(transparent)]
+    ResourceLimit(ResourceLimit),
+    #[error("JSON-LD input I/O failed: {0}")]
+    Io(#[source] io::Error),
+    #[error("the input is not JSON: {0}")]
+    Json(#[source] JsonSyntaxError),
+    #[error("JSON-LD processing failed: {0}")]
+    Syntax(#[source] JsonLdError),
+    #[error("{key:?} breaks the streaming document member order")]
+    StreamingOrder { key: String },
+    #[error("remote context loading is disabled: {0}")]
+    RemoteContext(#[source] JsonLdError),
+    #[error("loading remote context {url:?} failed: {source}")]
+    ContextLoad {
+        url: String,
+        #[source]
+        source: ContextLoadError,
+    },
+    #[error("the statement has a blank-node predicate; read generalized quads")]
+    UnsupportedTerm,
+    #[error("the previous read was cancelled before reaching a record boundary")]
+    Interrupted,
+    #[error("the reader stopped after an earlier failure")]
+    Stopped,
+}

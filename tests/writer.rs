@@ -12,7 +12,10 @@ use rdf_structural_model::{
     BlankNodeId, DatasetItem, GraphName, Literal, Quad, Subject, Term, Triple,
 };
 use tokio::io::{AsyncWrite, duplex};
+
 use tokio::time::timeout;
+
+mod common;
 
 fn iri(value: &str) -> Iri<String> {
     Iri::parse_owned(value.to_owned()).unwrap()
@@ -73,6 +76,7 @@ async fn round_trips_expanded_quads_and_does_not_serialize_blank_scope() {
             max_bytes: 1024,
             max_quads: 3,
             json_literals: JsonLiteralForm::Engine,
+            ..ReadOptions::new(iri("urn:unused"))
         },
     )
     .unwrap();
@@ -205,6 +209,7 @@ async fn round_trips_language_and_typed_lexical_value() {
         max_bytes: 1024,
         max_quads: 2,
         json_literals: JsonLiteralForm::Engine,
+        ..ReadOptions::new(iri("urn:unused"))
     };
     let mut reader = JsonLdReader::new(bytes.as_slice(), settings).unwrap();
     for value in values {
@@ -255,6 +260,7 @@ async fn emits_native_json_values_for_rdf_json_literals() {
                 max_bytes: 256,
                 max_quads: 1,
                 json_literals: JsonLiteralForm::Engine,
+                ..ReadOptions::new(iri("urn:unused"))
             },
         )
         .unwrap();
@@ -355,6 +361,7 @@ async fn blank_type_uses_the_same_label_as_its_graph() {
             max_bytes: 256,
             max_quads: 1,
             json_literals: JsonLiteralForm::Engine,
+            ..ReadOptions::new(iri("urn:unused"))
         },
     )
     .unwrap();
@@ -586,27 +593,7 @@ async fn projects_pinned_i18n_datatypes_without_global_graph_state() {
         ),
     ];
     for (input, expected) in cases {
-        let quad = oxttl::NQuadsParser::new()
-            .for_slice(input)
-            .next()
-            .unwrap()
-            .unwrap();
-        let oxrdf::NamedOrBlankNode::NamedNode(subject) = quad.subject else {
-            panic!("named fixture subject")
-        };
-        let oxrdf::Term::Literal(object) = quad.object else {
-            panic!("literal fixture object")
-        };
-        let quad = Quad::new(
-            Triple::new(
-                Subject::Iri(iri(subject.as_str())),
-                iri(quad.predicate.as_str()),
-                Term::Literal(
-                    Literal::typed(object.value(), iri(object.datatype().as_str())).unwrap(),
-                ),
-            ),
-            GraphName::Default,
-        );
+        let quad = common::nquads(input, "urn:fixture:scope").remove(0);
         let mut direction = options(256);
         direction.rdf_direction = Some(RdfDirection::I18nDatatype);
         let mut writer = JsonLdWriter::new(Vec::new(), direction);
@@ -624,7 +611,10 @@ async fn projects_pinned_i18n_datatypes_without_global_graph_state() {
             serde_json::from_slice(&writer.finish().await.unwrap()).unwrap();
         assert_eq!(
             actual[0]["http://example.org/label"][0]["@type"],
-            object.datatype().as_str()
+            match quad.triple().object() {
+                Term::Literal(literal) => literal.metadata().datatype().as_str(),
+                _ => panic!("literal fixture object"),
+            }
         );
     }
 }
@@ -684,6 +674,7 @@ async fn rejects_unpaired_surrogates_in_json_values_and_object_keys_before_writi
             max_bytes: 256,
             max_quads: 1,
             json_literals: JsonLiteralForm::Engine,
+            ..ReadOptions::new(iri("urn:unused"))
         },
     )
     .unwrap();
@@ -744,6 +735,7 @@ async fn projects_empty_list_objects_without_rewriting_rest_or_type_links() {
             max_bytes: 1024,
             max_quads: quads.len(),
             json_literals: JsonLiteralForm::Engine,
+            ..ReadOptions::new(iri("urn:unused"))
         },
     )
     .unwrap();

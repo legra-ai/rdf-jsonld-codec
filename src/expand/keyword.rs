@@ -1,0 +1,250 @@
+//! Keyword entries of a map element (Expansion algorithm step 13.4).
+
+use super::expander::Expander;
+use super::halt::{Expanded, Halt};
+use super::object::Entries;
+use crate::error::JsonLdErrorCode as Code;
+use crate::expand::iri::is_keyword;
+use crate::json::{JsonObject, JsonValue, Key};
+
+impl Expander<'_> {
+    pub(super) fn entries(&self, entries: &mut Entries<'_>, element: &JsonObject) -> Expanded<()> {
+        for (key, value) in element {
+            if key == "@context" {
+                continue;
+            }
+            let Some(expanded) = entries.active.expand_iri_borrowed(key, false, true) else {
+                continue;
+            };
+            if is_keyword(&expanded) {
+                self.keyword(entries, key, &expanded, value)?;
+            } else if expanded.contains(':') {
+                self.property_entry(entries, key, &expanded, value)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn keyword(
+        &self,
+        entries: &mut Entries<'_>,
+        key: &str,
+        keyword: &str,
+        value: &JsonValue,
+    ) -> Expanded<()> {
+        let active = entries.active;
+        if entries.property == Some("@reverse") {
+            return Err(Halt::code(Code::InvalidReversePropertyMap, key));
+        }
+        let merges = !active.is_1_0() && matches!(keyword, "@included" | "@type");
+        if entries.result.contains_key(keyword) && !merges {
+            return Err(Halt::code(Code::CollidingKeywords, keyword));
+        }
+        let expanded = match keyword {
+            "@id" => {
+                let JsonValue::String(id) = value else {
+                    return Err(Halt::code(Code::InvalidIdValue, key));
+                };
+                let id = active.expand_iri(id, true, false);
+                entries
+                    .result
+                    .insert("@id".into(), id.map_or(JsonValue::Null, JsonValue::String));
+                return Ok(());
+            }
+            "@type" => self.types(entries, key, value)?,
+            "@graph" => JsonValue::Array(
+                self.expand(active, Some("@graph"), value, entries.base_url, false)?
+                    .into_array(),
+            ),
+            "@included" => {
+                if active.is_1_0() {
+                    return Ok(());
+                }
+                self.included(entries, value)?
+            }
+            "@value" => {
+                if entries.input_type.as_deref() == Some("@json") {
+                    if active.is_1_0() {
+                        return Err(Halt::code(Code::InvalidValueObjectValue, key));
+                    }
+                    entries.result.insert("@value".into(), value.clone());
+                    return Ok(());
+                } else if value.is_scalar() || *value == JsonValue::Null {
+                    if *value == JsonValue::Null {
+                        entries.result.insert("@value".into(), JsonValue::Null);
+                        return Ok(());
+                    }
+                    value.clone()
+                } else {
+                    return Err(Halt::code(Code::InvalidValueObjectValue, key));
+                }
+            }
+            "@language" => match value {
+                JsonValue::String(_) => value.clone(),
+                _ => return Err(Halt::code(Code::InvalidLanguageTaggedString, key)),
+            },
+            "@direction" => {
+                if active.is_1_0() {
+                    return Ok(());
+                }
+                match value.as_str() {
+                    Some("ltr" | "rtl") => value.clone(),
+                    _ => return Err(Halt::code(Code::InvalidBaseDirection, key)),
+                }
+            }
+            "@index" => match value {
+                JsonValue::String(_) => value.clone(),
+                _ => return Err(Halt::code(Code::InvalidIndexValue, key)),
+            },
+            "@list" => {
+                if entries.property.is_none() || entries.property == Some("@graph") {
+                    return Ok(());
+                }
+                let items = self
+                    .expand(active, entries.property, value, entries.base_url, false)?
+                    .into_array();
+                if active.is_1_0()
+                    && items
+                        .iter()
+                        .any(|item| item.as_object().is_some_and(|o| o.contains_key("@list")))
+                {
+                    return Err(Halt::code(Code::ListOfLists, key));
+                }
+                JsonValue::Array(items)
+            }
+            "@set" => self.expand(active, entries.property, value, entries.base_url, false)?,
+            "@reverse" => return self.reverse(entries, key, value),
+            "@nest" => {
+                entries.nests.insert(key.to_owned());
+                return Ok(());
+            }
+            _ => return Ok(()),
+        };
+        if expanded != JsonValue::Null {
+            entries.result.insert(Key::new(keyword), expanded);
+        }
+        Ok(())
+    }
+
+    fn types(
+        &self,
+        entries: &mut Entries<'_>,
+        key: &str,
+        value: &JsonValue,
+    ) -> Expanded<JsonValue> {
+        let strings = match value {
+            JsonValue::String(_) => true,
+            JsonValue::Array(items) => items
+                .iter()
+                .all(|item| matches!(item, JsonValue::String(_))),
+            _ => false,
+        };
+        if !strings {
+            return Err(Halt::code(Code::InvalidTypeValue, key));
+        }
+        let expand = |text: &str| {
+            entries
+                .type_scoped
+                .expand_iri(text, true, true)
+                .map(JsonValue::String)
+        };
+        let mut expanded = match value {
+            JsonValue::String(text) => expand(text).unwrap_or(JsonValue::Null),
+            items => JsonValue::Array(
+                items
+                    .items()
+                    .iter()
+                    .filter_map(JsonValue::as_str)
+                    .filter_map(expand)
+                    .collect(),
+            ),
+        };
+        if let Some(existing) = entries.result.remove("@type") {
+            let mut merged = existing.into_array();
+            merged.extend(expanded.into_array());
+            expanded = JsonValue::Array(merged);
+        }
+        Ok(expanded)
+    }
+
+    fn included(&self, entries: &Entries<'_>, value: &JsonValue) -> Expanded<JsonValue> {
+        let mut items = self
+            .expand(entries.active, None, value, entries.base_url, false)?
+            .into_array();
+        for item in &items {
+            let node = item.as_object().is_some_and(|object| {
+                !object.contains_key("@value")
+                    && !object.contains_key("@list")
+                    && !object.contains_key("@set")
+            });
+            if !node {
+                return Err(Halt::code(Code::InvalidIncludedValue, "@included"));
+            }
+        }
+        if let Some(existing) = entries.result.get("@included") {
+            let mut merged = existing.items().to_vec();
+            merged.append(&mut items);
+            items = merged;
+        }
+        Ok(JsonValue::Array(items))
+    }
+
+    fn reverse(&self, entries: &mut Entries<'_>, key: &str, value: &JsonValue) -> Expanded<()> {
+        if !matches!(value, JsonValue::Object(_)) {
+            return Err(Halt::code(Code::InvalidReverseValue, key));
+        }
+        let expanded = self.expand(
+            entries.active,
+            Some("@reverse"),
+            value,
+            entries.base_url,
+            false,
+        )?;
+        let JsonValue::Object(mut expanded) = expanded else {
+            return Ok(());
+        };
+        if let Some(JsonValue::Object(forward)) = expanded.remove("@reverse") {
+            for (property, items) in forward {
+                append(&mut entries.result, &property, items);
+            }
+        }
+        if expanded.is_empty() {
+            return Ok(());
+        }
+        let mut map = match entries.result.remove("@reverse") {
+            Some(JsonValue::Object(map)) => map,
+            _ => JsonObject::new(),
+        };
+        for (property, items) in expanded {
+            for item in items.items() {
+                if item
+                    .as_object()
+                    .is_some_and(|o| o.contains_key("@value") || o.contains_key("@list"))
+                {
+                    return Err(Halt::code(
+                        Code::InvalidReversePropertyValue,
+                        property.as_str(),
+                    ));
+                }
+            }
+            append(&mut map, &property, items);
+        }
+        entries
+            .result
+            .insert("@reverse".into(), JsonValue::Object(map));
+        Ok(())
+    }
+}
+
+/// Append values to a property, always keeping an array.
+pub(super) fn append(object: &mut JsonObject, property: &str, values: JsonValue) {
+    let slot = object
+        .entry(Key::new(property))
+        .or_insert_with(|| JsonValue::Array(Vec::new()));
+    if !matches!(slot, JsonValue::Array(_)) {
+        *slot = JsonValue::Array(vec![std::mem::replace(slot, JsonValue::Null)]);
+    }
+    if let JsonValue::Array(items) = slot {
+        items.extend(values.into_array());
+    }
+}

@@ -1,13 +1,14 @@
 use std::io::{self, Write};
 
 use iri_rfc3987::Iri;
-use json_event_parser::{JsonEvent, JsonSyntaxError, SliceJsonParser};
 use rdf_structural_model::{
     BlankNodeId, DatasetItem, GraphName, LanguageTag, Literal, LiteralFacets, Quad, Subject, Term,
     XSD_STRING,
 };
 use tokio::io::{AsyncWrite, AsyncWriteExt};
 use xsd_datatypes::XsdNumericDatatype;
+
+use crate::json::{JsonLexer, JsonSyntaxError, LexerLimits, Step};
 
 mod indexed;
 pub use indexed::{IndexedCursor, IndexedDataset, IndexedWriteError, Scan};
@@ -44,6 +45,10 @@ pub struct WriteOptions {
 pub enum RdfDirection {
     /// Decode language and direction from the W3C i18n datatype IRI.
     I18nDatatype,
+    /// Represent a directional string as a compound literal node with
+    /// `rdf:value`, `rdf:language` and `rdf:direction`. The reader produces
+    /// it; the streaming writer keeps such nodes as ordinary statements.
+    CompoundLiteral,
 }
 
 /// Failure to encode or deliver JSON-LD output.
@@ -294,12 +299,12 @@ impl Record {
                     // its events with the same tokenizer used by the reader.
                     let lexical = literal.lexical().as_bytes();
                     self.raw(lexical)?;
-                    let mut parser = SliceJsonParser::new(lexical);
-                    while parser
-                        .parse_next()
-                        .map_err(EncodeError::InvalidJsonLiteral)?
-                        != JsonEvent::Eof
-                    {}
+                    let limits = LexerLimits {
+                        max_value_bytes: lexical.len(),
+                        max_depth: usize::MAX,
+                    };
+                    let mut parser = JsonLexer::for_slice(lexical, limits);
+                    while parser.next().map_err(EncodeError::InvalidJsonLiteral)? != Step::End {}
                     return Ok(());
                 }
                 if options.rdf_direction == Some(RdfDirection::I18nDatatype)
