@@ -7,12 +7,8 @@ The source manifest SHA-256 is
 The fixture files are byte-for-byte upstream inputs and expected outputs.
 Their distribution terms are in [LICENSE.md](LICENSE.md).
 
-The selected manifest retains original order and unmodified records. It
-contains the first 96 entries, the first 16 negative evaluation entries,
-every positive syntax entry, every entry with `rdfDirection` or
-`expandContext`, and the first entry with each of `base` and `useJCS`.
-This selects 132 of 468 upstream entries. The other 336 entries are outside
-this batch.
+The runner covers all 468 entries in the pinned ToRDF manifest. The manifest
+and its input and expected-output files retain their upstream bytes.
 
 The public Tokio reader must reach EOF for a positive case. Positive
 evaluation results are compared as RDF datasets up to blank-node
@@ -27,17 +23,17 @@ fails the qualification run.
 
 | Result | Cases |
 | --- | ---: |
-| Pass | 117 |
-| Unsupported option | 8 |
-| Unsupported remote context | 1 |
-| Dataset mismatch | 3 |
-| Unexpected acceptance | 2 |
-| Unexpected syntax error | 1 |
+| Pass | 406 |
+| Unsupported option | 31 |
+| Unsupported remote context | 16 |
+| Dataset mismatch | 5 |
+| Unexpected acceptance | 4 |
+| Unexpected syntax error | 6 |
 
 The IRI resolution cases `t0122` and `t0123` retain dot segments from
 the active base path in relative resolutions. For example, `t0123`
 produces `http://a/bb/ccc/../g` where the expected object is
-`http://a/bb/g`. The other dataset mismatch is scoped-context case
+`http://a/bb/g`. One other dataset mismatch is scoped-context case
 `tc013`. Scoped-context case `tc034` reports an invalid scoped context
 instead of producing its expected RDF dataset.
 
