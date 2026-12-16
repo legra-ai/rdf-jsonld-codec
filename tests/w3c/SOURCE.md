@@ -70,26 +70,28 @@ an explicit typed RDF JSON lexical form.
 Run the locked qualification with `cargo test --locked --test to_rdf`.
 The tests read local fixtures only.
 
-## FromRDF literal projections
+## FromRDF projections
 
 The [pinned FromRDF source manifest](https://github.com/w3c/json-ld-api/blob/fd4f7eb41f679fb73a54923143c473c3a1d06093/tests/fromRdf-manifest.jsonld)
-and all 40 selected input and expected-output files retain their upstream bytes.
+and all 50 selected input and expected-output files retain their upstream bytes.
 The manifest SHA-256 is
 `c0bcca085187a15c0b869c3902ea130922f837634486724cec38f16bab26b283`.
 
-The runner selects 21 of the 54 cases. It parses each N-Quads fixture
+The runner selects 26 of the 54 cases. It parses each N-Quads fixture
 independently, writes shared RDF quads through the public Tokio writer, and
-compares the expected and actual expanded literal projections as sorted
-lists of subject, predicate, and JSON value object. This accounts only for
-the ordering and grouping of top-level expanded nodes. Nested JSON values,
-lexical forms, datatypes, language and direction remain part of the
-comparison. These fixtures contain only default-graph literal statements
-with named subjects. They provide no whole-dataset, list, or blank-node
-serialization qualification.
+compares sorted records of graph, subject, property, and JSON value. This
+accounts for ordering and grouping of top-level nodes, and for grouping
+nodes inside a named graph. The comparison preserves the distinction between
+`@type` and an explicit `rdf:type` predicate, reference and literal values,
+and empty list objects. It retains graph boundaries and nested JSON value
+structure. The selected cases use named graphs and named subjects where
+applicable. They provide no qualification for nonempty list folding,
+deduplication, blank-node projection, or full FromRDF output shape.
 
 | Projection cases | Matches | Expected rejection | Fixture mismatch |
 | --- | ---: | ---: | ---: |
 | Default/native types and language/datatype distinction | 5 | 0 | 1 |
+| Named graphs, type projection, IRI references and empty lists | 5 | 0 | 0 |
 | i18n datatypes with and without direction projection | 4 | 0 | 0 |
 | RDF JSON literals | 9 | 2 | 0 |
 

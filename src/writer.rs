@@ -9,6 +9,8 @@ use rdf_structural_model::{
 use tokio::io::{AsyncWrite, AsyncWriteExt};
 use xsd_datatypes::XsdNumericDatatype;
 
+const RDF_NIL: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#nil";
+const RDF_REST: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#rest";
 const RDF_TYPE: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type";
 const I18N_DATATYPE: &str = "https://www.w3.org/ns/i18n#";
 const RDF_JSON: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#JSON";
@@ -237,6 +239,9 @@ impl Record {
         self.string(predicate)?;
         self.raw(b":[{")?;
         match object {
+            Term::Iri(iri) if iri.as_str() == RDF_NIL && predicate != RDF_REST => {
+                self.raw(br#""@list":[]"#)?;
+            }
             Term::Iri(iri) => {
                 self.raw(br#""@id":"#)?;
                 self.string(iri.as_str())?;
