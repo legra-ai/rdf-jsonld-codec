@@ -9,6 +9,24 @@ use super::{
     EncodeError, JsonLdWriter, RDF_FIRST, RDF_NIL, RDF_REST, RDF_TYPE, Record, WriteOptions,
 };
 
+const MAX_LIST_DEPTH: usize = 32;
+
+struct ListFrame {
+    head: BlankNodeId,
+    remaining: Option<BlankNodeId>,
+    emitted: bool,
+}
+
+impl ListFrame {
+    fn new(head: &BlankNodeId) -> Self {
+        Self {
+            head: head.clone(),
+            remaining: Some(head.clone()),
+            emitted: false,
+        }
+    }
+}
+
 /// An exact dataset snapshot query. A graph query includes its declaration
 /// (if present) and statements, so even an empty blank graph can prevent folding.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -73,6 +91,8 @@ pub enum IndexedWriteError<E: Error + 'static> {
     AlreadyStarted,
     #[error("list recognition exceeded the {limit}-step snapshot budget")]
     ProbeLimit { limit: usize },
+    #[error("list projection exceeded the {limit}-level nesting limit")]
+    ListDepthLimit { limit: usize },
     #[error(transparent)]
     Output(#[from] EncodeError),
 }
@@ -83,7 +103,8 @@ impl<W: AsyncWrite + Unpin> JsonLdWriter<W> {
     /// Folds finite, singly referenced collections with exactly two statements
     /// per cell (first and rest), all in the anchor graph. An eligible anchor
     /// is an ordinary property on a named subject or a blank subject's
-    /// `rdf:rest` edge. A blank graph name cannot be eliminated.
+    /// `rdf:rest` or `rdf:first` edge. Folded lists can nest up to 32 levels.
+    /// A blank graph name cannot be eliminated.
     /// The writer uses a single bounded output item and no dataset-sized map.
     /// The global budget counts cursor opens and reads, including EOF.
     ///
@@ -128,25 +149,7 @@ impl<W: AsyncWrite + Unpin> JsonLdWriter<W> {
             if let Some(root) = anchor_head(quad)
                 && index.proves_list(quad, root, &self.options.scope).await?
             {
-                let named = self.record.begin_list(quad, &self.options)?;
-                let mut cell_id = root.clone();
-                let mut separator = b"{".as_slice();
-                loop {
-                    let cell = index
-                        .cell(&cell_id, quad.graph())
-                        .await?
-                        .ok_or(IndexedWriteError::InvalidProbe)?;
-                    self.record.raw(separator)?;
-                    self.record.object(RDF_FIRST, &cell.first, &self.options)?;
-                    self.record.raw(b"}")?;
-                    match cell.rest.triple().object() {
-                        Term::BlankNode(next) if next != root => cell_id = next.clone(),
-                        Term::Iri(iri) if iri.as_str() == RDF_NIL => break,
-                        _ => return Err(IndexedWriteError::InvalidProbe),
-                    }
-                    separator = b",{";
-                }
-                self.record.end_list(named)?;
+                self.stage_list(&mut index, quad, root).await?;
                 self.write_staged_item().await?;
                 continue;
             }
@@ -161,6 +164,57 @@ impl<W: AsyncWrite + Unpin> JsonLdWriter<W> {
             self.write_quad(quad).await?;
         }
         Ok(self.finish().await?)
+    }
+    async fn stage_list<S: IndexedDataset>(
+        &mut self,
+        index: &mut Index<'_, S>,
+        anchor: &Quad,
+        root: &BlankNodeId,
+    ) -> Result<(), IndexedWriteError<S::Error>> {
+        let named = self.record.begin_list(anchor, &self.options)?;
+        let mut frames = vec![ListFrame::new(root)];
+        while let Some(frame) = frames.last_mut() {
+            let Some(id) = frame.remaining.take() else {
+                frames.pop();
+                if !frames.is_empty() {
+                    self.record.raw(b"]}")?;
+                }
+                continue;
+            };
+            let cell = index
+                .cell(&id, anchor.graph())
+                .await?
+                .ok_or(IndexedWriteError::InvalidProbe)?;
+            match cell.rest.triple().object() {
+                Term::BlankNode(next) if next != &frame.head => {
+                    frame.remaining = Some(next.clone())
+                }
+                Term::Iri(iri) if iri.as_str() == RDF_NIL => {}
+                _ => return Err(IndexedWriteError::InvalidProbe),
+            }
+            self.record.raw(if frame.emitted { b",{" } else { b"{" })?;
+            frame.emitted = true;
+
+            if let Some(nested) = anchor_head(&cell.first)
+                && index
+                    .proves_list(&cell.first, nested, &self.options.scope)
+                    .await?
+            {
+                if frames.len() == MAX_LIST_DEPTH {
+                    return Err(IndexedWriteError::ListDepthLimit {
+                        limit: MAX_LIST_DEPTH,
+                    });
+                }
+                self.record.raw(br#""@list":["#)?;
+                frames.push(ListFrame::new(nested));
+            } else {
+                self.record
+                    .object(RDF_FIRST, cell.first.triple().object(), &self.options)?;
+                self.record.raw(b"}")?;
+            }
+        }
+        self.record.end_list(named)?;
+        Ok(())
     }
 }
 
@@ -189,7 +243,7 @@ fn anchor_head(quad: &Quad) -> Option<&BlankNodeId> {
     let triple = quad.triple();
     let eligible = match triple.subject() {
         Subject::Iri(_) => !matches!(triple.predicate().as_str(), RDF_REST | RDF_TYPE),
-        Subject::BlankNode(_) => triple.predicate().as_str() == RDF_REST,
+        Subject::BlankNode(_) => matches!(triple.predicate().as_str(), RDF_FIRST | RDF_REST),
         Subject::Extension(never) => match *never {},
     };
     if eligible && let Term::BlankNode(head) = triple.object() {
@@ -200,7 +254,7 @@ fn anchor_head(quad: &Quad) -> Option<&BlankNodeId> {
 }
 
 struct Cell {
-    first: Term,
+    first: Quad,
     rest: Quad,
 }
 
@@ -270,12 +324,53 @@ impl<'a, S: IndexedDataset> Index<'a, S> {
                 return Ok(None);
             }
             match quad.triple().predicate().as_str() {
-                RDF_FIRST if first.is_none() => first = Some(quad.triple().object().clone()),
+                RDF_FIRST if first.is_none() => first = Some(quad),
                 RDF_REST if rest.is_none() => rest = Some(quad),
                 _ => return Ok(None),
             }
         }
         Ok(first.zip(rest).map(|(first, rest)| Cell { first, rest }))
+    }
+
+    async fn blank_parent(
+        &mut self,
+        id: &BlankNodeId,
+    ) -> Result<Option<BlankNodeId>, IndexedWriteError<S::Error>> {
+        let Some(incoming) = self.only_incoming(id).await? else {
+            return Ok(None);
+        };
+        let triple = incoming.triple();
+        if matches!(triple.predicate().as_str(), RDF_FIRST | RDF_REST)
+            && let Subject::BlankNode(parent) = triple.subject()
+        {
+            Ok(Some(parent.clone()))
+        } else {
+            Ok(None)
+        }
+    }
+
+    async fn acyclic_parent_path(
+        &mut self,
+        root: &BlankNodeId,
+    ) -> Result<bool, IndexedWriteError<S::Error>> {
+        let mut slow = root.clone();
+        let mut fast = root.clone();
+        loop {
+            let Some(next_slow) = self.blank_parent(&slow).await? else {
+                return Ok(true);
+            };
+            let Some(next_fast) = self.blank_parent(&fast).await? else {
+                return Ok(true);
+            };
+            let Some(faster) = self.blank_parent(&next_fast).await? else {
+                return Ok(true);
+            };
+            if next_slow == faster {
+                return Ok(false);
+            }
+            slow = next_slow;
+            fast = faster;
+        }
     }
 
     async fn proves_list(
@@ -291,6 +386,16 @@ impl<'a, S: IndexedDataset> Index<'a, S> {
                 return Ok(false);
             };
             if self.only_incoming(&id).await?.as_ref() != Some(&incoming) {
+                return Ok(false);
+            }
+            // A cycle through rdf:first can contain individually finite
+            // rest chains. Keep these references explicit: independently
+            // suppressing their cells could hide every anchor in the cycle.
+            if &id == root
+                && anchor.triple().predicate().as_str() == RDF_FIRST
+                && matches!(anchor.triple().subject(), Subject::BlankNode(_))
+                && !self.acyclic_parent_path(root).await?
+            {
                 return Ok(false);
             }
             if id.scope() != scope {
