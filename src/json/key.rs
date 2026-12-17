@@ -29,6 +29,9 @@ impl Key {
 
     /// The static key for a JSON-LD keyword.
     pub(crate) fn keyword(name: &str) -> Option<Self> {
+        if !name.starts_with('@') {
+            return None;
+        }
         KEYWORDS
             .iter()
             .find(|keyword| **keyword == name)

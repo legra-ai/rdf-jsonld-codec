@@ -30,10 +30,19 @@ pub(super) struct NodeFrame {
     pub(super) subject: Reference,
     graph: GraphRef,
     properties: ObjectIntoIter,
+    /// The first regular property, read while looking past the keywords.
+    first: Option<(Key, JsonValue)>,
+    types: Option<JsonValue>,
+    /// `@included`, `@graph` and `@reverse`, which few nodes have.
+    rare: Option<Box<RareParts>>,
+}
+
+/// The keyword entries of a node object that few nodes have.
+#[derive(Default)]
+struct RareParts {
     included: Option<JsonValue>,
     members: Option<JsonValue>,
     reverse: Option<ObjectIntoIter>,
-    types: Option<JsonValue>,
 }
 
 pub(super) enum Task {
@@ -115,9 +124,9 @@ impl RdfWalker {
                 let Some(Task::Member(member, graph)) = self.tasks.pop() else {
                     unreachable!("the top task is a member");
                 };
-                if let JsonValue::Object(mut object) = member {
-                    let subject = Self::identify(object.remove("@id"), ids)?;
-                    self.open(NodeFrame::new(object, subject, graph));
+                if let JsonValue::Object(object) = member {
+                    let frame = NodeFrame::new(object, graph, ids)?;
+                    self.open(frame);
                 }
             }
             Task::Node => {
@@ -197,46 +206,65 @@ pub(super) enum Part {
 }
 
 impl NodeFrame {
-    pub(super) fn new(mut object: JsonObject, subject: Reference, graph: GraphRef) -> Self {
-        let types = object.remove("@type");
-        let reverse = match object.remove("@reverse") {
-            Some(JsonValue::Object(reverse)) => Some(reverse.into_iter()),
-            _ => None,
-        };
-        let members = object.remove("@graph");
-        let included = object.remove("@included");
-        Self {
-            subject,
-            graph,
-            properties: object.into_iter(),
-            included,
-            members,
-            reverse,
-            types,
+    /// The frame of a node object, identified by its `@id` or a fresh
+    /// blank node. Keywords sort before IRIs and blank node identifiers,
+    /// so they are read from the front without searching.
+    pub(super) fn new(
+        object: JsonObject,
+        graph: GraphRef,
+        ids: &mut Identities,
+    ) -> Result<Self, BlankTableFull> {
+        let mut properties = object.into_iter();
+        let (mut id, mut types, mut rare, mut first) = (None, None, None::<Box<RareParts>>, None);
+        for (key, value) in properties.by_ref() {
+            if !key.starts_with('@') {
+                first = Some((key, value));
+                break;
+            }
+            match key.as_str() {
+                "@id" => id = Some(value),
+                "@type" => types = Some(value),
+                "@included" => rare.get_or_insert_default().included = Some(value),
+                "@graph" => rare.get_or_insert_default().members = Some(value),
+                "@reverse" => {
+                    if let JsonValue::Object(reverse) = value {
+                        rare.get_or_insert_default().reverse = Some(reverse.into_iter());
+                    }
+                }
+                _ => {}
+            }
         }
+        Ok(Self {
+            subject: RdfWalker::identify(id, ids)?,
+            graph,
+            properties,
+            first,
+            types,
+            rare,
+        })
     }
 
     /// The next part of this frame, which sits at `index` among the frames.
     fn next_part(&mut self, index: usize) -> Option<Part> {
-        for (key, values) in self.properties.by_ref().rev() {
-            if !key.starts_with('@') {
-                return Some(Part::Edges(key, values, false));
+        if let Some((key, values)) = self.properties.next_back().or_else(|| self.first.take()) {
+            return Some(Part::Edges(key, values, false));
+        }
+        if let Some(rare) = &mut self.rare {
+            if let Some(included) = rare.included.take() {
+                return Some(Part::Members(included, self.graph));
             }
-        }
-        if let Some(included) = self.included.take() {
-            return Some(Part::Members(included, self.graph));
-        }
-        if let Some(members) = self.members.take() {
-            let named = match self.subject {
-                Some(_) => GraphRef::Frame(index),
-                None => GraphRef::Invalid,
-            };
-            return Some(Part::Members(members, named));
-        }
-        if let Some(reverse) = &mut self.reverse
-            && let Some((key, values)) = reverse.next_back()
-        {
-            return Some(Part::Edges(key, values, true));
+            if let Some(members) = rare.members.take() {
+                let named = match self.subject {
+                    Some(_) => GraphRef::Frame(index),
+                    None => GraphRef::Invalid,
+                };
+                return Some(Part::Members(members, named));
+            }
+            if let Some(reverse) = &mut rare.reverse
+                && let Some((key, values)) = reverse.next_back()
+            {
+                return Some(Part::Edges(key, values, true));
+            }
         }
         self.types.take().map(Part::Types)
     }

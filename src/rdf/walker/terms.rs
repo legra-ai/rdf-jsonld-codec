@@ -117,9 +117,9 @@ impl RdfWalker {
                 .push(Task::List(head.clone(), items.into_iter(), graph));
             return Ok(Some(ObjectTerm::Node(head)));
         }
-        let subject = Self::identify(object.remove("@id"), ids)?;
-        let term = subject.clone().map(ObjectTerm::Node);
-        self.open(NodeFrame::new(object, subject, graph));
+        let frame = NodeFrame::new(object, graph, ids)?;
+        let term = frame.subject.clone().map(ObjectTerm::Node);
+        self.open(frame);
         Ok(term)
     }
 

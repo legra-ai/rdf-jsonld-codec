@@ -38,7 +38,7 @@ pub(crate) const KEYWORDS: &[&str] = &[
 ];
 
 pub(crate) fn is_keyword(value: &str) -> bool {
-    KEYWORDS.contains(&value)
+    value.starts_with('@') && KEYWORDS.contains(&value)
 }
 
 /// `@` followed by one or more ASCII letters: reserved for future keywords.
