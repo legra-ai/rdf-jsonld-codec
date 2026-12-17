@@ -1,0 +1,83 @@
+name: Competitor watch
+
+# Weekly: run the comparison benchmark against the competitor crates (pulled
+# forward by Dependabot) and open an issue when a competitor beats us.
+on:
+  schedule:
+    - cron: '23 5 * * 1'
+  workflow_dispatch:
+    inputs:
+      metric:
+        description: 'Loss rule: both (faster AND smaller), speed, or memory'
+        type: choice
+        options: [both, speed, memory]
+        default: both
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: competitor-watch
+  cancel-in-progress: false
+
+env:
+  BENCH: codec
+  COMPETITORS: oxjsonld json-ld sophia_jsonld
+  METRIC: ${{ inputs.metric || 'both' }}
+  RUNS: '3'
+
+jobs:
+  watch:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions-rust-lang/setup-rust-toolchain@v2
+        with:
+          toolchain: 1.99.1
+          rustflags: -D warnings
+      - name: Update competitors to their latest compatible releases
+        run: |
+          read -r -a crates <<< "$COMPETITORS" || true  # read returns 1 at end of input
+          cargo update "${crates[@]/#/--package=}" || { printf 'cargo update failed\n' >&2; exit 1; }
+          cargo tree --depth 1 --edges dev | grep -E "$(printf '%s|' "${crates[@]}" | sed 's/|$//')" || true  # listing only
+      - name: Run the comparison benchmark
+        run: |
+          for run in $(seq 1 "$RUNS"); do
+            BENCH_RESULTS="$RUNNER_TEMP/bench-$run.tsv" cargo bench --bench "$BENCH" \
+              || { printf 'benchmark run %s failed\n' "$run" >&2; exit 1; }
+          done
+      - name: Judge
+        id: judge
+        run: |
+          python3 scripts/competitor_watch.py "$RUNNER_TEMP"/bench-*.tsv \
+            --metric "$METRIC" --report "$RUNNER_TEMP/report.md"
+          status=$?
+          cat "$RUNNER_TEMP/report.md" >> "$GITHUB_STEP_SUMMARY" || true  # report may be absent on error
+          printf 'status=%s\n' "$status" >> "$GITHUB_OUTPUT"
+          if (( status == 0 )); then exit 0; fi
+          if (( status == 1 )); then printf 'a competitor wins\n' >&2; exit 1; fi
+          printf 'judge failed with status %s\n' "$status" >&2
+          exit "$status"
+        shell: bash {0}
+      - name: Open an issue for the loss
+        if: failure() && steps.judge.outputs.status == '1'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          title="Competitor watch: a competitor beats ${GITHUB_REPOSITORY#*/} ($METRIC)"
+          body="$RUNNER_TEMP/issue.md"
+          { printf 'Run: %s\n\n' "$RUN_URL"; cat "$RUNNER_TEMP/report.md"; } > "$body" \
+            || { printf 'cannot build the issue body\n' >&2; exit 1; }
+          existing=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "in:title \"$title\"" --json number --jq '.[0].number') \
+            || { printf 'cannot list issues\n' >&2; exit 1; }
+          if [[ -n "$existing" ]]; then
+            gh issue comment "$existing" --repo "$GITHUB_REPOSITORY" --body-file "$body" \
+              || { printf 'cannot comment on issue %s\n' "$existing" >&2; exit 1; }
+          else
+            gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body-file "$body" \
+              || { printf 'cannot create the issue\n' >&2; exit 1; }
+          fi
