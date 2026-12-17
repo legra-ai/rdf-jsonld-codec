@@ -1,63 +1,102 @@
 //! A pull walker that turns one expanded item into statements on demand.
 
+mod terms;
+
 use std::collections::VecDeque;
-use std::sync::Arc;
 
 use super::blank::BlankTableFull;
 use super::identities::Identities;
-use super::literal::{Converted, LiteralPolicy};
-use super::{Node, ObjectTerm, Statement};
-use crate::json::{JsonObject, JsonValue};
+use super::literal::LiteralPolicy;
+use super::{Node, Statement};
+use crate::json::{JsonObject, JsonValue, Key, ObjectIntoIter};
 
-/// A graph position; `Invalid` suppresses every statement in that graph.
-#[derive(Debug, Clone)]
-enum Graph {
+/// The graph of a statement: the default graph, the subject of the node
+/// frame at an index, or `Invalid`, which suppresses every statement.
+#[derive(Debug, Clone, Copy)]
+pub(super) enum GraphRef {
     Default,
-    Named(Node),
+    Frame(usize),
     Invalid,
 }
 
 /// A reference that may fail to be a well-formed node.
-type Reference = Option<Node>;
+pub(super) type Reference = Option<Node>;
 
-enum Task {
-    /// A top-level or graph member node object.
-    Member(JsonValue, Graph),
-    /// The body of a node whose identity is already known.
-    Body(JsonObject, Reference, Graph),
-    /// Values of one forward or reverse property.
+/// The entries of a node object still to walk, in walking order: regular
+/// properties from the last, then `@included`, `@graph`, `@reverse`
+/// properties from the last, and `@type`.
+pub(super) struct NodeFrame {
+    pub(super) subject: Reference,
+    graph: GraphRef,
+    properties: ObjectIntoIter,
+    /// The first regular property, read while looking past the keywords.
+    first: Option<(Key, JsonValue)>,
+    types: Option<JsonValue>,
+    /// `@included`, `@graph` and `@reverse`, which few nodes have.
+    rare: Option<Box<RareParts>>,
+}
+
+/// The keyword entries of a node object that few nodes have.
+#[derive(Default)]
+struct RareParts {
+    included: Option<JsonValue>,
+    members: Option<JsonValue>,
+    reverse: Option<ObjectIntoIter>,
+}
+
+pub(super) enum Task {
+    /// A top-level, graph or included member object, not yet identified.
+    Member(JsonValue, GraphRef),
+    /// The top node frame, whose identity is known. The task stays below
+    /// the tasks of the node's values, which read its subject and graph.
+    Node,
+    /// Values of one forward or reverse property of the node frame at
+    /// `owner`.
     Edges {
-        subject: Reference,
+        owner: usize,
         predicate: Reference,
         values: std::vec::IntoIter<JsonValue>,
-        graph: Graph,
         reverse: bool,
     },
     /// The remaining items of a list, starting at the given cell.
-    List(Node, std::vec::IntoIter<JsonValue>, Graph),
+    List(Node, std::vec::IntoIter<JsonValue>, GraphRef),
 }
 
 /// Walks one expanded item without materializing its statements.
 pub(crate) struct RdfWalker {
     // bounded: the task stack holds parts of one bounded expanded item.
-    tasks: Vec<Task>,
-    // bounded: one task step emits at most three statements.
-    ready: VecDeque<Statement>,
-    policy: Arc<LiteralPolicy>,
+    pub(super) tasks: Vec<Task>,
+    // bounded: one frame per node object being walked, nested by depth.
+    pub(super) frames: Vec<NodeFrame>,
+    // bounded: one task step queues at most four statements: a value and
+    // the three of a compound literal.
+    pub(super) ready: VecDeque<Statement>,
+    pub(super) policy: LiteralPolicy,
 }
 
 impl RdfWalker {
-    pub(crate) fn new(item: JsonValue, policy: Arc<LiteralPolicy>) -> Self {
-        let tasks = item
-            .into_array()
-            .into_iter()
-            .rev()
-            .map(|member| Task::Member(member, Graph::Default))
-            .collect();
+    pub(crate) fn new(policy: LiteralPolicy) -> Self {
         Self {
-            tasks,
-            ready: VecDeque::new(),
+            tasks: Vec::new(),
+            frames: Vec::new(),
+            ready: VecDeque::with_capacity(1),
             policy,
+        }
+    }
+
+    /// Start walking `item`; the walker keeps its buffers between items.
+    pub(crate) fn walk(&mut self, item: JsonValue) {
+        self.tasks.clear();
+        self.frames.clear();
+        self.ready.clear();
+        match item {
+            JsonValue::Array(members) => self.tasks.extend(
+                members
+                    .into_iter()
+                    .rev()
+                    .map(|member| Task::Member(member, GraphRef::Default)),
+            ),
+            member => self.tasks.push(Task::Member(member, GraphRef::Default)),
         }
     }
 
@@ -70,256 +109,168 @@ impl RdfWalker {
             if let Some(statement) = self.ready.pop_front() {
                 return Ok(Some(statement));
             }
-            let Some(task) = self.tasks.pop() else {
+            if self.tasks.is_empty() {
                 return Ok(None);
-            };
-            self.step(task, ids)?;
+            }
+            self.step(ids)?;
         }
     }
 
-    fn step(&mut self, task: Task, ids: &mut Identities) -> Result<(), BlankTableFull> {
-        match task {
-            Task::Member(JsonValue::Object(mut object), graph) => {
-                let subject = Self::identify(object.remove("@id"), ids)?;
-                self.tasks.push(Task::Body(object, subject, graph));
-            }
-            Task::Member(..) => {}
-            Task::Body(object, subject, graph) => self.body(object, subject, graph, ids)?,
-            Task::Edges {
-                subject,
-                predicate,
-                mut values,
-                graph,
-                reverse,
-            } => {
-                let Some(value) = values.next() else {
-                    return Ok(());
+    fn step(&mut self, ids: &mut Identities) -> Result<(), BlankTableFull> {
+        let top = self.tasks.len() - 1;
+        match &mut self.tasks[top] {
+            Task::Member(..) => {
+                let Some(Task::Member(member, graph)) = self.tasks.pop() else {
+                    unreachable!("the top task is a member");
                 };
-                // The last value takes the edge itself; earlier ones leave a
-                // copy behind for the values that follow.
-                let resume = (values.len() > 0).then(|| Task::Edges {
-                    subject: subject.clone(),
-                    predicate: predicate.clone(),
-                    values,
-                    graph: graph.clone(),
-                    reverse,
-                });
-                if let Some(resume) = resume {
-                    self.tasks.push(resume);
-                }
-                let object = self.object_term(value, &graph, ids)?;
-                if reverse {
-                    let source = match object {
-                        Some(ObjectTerm::Node(node)) => Some(node),
-                        _ => None,
-                    };
-                    self.emit(source, predicate, subject.map(ObjectTerm::Node), &graph);
-                } else {
-                    self.emit(subject, predicate, object, &graph);
+                if let JsonValue::Object(object) = member {
+                    let frame = NodeFrame::new(object, graph, ids)?;
+                    self.open(frame);
                 }
             }
-            Task::List(cell, mut items, graph) => {
-                if let Some(item) = items.next() {
-                    let first = self.object_term(item, &graph, ids)?;
-                    let rest = if items.len() > 0 {
-                        Node::Blank(ids.blanks.fresh())
-                    } else {
-                        self.policy.vocabulary.nil.clone()
-                    };
-                    self.emit(
-                        Some(cell.clone()),
-                        Some(self.policy.vocabulary.first.clone()),
-                        first,
-                        &graph,
-                    );
-                    self.emit(
-                        Some(cell),
-                        Some(self.policy.vocabulary.rest.clone()),
-                        Some(ObjectTerm::Node(rest.clone())),
-                        &graph,
-                    );
-                    if items.len() > 0 {
-                        self.tasks.push(Task::List(rest, items, graph));
+            Task::Node => {
+                let index = self.frames.len() - 1;
+                match self.frames[index].next_part(index) {
+                    Some(part) => self.part(part, index, ids)?,
+                    None => {
+                        self.tasks.pop();
+                        self.frames.pop();
                     }
                 }
             }
+            Task::Edges { values, .. } => match values.next() {
+                Some(value) => self.edge(top, value, ids)?,
+                None => {
+                    self.tasks.pop();
+                }
+            },
+            Task::List(_, items, _) => match items.next() {
+                Some(item) => self.list_item(item, ids)?,
+                None => {
+                    self.tasks.pop();
+                }
+            },
         }
         Ok(())
     }
-}
 
-impl RdfWalker {
-    fn body(
+    /// Walk the node of `frame` next.
+    pub(super) fn open(&mut self, frame: NodeFrame) {
+        // Frames are few and large: grow one at a time, kept across items.
+        self.frames.reserve_exact(1);
+        self.frames.push(frame);
+        self.tasks.push(Task::Node);
+    }
+
+    /// Act on one part of the node frame at `owner`.
+    fn part(
         &mut self,
-        mut object: JsonObject,
-        subject: Reference,
-        graph: Graph,
+        part: Part,
+        owner: usize,
         ids: &mut Identities,
     ) -> Result<(), BlankTableFull> {
-        if let Some(types) = object.remove("@type") {
-            let predicate = Some(self.policy.vocabulary.kind.clone());
-            self.edges(
-                subject.clone(),
-                predicate,
-                types.into_array(),
-                &graph,
-                false,
-            );
-        }
-        if let Some(JsonValue::Object(reverse)) = object.remove("@reverse") {
-            for (key, values) in reverse {
+        match part {
+            Part::Members(members, graph) => self.tasks.extend(
+                members
+                    .into_array()
+                    .into_iter()
+                    .rev()
+                    .map(|member| Task::Member(member, graph)),
+            ),
+            Part::Edges(key, values, reverse) => {
                 let predicate = ids.predicate(&key)?;
-                self.edges(
-                    subject.clone(),
-                    predicate,
-                    values.into_array(),
-                    &graph,
-                    true,
-                );
+                self.edges(owner, predicate, values, reverse);
             }
-        }
-        if let Some(members) = object.remove("@graph") {
-            let named = match &subject {
-                Some(node) => Graph::Named(node.clone()),
-                None => Graph::Invalid,
-            };
-            for member in members.into_array().into_iter().rev() {
-                self.tasks.push(Task::Member(member, named.clone()));
+            Part::Types(types) => {
+                let predicate = Some(self.policy.vocabulary.kind.clone());
+                self.edges(owner, predicate, types, false);
             }
-        }
-        if let Some(included) = object.remove("@included") {
-            for member in included.into_array().into_iter().rev() {
-                self.tasks.push(Task::Member(member, graph.clone()));
-            }
-        }
-        for (key, values) in object {
-            if key.starts_with('@') {
-                continue;
-            }
-            let predicate = ids.predicate(&key)?;
-            self.edges(
-                subject.clone(),
-                predicate,
-                values.into_array(),
-                &graph,
-                false,
-            );
         }
         Ok(())
     }
 
-    fn edges(
-        &mut self,
-        subject: Reference,
-        predicate: Reference,
-        values: Vec<JsonValue>,
-        graph: &Graph,
-        reverse: bool,
-    ) {
+    fn edges(&mut self, owner: usize, predicate: Reference, values: JsonValue, reverse: bool) {
         self.tasks.push(Task::Edges {
-            subject,
+            owner,
             predicate,
-            values: values.into_iter(),
-            graph: graph.clone(),
+            values: values.into_array().into_iter(),
             reverse,
         });
     }
+}
 
-    fn object_term(
-        &mut self,
-        value: JsonValue,
-        graph: &Graph,
+/// One piece of work a node frame hands out.
+pub(super) enum Part {
+    Members(JsonValue, GraphRef),
+    Edges(Key, JsonValue, bool),
+    Types(JsonValue),
+}
+
+impl NodeFrame {
+    /// The frame of a node object, identified by its `@id` or a fresh
+    /// blank node. Keywords sort before IRIs and blank node identifiers,
+    /// so they are read from the front without searching.
+    pub(super) fn new(
+        object: JsonObject,
+        graph: GraphRef,
         ids: &mut Identities,
-    ) -> Result<Option<ObjectTerm>, BlankTableFull> {
-        let mut object = match value {
-            JsonValue::Object(object) => object,
-            // A type value: an IRI or blank node reference.
-            JsonValue::String(text) => {
-                return Ok(ids.owned_node(text)?.map(ObjectTerm::Node));
+    ) -> Result<Self, BlankTableFull> {
+        let mut properties = object.into_iter();
+        let (mut id, mut types, mut rare, mut first) = (None, None, None::<Box<RareParts>>, None);
+        for (key, value) in properties.by_ref() {
+            if !key.starts_with('@') {
+                first = Some((key, value));
+                break;
             }
-            _ => return Ok(None),
-        };
-        if object.contains_key("@value") {
-            return Ok(match self.policy.convert(object) {
-                Converted::Literal(literal) => Some(ObjectTerm::Literal(literal)),
-                Converted::Skip => None,
-                Converted::Compound {
-                    lexical,
-                    language,
-                    direction,
-                } => {
-                    let node = Node::Blank(ids.blanks.fresh());
-                    let string = |text: String| {
-                        ObjectTerm::Literal(rdf_structural_model::Literal::string(text))
-                    };
-                    let subject = Some(node.clone());
-                    self.emit(
-                        subject.clone(),
-                        Some(self.policy.vocabulary.value.clone()),
-                        Some(string(lexical)),
-                        graph,
-                    );
-                    if let Some(language) = language {
-                        self.emit(
-                            subject.clone(),
-                            Some(self.policy.vocabulary.language.clone()),
-                            Some(string(language)),
-                            graph,
-                        );
+            match key.as_str() {
+                "@id" => id = Some(value),
+                "@type" => types = Some(value),
+                "@included" => rare.get_or_insert_default().included = Some(value),
+                "@graph" => rare.get_or_insert_default().members = Some(value),
+                "@reverse" => {
+                    if let JsonValue::Object(reverse) = value {
+                        rare.get_or_insert_default().reverse = Some(reverse.into_iter());
                     }
-                    self.emit(
-                        subject,
-                        Some(self.policy.vocabulary.direction.clone()),
-                        Some(string(direction)),
-                        graph,
-                    );
-                    Some(ObjectTerm::Node(node))
                 }
-            });
-        }
-        if let Some(list) = object.remove("@list") {
-            let items = list.into_array();
-            if items.is_empty() {
-                return Ok(Some(ObjectTerm::Node(self.policy.vocabulary.nil.clone())));
+                _ => {}
             }
-            let head = Node::Blank(ids.blanks.fresh());
-            self.tasks
-                .push(Task::List(head.clone(), items.into_iter(), graph.clone()));
-            return Ok(Some(ObjectTerm::Node(head)));
         }
-        let subject = Self::identify(object.remove("@id"), ids)?;
-        self.tasks
-            .push(Task::Body(object, subject.clone(), graph.clone()));
-        Ok(subject.map(ObjectTerm::Node))
+        Ok(Self {
+            subject: RdfWalker::identify(id, ids)?,
+            graph,
+            properties,
+            first,
+            types,
+            rare,
+        })
     }
 
-    fn identify(id: Option<JsonValue>, ids: &mut Identities) -> Result<Reference, BlankTableFull> {
-        match id {
-            Some(JsonValue::String(text)) => ids.owned_node(text),
-            Some(_) => Ok(None),
-            None => Ok(Some(Node::Blank(ids.blanks.fresh()))),
+    /// The next part of this frame, which sits at `index` among the frames.
+    fn next_part(&mut self, index: usize) -> Option<Part> {
+        if let Some((key, values)) = self.properties.next_back().or_else(|| self.first.take()) {
+            return Some(Part::Edges(key, values, false));
         }
+        if let Some(rare) = &mut self.rare {
+            if let Some(included) = rare.included.take() {
+                return Some(Part::Members(included, self.graph));
+            }
+            if let Some(members) = rare.members.take() {
+                let named = match self.subject {
+                    Some(_) => GraphRef::Frame(index),
+                    None => GraphRef::Invalid,
+                };
+                return Some(Part::Members(members, named));
+            }
+            if let Some(reverse) = &mut rare.reverse
+                && let Some((key, values)) = reverse.next_back()
+            {
+                return Some(Part::Edges(key, values, true));
+            }
+        }
+        self.types.take().map(Part::Types)
     }
 
-    fn emit(
-        &mut self,
-        subject: Reference,
-        predicate: Reference,
-        object: Option<ObjectTerm>,
-        graph: &Graph,
-    ) {
-        let graph = match graph {
-            Graph::Default => None,
-            Graph::Named(node) => Some(node.clone()),
-            Graph::Invalid => return,
-        };
-        if let (Some(subject), Some(predicate), Some(object)) = (subject, predicate, object) {
-            self.ready.push_back(Statement {
-                subject,
-                predicate,
-                object,
-                graph,
-            });
-        }
+    pub(super) fn graph(&self) -> GraphRef {
+        self.graph
     }
 }

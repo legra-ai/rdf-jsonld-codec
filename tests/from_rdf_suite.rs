@@ -25,8 +25,9 @@ const SCOPE: &str = "urn:w3c:fromrdf";
 const EXCEPTIONS: &[(&str, &str)] = &[
     (
         "#t0016",
-        "the streaming writer keeps list cells as nodes, so it keeps their \
-         rdf:type rdf:List statements, which list folding drops",
+        "list folding drops rdf:type rdf:List; the streaming writer cannot \
+         prove a cell folds before later quads arrive, so it keeps the cell \
+         and its type statement (tests/w3c/SOURCE.md)",
     ),
     (
         "#t0027",

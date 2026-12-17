@@ -1,7 +1,5 @@
 //! The public Tokio pull reader.
 
-use std::sync::Arc;
-
 use rdf_structural_model::{GeneralizedQuad, Quad};
 use tokio::io::AsyncRead;
 
@@ -39,9 +37,9 @@ pub struct JsonLdReader<R: AsyncRead + Unpin, L = NoDocumentLoader> {
     document: Document,
     resolver: Option<ContextResolver<L>>,
     identities: Identities,
-    walker: Option<RdfWalker>,
+    walker: RdfWalker,
+    walking: bool,
     pending: Option<Unit>,
-    policy: Arc<LiteralPolicy>,
     options: ReadOptions,
     loads: usize,
     emitted: usize,
@@ -101,12 +99,12 @@ impl<R: AsyncRead + Unpin, L: DocumentLoader> JsonLdReader<R, L> {
                 options.scope.clone(),
                 options.limits.max_blank_nodes,
             )),
-            walker: None,
-            pending,
-            policy: Arc::new(LiteralPolicy::new(
+            walker: RdfWalker::new(LiteralPolicy::new(
                 options.rdf_direction,
                 options.json_literals,
             )),
+            walking: false,
+            pending,
             options,
             loads: 0,
             emitted: 0,
@@ -122,28 +120,24 @@ impl<R: AsyncRead + Unpin, L: DocumentLoader> JsonLdReader<R, L> {
     /// atomic import only after successful EOF. Cancelling an in-progress
     /// call invalidates the reader.
     pub async fn next_quad(&mut self) -> Result<Option<Quad>, DecodeError> {
-        match self.next_statement().await? {
-            None => Ok(None),
-            Some(statement) => match statement.into_quad() {
-                Some(quad) => Ok(Some(quad)),
-                None => {
-                    self.state = State::Failed;
-                    Err(DecodeError::UnsupportedTerm)
-                }
-            },
-        }
+        self.next_converted(|statement| statement.into_quad().ok_or(DecodeError::UnsupportedTerm))
+            .await
     }
 
     /// Return the next statement in the generalized model, including
     /// blank-node predicates when `produce_generalized_rdf` is set.
     pub async fn next_generalized_quad(&mut self) -> Result<Option<GeneralizedQuad>, DecodeError> {
-        Ok(self
-            .next_statement()
-            .await?
-            .map(Statement::into_generalized))
+        self.next_converted(|statement| Ok(statement.into_generalized()))
+            .await
     }
 
-    async fn next_statement(&mut self) -> Result<Option<Statement>, DecodeError> {
+    /// The next statement, converted by `convert`. Statements are taken
+    /// from the walker without awaiting; only refilling it awaits, so a
+    /// statement is moved once, from the walker into the result.
+    async fn next_converted<T>(
+        &mut self,
+        convert: impl Fn(Statement) -> Result<T, DecodeError>,
+    ) -> Result<Option<T>, DecodeError> {
         match self.state {
             State::Ready => {}
             State::Done => return Ok(None),
@@ -154,61 +148,85 @@ impl<R: AsyncRead + Unpin, L: DocumentLoader> JsonLdReader<R, L> {
             }
         }
         self.state = State::Reading;
-        let outcome = self.advance().await;
-        self.state = match &outcome {
-            Ok(Some(_)) => State::Ready,
-            Ok(None) => State::Done,
-            Err(_) => State::Failed,
-        };
-        let statement = outcome?;
-        if statement.is_some() {
-            if self.emitted == self.options.max_quads {
-                self.state = State::Failed;
-                return Err(DecodeError::QuadLimit {
-                    limit: self.options.max_quads,
-                });
+        loop {
+            let ready = self
+                .ready()
+                .and_then(|statement| statement.map(&convert).transpose());
+            match ready {
+                Ok(Some(item)) => {
+                    self.state = State::Ready;
+                    return Ok(Some(item));
+                }
+                Ok(None) => {}
+                Err(error) => {
+                    self.state = State::Failed;
+                    return Err(error);
+                }
             }
-            self.emitted += 1;
+            match self.refill().await {
+                Ok(true) => {}
+                Ok(false) => {
+                    self.state = State::Done;
+                    return Ok(None);
+                }
+                Err(error) => {
+                    self.state = State::Failed;
+                    return Err(error);
+                }
+            }
         }
-        Ok(statement)
     }
 
-    async fn advance(&mut self) -> Result<Option<Statement>, DecodeError> {
-        loop {
-            if let Some(walker) = &mut self.walker {
-                let next = walker.next(&mut self.identities).map_err(|_| {
-                    DecodeError::ResourceLimit(ResourceLimit::BlankNodes {
-                        limit: self.options.limits.max_blank_nodes,
-                    })
-                })?;
-                match next {
-                    Some(statement)
-                        if statement.is_generalized() && !self.options.produce_generalized_rdf => {}
-                    Some(statement) => return Ok(Some(statement)),
-                    None => self.walker = None,
+    /// The next statement of the walked item, counted against the quad
+    /// limit, or `None` when the walker needs another item.
+    fn ready(&mut self) -> Result<Option<Statement>, DecodeError> {
+        while self.walking {
+            let next = self.walker.next(&mut self.identities).map_err(|_| {
+                DecodeError::ResourceLimit(ResourceLimit::BlankNodes {
+                    limit: self.options.limits.max_blank_nodes,
+                })
+            })?;
+            match next {
+                Some(statement)
+                    if statement.is_generalized() && !self.options.produce_generalized_rdf => {}
+                Some(statement) => {
+                    if self.emitted == self.options.max_quads {
+                        return Err(DecodeError::QuadLimit {
+                            limit: self.options.max_quads,
+                        });
+                    }
+                    self.emitted += 1;
+                    return Ok(Some(statement));
                 }
-                continue;
-            }
-            let unit = match self.pending.take() {
-                Some(unit) => unit,
-                None => match self.document.next_unit(&mut self.source).await? {
-                    Next::Unit(unit) => unit,
-                    Next::End => return Ok(None),
-                },
-            };
-            match self.document.run(&unit) {
-                Ok(Outcome::Context(active)) => self.document.active = active,
-                Ok(Outcome::Expanded(expanded)) => {
-                    self.walker = Some(RdfWalker::new(expanded, Arc::clone(&self.policy)));
-                }
-                Err(Halt::Error(error)) => return Err(DecodeError::Syntax(error)),
-                Err(Halt::Limit(kind)) => return Err(limit_error(kind, &self.options.limits)),
-                Err(Halt::Load(url)) => {
-                    self.load(url).await?;
-                    self.pending = Some(unit);
-                }
+                None => self.walking = false,
             }
         }
+        Ok(None)
+    }
+
+    /// Expand the next unit; `false` at the end of the document.
+    async fn refill(&mut self) -> Result<bool, DecodeError> {
+        let unit = match self.pending.take() {
+            Some(unit) => unit,
+            None => match self.document.next_unit(&mut self.source).await? {
+                Next::Unit(unit) => unit,
+                Next::End => return Ok(false),
+            },
+        };
+        match self.document.run(&unit) {
+            Ok(Outcome::Context(active)) => self.document.active = active,
+            Ok(Outcome::Expanded(expanded)) => {
+                self.walker.walk(expanded);
+                self.walking = true;
+            }
+            Err(Halt::Error(error)) => return Err(DecodeError::Syntax(error)),
+            Err(Halt::Limit(kind)) => return Err(limit_error(kind, &self.options.limits)),
+            Err(Halt::Load(url)) => {
+                self.load(url).await?;
+                self.pending = Some(unit);
+            }
+        }
+        Ok(true)
     }
 
     async fn load(&mut self, url: iri_rfc3987::Iri<String>) -> Result<(), DecodeError> {

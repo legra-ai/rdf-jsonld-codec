@@ -13,13 +13,13 @@ impl Expander<'_> {
             if key == "@context" {
                 continue;
             }
-            let Some(expanded) = entries.active.expand_iri_borrowed(key, false, true) else {
+            let Some(expanded) = entries.active.expand_key(key, true, self.names) else {
                 continue;
             };
             if is_keyword(&expanded) {
                 self.keyword(entries, key, &expanded, value)?;
             } else if expanded.contains(':') {
-                self.property_entry(entries, key, &expanded, value)?;
+                self.property_entry(entries, key, expanded, value)?;
             }
         }
         Ok(())
@@ -63,7 +63,7 @@ impl Expander<'_> {
                 self.included(entries, value)?
             }
             "@value" => {
-                if entries.input_type.as_deref() == Some("@json") {
+                if entries.json_type {
                     if active.is_1_0() {
                         return Err(Halt::code(Code::InvalidValueObjectValue, key));
                     }
@@ -205,7 +205,7 @@ impl Expander<'_> {
         };
         if let Some(JsonValue::Object(forward)) = expanded.remove("@reverse") {
             for (property, items) in forward {
-                append(&mut entries.result, &property, items);
+                append(&mut entries.result, property, items);
             }
         }
         if expanded.is_empty() {
@@ -227,7 +227,7 @@ impl Expander<'_> {
                     ));
                 }
             }
-            append(&mut map, &property, items);
+            append(&mut map, property, items);
         }
         entries
             .result
@@ -236,15 +236,23 @@ impl Expander<'_> {
     }
 }
 
-/// Append values to a property, always keeping an array.
-pub(super) fn append(object: &mut JsonObject, property: &str, values: JsonValue) {
-    let slot = object
-        .entry(Key::new(property))
-        .or_insert_with(|| JsonValue::Array(Vec::new()));
+/// Append values to a property, always keeping an array. A new property
+/// takes an array value as it is.
+pub(super) fn append(object: &mut JsonObject, property: Key, values: JsonValue) {
+    let mut values = Some(values);
+    let slot = object.slot(property, || {
+        JsonValue::Array(values.take().map_or_else(Vec::new, JsonValue::into_array))
+    });
+    let Some(values) = values else {
+        return;
+    };
     if !matches!(slot, JsonValue::Array(_)) {
         *slot = JsonValue::Array(vec![std::mem::replace(slot, JsonValue::Null)]);
     }
     if let JsonValue::Array(items) = slot {
-        items.extend(values.into_array());
+        match values {
+            JsonValue::Array(more) => items.extend(more),
+            one => items.push(one),
+        }
     }
 }

@@ -12,19 +12,25 @@ pub(super) enum Scan<T> {
     Invalid(JsonSyntaxReason, usize),
 }
 
+/// A scanned string token.
+pub(super) enum StringToken {
+    /// A string without escapes: its body is the `length` bytes after the
+    /// opening quote, not yet checked to be UTF-8.
+    Plain { length: usize },
+    /// A string with escapes, decoded and checked.
+    Decoded(String),
+}
+
 /// Scan a string token whose opening quote is `window[0]`.
-pub(super) fn string(window: &[u8], complete: bool) -> Scan<String> {
-    // Fast path: a string without escapes is validated and copied once.
+pub(super) fn string(window: &[u8], complete: bool) -> Scan<StringToken> {
+    // Fast path: a string without escapes is left in place for the caller.
     let body = &window[1..];
     match body
         .iter()
         .position(|&byte| matches!(byte, b'"' | b'\\' | 0..=0x1f))
     {
         Some(end) if body[end] == b'"' => {
-            return match std::str::from_utf8(&body[..end]) {
-                Ok(text) => Scan::Done(text.to_owned(), end + 2),
-                Err(_) => Scan::Invalid(JsonSyntaxReason::InvalidUtf8, 1),
-            };
+            return Scan::Done(StringToken::Plain { length: end }, end + 2);
         }
         None if !complete => return Scan::Incomplete,
         _ => {}
@@ -38,7 +44,7 @@ pub(super) fn string(window: &[u8], complete: bool) -> Scan<String> {
         match byte {
             b'"' => {
                 return match String::from_utf8(decoded) {
-                    Ok(text) => Scan::Done(text, index + 1),
+                    Ok(text) => Scan::Done(StringToken::Decoded(text), index + 1),
                     Err(_) => Scan::Invalid(JsonSyntaxReason::InvalidUtf8, index),
                 };
             }
@@ -73,7 +79,7 @@ fn escape(
     index: usize,
     complete: bool,
     decoded: &mut Vec<u8>,
-) -> Result<usize, Scan<String>> {
+) -> Result<usize, Scan<StringToken>> {
     let Some(&kind) = window.get(index + 1) else {
         return Err(incomplete(complete, index));
     };
@@ -98,7 +104,7 @@ fn unicode(
     index: usize,
     complete: bool,
     decoded: &mut Vec<u8>,
-) -> Result<usize, Scan<String>> {
+) -> Result<usize, Scan<StringToken>> {
     let first = hex4(window, index + 2, complete)?;
     let (scalar, next) = match first {
         0xD800..=0xDBFF => {
@@ -125,7 +131,7 @@ fn unicode(
     Ok(next)
 }
 
-fn hex4(window: &[u8], start: usize, complete: bool) -> Result<u32, Scan<String>> {
+fn hex4(window: &[u8], start: usize, complete: bool) -> Result<u32, Scan<StringToken>> {
     let Some(digits) = window.get(start..start + 4) else {
         return Err(incomplete(complete, start));
     };

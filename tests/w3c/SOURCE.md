@@ -84,6 +84,20 @@ the output means, not how it is shaped. Two cases fail by design:
 - `t0016`: list folding drops `rdf:type rdf:List` from list cells. The
   streaming writer keeps the cells as nodes, so it also keeps those type
   statements and the datasets differ by exactly those statements.
+
+  This cannot be fixed in the streaming writer. Folding a cell, and so
+  dropping its type statement, is correct only when the cell is a blank
+  node that is the object of exactly one statement in its graph and has
+  exactly one `rdf:first`, one `rdf:rest`, and no other properties
+  (FromRDF step 6.4.3). Each of those conditions can be broken by a quad
+  that arrives after the cell's own statements, in any order. A writer that
+  emits each quad as it arrives, in bounded memory, must decide before it
+  has seen those quads: dropping the type statement of a cell that a later
+  quad disqualifies loses an asserted statement, and holding every
+  candidate cell until the end of input is unbounded buffering. The
+  indexed writer can prove the conditions, but it keeps the type statement
+  too, because dropping it changes the dataset; see
+  `docs/indexed-from-rdf.md`.
 - `t0027`: described below.
 
 Run it with `cargo test --locked --test from_rdf_suite`.

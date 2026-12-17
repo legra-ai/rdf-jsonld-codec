@@ -117,12 +117,12 @@ measured above the input and decoded quads, with a counting allocator.
 
 | Workload | Engine | Time | Quads/s | Peak heap | Allocations/quad |
 | --- | --- | ---: | ---: | ---: | ---: |
-| `@context` + `@graph`, streaming form, 5.3 MB | native | 158 ms | 1.39 M | 46.7 KiB | 12.3 |
-| | oxjsonld, streaming profile | 124 ms | 1.77 M | 18.1 KiB | 8.4 |
-| Array of nodes, each with its own `@context`, 9.3 MB | native | 184 ms | 1.19 M | 47.7 KiB | 14.5 |
-| | oxjsonld | 265 ms | 0.83 M | 27.9 KiB | 19.5 |
-| Writer, 220,000 quads | native | 12 ms | 18.1 M | 0.4 KiB | 0.0 |
-| | oxjsonld | 76 ms | 2.9 M | 1.2 KiB | 3.9 |
+| `@context` + `@graph`, streaming form, 5.3 MB | native | 120 ms | 1.83 M | 16.4 KiB | 7.9 |
+| | oxjsonld, streaming profile | 123 ms | 1.79 M | 18.1 KiB | 8.4 |
+| Array of nodes, each with its own `@context`, 9.3 MB | native | 147 ms | 1.50 M | 17.1 KiB | 9.1 |
+| | oxjsonld | 262 ms | 0.84 M | 27.9 KiB | 19.5 |
+| Writer, 220,000 quads | native | 12 ms | 18.4 M | 0.4 KiB | 0.0 |
+| | oxjsonld | 75 ms | 2.9 M | 1.2 KiB | 3.9 |
 
 Measured on an Apple Silicon laptop. Without its streaming profile, oxjsonld
 buffers the whole `@graph` document (188 MB peak heap for the first workload);

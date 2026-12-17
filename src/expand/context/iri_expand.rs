@@ -2,10 +2,70 @@
 
 use std::borrow::Cow;
 
-use super::ActiveContext;
+use super::{ActiveContext, NameMemo};
 use crate::expand::iri::{has_keyword_form, is_absolute, is_keyword, resolve};
+use crate::json::Key;
+
+/// How a value expands, decided without allocating.
+enum Expansion<'a> {
+    /// The value itself: a keyword, blank node, absolute or kept IRI.
+    Itself,
+    /// A null mapping or a keyword-like value that must be ignored.
+    Ignored,
+    /// The IRI of a term definition.
+    Term(&'a Key),
+    /// A prefix IRI followed by the suffix of a compact IRI.
+    Compact(&'a str, &'a str),
+    /// The vocabulary mapping followed by the value.
+    Vocab(&'a str),
+    /// The value resolved against the base IRI.
+    Relative,
+}
 
 impl ActiveContext {
+    fn classify<'a>(
+        &'a self,
+        value: &'a str,
+        document_relative: bool,
+        vocab: bool,
+    ) -> Expansion<'a> {
+        if is_keyword(value) {
+            return Expansion::Itself;
+        }
+        if has_keyword_form(value) {
+            return Expansion::Ignored;
+        }
+        if let Some(definition) = self.term(value)
+            && (vocab || definition.iri.as_deref().is_some_and(is_keyword))
+        {
+            return match &definition.iri {
+                Some(iri) => Expansion::Term(iri),
+                None => Expansion::Ignored,
+            };
+        }
+        if let Some((prefix, suffix)) = split_compact(value) {
+            if prefix == "_" || suffix.starts_with("//") {
+                return Expansion::Itself;
+            }
+            if let Some(definition) = self.term(prefix)
+                && let Some(iri) = &definition.iri
+                && (definition.prefix || self.is_1_0())
+            {
+                return Expansion::Compact(iri, suffix);
+            }
+            if is_absolute(value) {
+                return Expansion::Itself;
+            }
+        }
+        if vocab && let Some(mapping) = &self.vocab {
+            return Expansion::Vocab(mapping);
+        }
+        if document_relative {
+            return Expansion::Relative;
+        }
+        Expansion::Itself
+    }
+
     /// Expand a term, compact IRI or relative IRI. `None` is a null mapping
     /// or a keyword-like value that must be ignored.
     pub(crate) fn expand_iri(
@@ -26,39 +86,36 @@ impl ActiveContext {
         document_relative: bool,
         vocab: bool,
     ) -> Option<Cow<'a, str>> {
-        if is_keyword(value) {
-            return Some(Cow::Borrowed(value));
-        }
-        if has_keyword_form(value) {
-            return None;
-        }
-        if let Some(definition) = self.term(value)
-            && (vocab || definition.iri.as_deref().is_some_and(is_keyword))
-        {
-            return definition.iri.as_deref().map(Cow::Borrowed);
-        }
-        if let Some((prefix, suffix)) = split_compact(value) {
-            if prefix == "_" || suffix.starts_with("//") {
-                return Some(Cow::Borrowed(value));
-            }
-            if let Some(definition) = self.term(prefix)
-                && let Some(iri) = &definition.iri
-                && (definition.prefix || self.is_1_0())
-            {
-                return Some(Cow::Owned(format!("{iri}{suffix}")));
-            }
-            if is_absolute(value) {
-                return Some(Cow::Borrowed(value));
-            }
-        }
-        if vocab && let Some(mapping) = &self.vocab {
-            return Some(Cow::Owned(format!("{mapping}{value}")));
-        }
-        if document_relative {
-            return Some(Cow::Owned(resolve(value, self.base.as_ref())));
-        }
-        Some(Cow::Borrowed(value))
+        Some(match self.classify(value, document_relative, vocab) {
+            Expansion::Itself => Cow::Borrowed(value),
+            Expansion::Ignored => return None,
+            Expansion::Term(iri) => Cow::Borrowed(iri.as_str()),
+            Expansion::Compact(prefix, suffix) => Cow::Owned(concat(prefix, suffix)),
+            Expansion::Vocab(mapping) => Cow::Owned(concat(mapping, value)),
+            Expansion::Relative => Cow::Owned(resolve(value, self.base.as_ref())),
+        })
     }
+
+    /// [`Self::expand_iri`] for an object member name, as a shared key.
+    /// Term IRIs and repeated vocabulary expansions cost no allocation.
+    pub(crate) fn expand_key(&self, key: &Key, vocab: bool, memo: &NameMemo) -> Option<Key> {
+        Some(match self.classify(key, false, vocab) {
+            Expansion::Itself => key.clone(),
+            Expansion::Ignored => return None,
+            Expansion::Term(iri) => iri.clone(),
+            Expansion::Compact(prefix, suffix) => Key::from(concat(prefix, suffix)),
+            Expansion::Vocab(mapping) => memo.vocab(mapping, key),
+            Expansion::Relative => Key::from(resolve(key, self.base.as_ref())),
+        })
+    }
+}
+
+/// Two strings joined in one exact allocation.
+pub(crate) fn concat(head: &str, tail: &str) -> String {
+    let mut joined = String::with_capacity(head.len() + tail.len());
+    joined.push_str(head);
+    joined.push_str(tail);
+    joined
 }
 
 impl ActiveContext {

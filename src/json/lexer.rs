@@ -1,8 +1,8 @@
 //! A push lexer: callers feed byte chunks and pull complete events.
 
-use super::JsonEvent;
 use super::error::{JsonSyntaxError, JsonSyntaxReason};
-use super::scan::{self, Literal, Scan};
+use super::scan::{self, Literal, Scan, StringToken};
+use super::{JsonEvent, Key, KeyInterner};
 
 /// Bounds applied to every token and to container nesting.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -30,29 +30,35 @@ enum Expect {
 
 /// Incremental JSON tokenizer with bounded buffering.
 ///
-/// The pending window never holds more than one incomplete token, which the
-/// value limit bounds, plus the most recently fed chunk.
+/// Input is read straight into the window: the bytes before `end` are
+/// input, those after it are room for the next read. The window never holds
+/// more than one incomplete token, which the value limit bounds, plus one
+/// read.
 pub(crate) struct JsonLexer {
-    // bounded: one incomplete token (max_value_bytes) plus one fed chunk.
+    // bounded: one incomplete token (max_value_bytes) plus one read.
     window: Vec<u8>,
+    end: usize,
     position: usize,
     consumed: u64,
     complete: bool,
     stack: Vec<Container>,
     expect: Expect,
     limits: LexerLimits,
+    names: KeyInterner,
 }
 
 impl JsonLexer {
     pub(crate) fn new(limits: LexerLimits) -> Self {
         Self {
             window: Vec::new(),
+            end: 0,
             position: 0,
             consumed: 0,
             complete: false,
             stack: Vec::new(),
             expect: Expect::Value,
             limits,
+            names: KeyInterner::default(),
         }
     }
 
@@ -66,12 +72,40 @@ impl JsonLexer {
 
     /// Append the next input chunk.
     pub(crate) fn feed(&mut self, bytes: &[u8]) {
+        let room = self.room(self.end + bytes.len());
+        room[..bytes.len()].copy_from_slice(bytes);
+        self.filled(bytes.len());
+    }
+
+    /// Room for more input, after moving the pending incomplete token to the
+    /// front of the window. The window holds `size` bytes, and grows only
+    /// while one token fills it.
+    pub(crate) fn room(&mut self, size: usize) -> &mut [u8] {
         if self.position > 0 {
-            self.window.drain(..self.position);
+            self.window.copy_within(self.position..self.end, 0);
+            self.end -= self.position;
             self.consumed += self.position as u64;
             self.position = 0;
         }
-        self.window.extend_from_slice(bytes);
+        let length = if self.end == self.window.len() {
+            self.end + size
+        } else {
+            self.window.len().max(size)
+        };
+        if length > self.window.len() {
+            self.window.reserve_exact(length - self.window.len());
+            self.window.resize(length, 0);
+        }
+        &mut self.window[self.end..]
+    }
+
+    /// Record that `count` bytes were written into [`Self::room`].
+    pub(crate) fn filled(&mut self, count: usize) {
+        self.end += count;
+    }
+
+    fn input(&self) -> &[u8] {
+        &self.window[..self.end]
     }
 
     /// Mark the end of input.
@@ -86,7 +120,7 @@ impl JsonLexer {
     pub(crate) fn next(&mut self) -> Result<Step, JsonSyntaxError> {
         loop {
             self.skip_whitespace();
-            let Some(&byte) = self.window.get(self.position) else {
+            let Some(&byte) = self.input().get(self.position) else {
                 return self.exhausted();
             };
             match self.expect {
@@ -137,7 +171,7 @@ impl JsonLexer {
     }
 
     fn skip_whitespace(&mut self) {
-        while let Some(b' ' | b'\t' | b'\n' | b'\r') = self.window.get(self.position) {
+        while let Some(b' ' | b'\t' | b'\n' | b'\r') = self.window[..self.end].get(self.position) {
             self.position += 1;
         }
     }
@@ -192,18 +226,54 @@ impl JsonLexer {
     }
 
     fn key(&mut self) -> Result<Step, JsonSyntaxError> {
-        let Some(text) = self.token(scan::string)? else {
+        let start = self.position;
+        let Some(token) = self.token(scan::string)? else {
             return Ok(Step::NeedInput);
         };
+        let key = match token {
+            StringToken::Plain { length } => {
+                let body = &self.window[start + 1..start + 1 + length];
+                let name = std::str::from_utf8(body).map_err(|_| {
+                    self.invalid_at_offset(JsonSyntaxReason::InvalidUtf8, start + 1)
+                })?;
+                self.names.key(name)
+            }
+            StringToken::Decoded(name) => Key::from(name),
+        };
         self.expect = Expect::Colon;
-        Ok(Step::Event(JsonEvent::Key(text)))
+        Ok(Step::Event(JsonEvent::Key(key)))
+    }
+
+    /// A string value: the plain body is copied once.
+    fn string(&mut self) -> Result<Option<String>, JsonSyntaxError> {
+        let start = self.position;
+        let Some(token) = self.token(scan::string)? else {
+            return Ok(None);
+        };
+        match token {
+            StringToken::Plain { length } => {
+                let body = &self.window[start + 1..start + 1 + length];
+                match std::str::from_utf8(body) {
+                    Ok(text) => Ok(Some(text.to_owned())),
+                    Err(_) => Err(self.invalid_at_offset(JsonSyntaxReason::InvalidUtf8, start + 1)),
+                }
+            }
+            StringToken::Decoded(text) => Ok(Some(text)),
+        }
+    }
+
+    fn invalid_at_offset(&self, reason: JsonSyntaxReason, position: usize) -> JsonSyntaxError {
+        JsonSyntaxError::Invalid {
+            offset: self.consumed + position as u64,
+            reason,
+        }
     }
 
     fn value(&mut self, byte: u8) -> Result<Step, JsonSyntaxError> {
         let event = match byte {
             b'{' => return self.open(Container::Object),
             b'[' => return self.open(Container::Array),
-            b'"' => self.token(scan::string)?.map(JsonEvent::String),
+            b'"' => self.string()?.map(JsonEvent::String),
             b'-' | b'0'..=b'9' => self.token(scan::number)?.map(JsonEvent::Number),
             _ => self.token(scan::literal)?.map(|literal| match literal {
                 Literal::True => JsonEvent::Boolean(true),
@@ -222,7 +292,7 @@ impl JsonLexer {
         &mut self,
         scanner: fn(&[u8], bool) -> Scan<T>,
     ) -> Result<Option<T>, JsonSyntaxError> {
-        let window = &self.window[self.position..];
+        let window = &self.window[self.position..self.end];
         let limit = self.limits.max_value_bytes;
         let bounded = &window[..window.len().min(limit.saturating_add(2))];
         let complete = self.complete || bounded.len() < window.len();

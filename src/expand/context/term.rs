@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use iri_rfc3987::Iri;
 
-use crate::json::JsonValue;
+use crate::json::{JsonValue, Key};
 
 /// Base direction of a string value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -85,7 +85,7 @@ pub(crate) enum Mapping<T> {
 /// One term definition; `iri` of `None` is a null mapping.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub(crate) struct TermDefinition {
-    pub(crate) iri: Option<String>,
+    pub(crate) iri: Option<Key>,
     pub(crate) prefix: bool,
     pub(crate) protected: bool,
     pub(crate) reverse: bool,

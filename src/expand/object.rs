@@ -18,7 +18,8 @@ pub(super) struct Entries<'c> {
     pub(super) type_scoped: &'c ActiveContext,
     pub(super) property: Option<&'c str>,
     pub(super) base_url: Option<&'c Iri<String>>,
-    pub(super) input_type: Option<String>,
+    /// Whether the map's first type expands to `@json`.
+    pub(super) json_type: bool,
     pub(super) result: JsonObject,
     pub(super) nests: BTreeSet<String>,
 }
@@ -62,38 +63,21 @@ impl Expander<'_> {
             )?);
         }
         let type_scoped = current.clone();
-        let mut input_type = None;
+        let mut json_type = false;
         let mut first_type = true;
         for (key, value) in element {
             if !type_scoped.is_alias_of(key, "@type") {
                 continue;
             }
-            // bounded: the type names of one bounded map entry.
-            let mut terms: Vec<&str> = value.items().iter().filter_map(JsonValue::as_str).collect();
-            terms.sort_unstable();
-            for term in &terms {
-                if let Some(definition) = type_scoped.term(term)
-                    && let Some(context) = &definition.context
-                {
-                    let flags = ProcessFlags {
-                        propagate: false,
-                        ..ProcessFlags::DEFAULT
-                    };
-                    current = Cow::Owned(self.contexts.process(
-                        &current,
-                        context,
-                        definition.base_url.as_ref(),
-                        flags,
-                    )?);
-                }
-            }
+            current = self.type_scoped(current, &type_scoped, value)?;
             if first_type {
                 first_type = false;
-                input_type = value
+                json_type = value
                     .items()
                     .last()
                     .and_then(JsonValue::as_str)
-                    .and_then(|last| current.expand_iri(last, false, true));
+                    .and_then(|last| current.expand_iri_borrowed(last, false, true))
+                    .is_some_and(|kind| kind == "@json");
             }
         }
         let mut entries = Entries {
@@ -101,14 +85,53 @@ impl Expander<'_> {
             type_scoped: &type_scoped,
             property,
             base_url,
-            input_type,
-            result: JsonObject::new(),
+            json_type,
+            result: JsonObject::with_capacity(element.len()),
             nests: BTreeSet::new(),
         };
         self.entries(&mut entries, element)?;
         self.nested(&mut entries, element)?;
         let result = entries.result;
         Self::finish(&current, property, result)
+    }
+
+    /// Apply the scoped contexts of the type names in `value`, in
+    /// lexicographic order of the names.
+    fn type_scoped<'c>(
+        &self,
+        mut current: Cow<'c, ActiveContext>,
+        type_scoped: &ActiveContext,
+        value: &JsonValue,
+    ) -> Expanded<Cow<'c, ActiveContext>> {
+        let scoped = |term: &&str| {
+            type_scoped
+                .term(term)
+                .is_some_and(|definition| definition.context.is_some())
+        };
+        let names = || value.items().iter().filter_map(JsonValue::as_str);
+        if !names().any(|term| scoped(&term)) {
+            return Ok(current);
+        }
+        // bounded: the type names of one bounded map entry.
+        let mut terms: Vec<&str> = names().filter(scoped).collect();
+        terms.sort_unstable();
+        for term in terms {
+            if let Some(definition) = type_scoped.term(term)
+                && let Some(context) = &definition.context
+            {
+                let flags = ProcessFlags {
+                    propagate: false,
+                    ..ProcessFlags::DEFAULT
+                };
+                current = Cow::Owned(self.contexts.process(
+                    &current,
+                    context,
+                    definition.base_url.as_ref(),
+                    flags,
+                )?);
+            }
+        }
+        Ok(current)
     }
 
     fn keeps_scope(active: &ActiveContext, element: &JsonObject) -> bool {

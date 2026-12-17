@@ -2,7 +2,7 @@
 
 use iri_rfc3987::Iri;
 
-use super::context::{ActiveContext, Container, ContextProcessor, ProcessFlags};
+use super::context::{ActiveContext, Container, ContextProcessor, NameMemo, ProcessFlags};
 use super::halt::{Expanded, Halt};
 use crate::error::JsonLdErrorCode as Code;
 use crate::json::{JsonValue, Key};
@@ -11,6 +11,7 @@ use crate::json::{JsonValue, Key};
 #[derive(Clone, Copy)]
 pub(crate) struct Expander<'a> {
     pub(crate) contexts: ContextProcessor<'a>,
+    pub(crate) names: &'a NameMemo,
 }
 
 impl Expander<'_> {

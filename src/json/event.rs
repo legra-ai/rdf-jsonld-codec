@@ -1,3 +1,5 @@
+use super::Key;
+
 /// One JSON token in document order.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum JsonEvent {
@@ -5,7 +7,7 @@ pub(crate) enum JsonEvent {
     EndObject,
     StartArray,
     EndArray,
-    Key(String),
+    Key(Key),
     String(String),
     Number(f64),
     Boolean(bool),
