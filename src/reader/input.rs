@@ -31,16 +31,31 @@ impl<R: AsyncRead + Unpin> EventSource<R> {
             match self.lexer.next().map_err(DecodeError::Json)? {
                 Step::Event(event) => return Ok(Some(event)),
                 Step::End => return Ok(None),
-                Step::NeedInput => {}
-            }
-            let room = self.lexer.room(READ_SIZE);
-            let count = self.input.read(room).await.map_err(read_error)?;
-            if count == 0 {
-                self.lexer.finish();
-            } else {
-                self.lexer.filled(count);
+                Step::NeedInput => self.fill().await?,
             }
         }
+    }
+
+    /// The next event already in the window, without reading: `None` when
+    /// more input is needed, and an error at the end of the document.
+    pub(super) fn buffered(&mut self) -> Result<Option<JsonEvent>, DecodeError> {
+        match self.lexer.next().map_err(DecodeError::Json)? {
+            Step::Event(event) => Ok(Some(event)),
+            Step::NeedInput => Ok(None),
+            Step::End => Err(DecodeError::Json(crate::json::JsonSyntaxError::UnexpectedEof)),
+        }
+    }
+
+    /// Read the next input chunk into the lexer window.
+    pub(super) async fn fill(&mut self) -> Result<(), DecodeError> {
+        let room = self.lexer.room(READ_SIZE);
+        let count = self.input.read(room).await.map_err(read_error)?;
+        if count == 0 {
+            self.lexer.finish();
+        } else {
+            self.lexer.filled(count);
+        }
+        Ok(())
     }
 }
 

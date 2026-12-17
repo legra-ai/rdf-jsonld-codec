@@ -188,16 +188,22 @@ impl Document {
         first: JsonEvent,
         key: Option<Key>,
     ) -> Result<crate::json::JsonValue, DecodeError> {
-        let mut event = first;
-        let mut pending_key = key;
+        if let Some(value) = self.builder.push(first).map_err(tree_error)? {
+            return Ok(value);
+        }
+        if let Some(key) = key
+            && let Some(value) = self.builder.push(JsonEvent::Key(key)).map_err(tree_error)?
+        {
+            return Ok(value);
+        }
+        // Events already in the window are assembled without awaiting.
         loop {
-            if let Some(value) = self.builder.push(event).map_err(tree_error)? {
-                return Ok(value);
+            while let Some(event) = source.buffered()? {
+                if let Some(value) = self.builder.push(event).map_err(tree_error)? {
+                    return Ok(value);
+                }
             }
-            event = match pending_key.take() {
-                Some(key) => JsonEvent::Key(key),
-                None => Self::event(source).await?,
-            };
+            source.fill().await?;
         }
     }
 }
