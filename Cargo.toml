@@ -19,10 +19,14 @@ xsd-datatypes = "0.1.0-alpha.5"
 
 [dev-dependencies]
 oxjsonld = { version = "0.2.8", features = ["async-tokio"] }
+json-ld = { version = "0.23.0", default-features = false, features = ["algorithms"] }
+sophia_jsonld = "0.10.0"
+sophia_api = "0.10.0"
 oxrdf = "0.3.6"
 rdf-line-codec = "0.0.12"
 tokio = { version = "1", features = ["macros", "rt", "rt-multi-thread", "sync", "time"] }
 
 [[bench]]
 name = "codec"
+path = "benches/codec/main.rs"
 harness = false
