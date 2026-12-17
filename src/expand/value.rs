@@ -20,38 +20,42 @@ impl Expander<'_> {
                 _ => {}
             }
         }
-        // A value object has at most `@value`, `@direction`, `@language`
-        // and `@type`; three members at once.
-        let mut result = JsonObject::with_capacity(3);
-        result.insert(Key::from("@value"), value.clone());
-        match type_mapping {
-            Some(kind) if !matches!(kind, "@id" | "@vocab" | "@none") => {
-                result.insert("@type".into(), JsonValue::String(kind.to_owned()));
-            }
-            _ => {
-                if matches!(value, JsonValue::String(_)) {
-                    let language = match definition.map(|def| &def.language) {
-                        Some(Mapping::Value(language)) => Some(language.clone()),
-                        Some(Mapping::Null) => None,
-                        _ => active.language.clone(),
-                    };
-                    let direction = match definition.map(|def| &def.direction) {
-                        Some(Mapping::Value(direction)) => Some(*direction),
-                        Some(Mapping::Null) => None,
-                        _ => active.direction,
-                    };
-                    if let Some(language) = language {
-                        result.insert("@language".into(), JsonValue::String(language));
-                    }
-                    if let Some(direction) = direction {
-                        result.insert(
-                            "@direction".into(),
-                            JsonValue::String(direction.as_str().into()),
-                        );
-                    }
-                }
-            }
+        let typed = type_mapping.filter(|kind| !matches!(*kind, "@id" | "@vocab" | "@none"));
+        let (language, direction) = match (typed, value) {
+            (None, JsonValue::String(_)) => (
+                match definition.map(|def| &def.language) {
+                    Some(Mapping::Value(language)) => Some(language),
+                    Some(Mapping::Null) => None,
+                    _ => active.language.as_ref(),
+                },
+                match definition.map(|def| &def.direction) {
+                    Some(Mapping::Value(direction)) => Some(*direction),
+                    Some(Mapping::Null) => None,
+                    _ => active.direction,
+                },
+            ),
+            _ => (None, None),
+        };
+        let count = 1
+            + usize::from(typed.is_some())
+            + usize::from(language.is_some())
+            + usize::from(direction.is_some());
+        // bounded: a value object has at most three of its four members.
+        let mut members = Vec::with_capacity(count);
+        if let Some(kind) = typed {
+            members.push((Key::from("@type"), JsonValue::String(kind.to_owned())));
         }
+        if let Some(language) = language {
+            members.push((Key::from("@language"), JsonValue::String(language.clone())));
+        }
+        if let Some(direction) = direction {
+            members.push((
+                Key::from("@direction"),
+                JsonValue::String(direction.as_str().into()),
+            ));
+        }
+        members.push((Key::from("@value"), value.clone()));
+        let result = JsonObject::from_members(members);
         JsonValue::Object(result)
     }
 }

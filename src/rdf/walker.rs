@@ -156,6 +156,8 @@ impl RdfWalker {
 
     /// Walk the node of `frame` next.
     pub(super) fn open(&mut self, frame: NodeFrame) {
+        // Frames are few and large: grow one at a time, kept across items.
+        self.frames.reserve_exact(1);
         self.frames.push(frame);
         self.tasks.push(Task::Node);
     }

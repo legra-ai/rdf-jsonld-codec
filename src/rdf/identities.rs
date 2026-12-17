@@ -19,7 +19,7 @@ const MAX_PREDICATES: usize = 1024;
 pub(crate) struct Identities {
     pub(crate) blanks: BlankNodeTable,
     // bounded: at most MAX_PREDICATES entries.
-    predicates: HashMap<Key, Option<Node>, BuildHasherDefault<FxHasher>>,
+    predicates: HashMap<Key, Option<Iri<String>>, BuildHasherDefault<FxHasher>>,
 }
 
 impl Identities {
@@ -52,14 +52,14 @@ impl Identities {
         if is_blank(text) {
             return self.node(text);
         }
-        if let Some(node) = self.predicates.get(text.as_str()) {
-            return Ok(node.clone());
+        if let Some(iri) = self.predicates.get(text.as_str()) {
+            return Ok(iri.clone().map(Node::Iri));
         }
-        let node = self.node(text)?;
+        let iri = Iri::parse_owned(text.as_str().to_owned()).ok();
         if self.predicates.len() == MAX_PREDICATES {
             self.predicates.clear();
         }
-        self.predicates.insert(text.clone(), node.clone());
-        Ok(node)
+        self.predicates.insert(text.clone(), iri.clone());
+        Ok(iri.map(Node::Iri))
     }
 }
