@@ -42,7 +42,9 @@ impl<R: AsyncRead + Unpin> EventSource<R> {
         match self.lexer.next().map_err(DecodeError::Json)? {
             Step::Event(event) => Ok(Some(event)),
             Step::NeedInput => Ok(None),
-            Step::End => Err(DecodeError::Json(crate::json::JsonSyntaxError::UnexpectedEof)),
+            Step::End => Err(DecodeError::Json(
+                crate::json::JsonSyntaxError::UnexpectedEof,
+            )),
         }
     }
 
