@@ -25,13 +25,15 @@ use write::Quads;
 static ALLOCATOR: PeakAllocator = PeakAllocator::new();
 
 fn profile(runtime: &Runtime, subject: Subject, workload: &Workload) {
+    if Subject::READERS.contains(&subject) {
+        for _ in 0..10 {
+            subject.read(runtime, workload);
+        }
+        return;
+    }
     let quads = Quads::decode(runtime, workload);
     for _ in 0..10 {
-        if Subject::READERS.contains(&subject) {
-            subject.read(runtime, workload);
-        } else {
-            subject.write(runtime, &quads);
-        }
+        subject.write(runtime, &quads);
     }
 }
 
