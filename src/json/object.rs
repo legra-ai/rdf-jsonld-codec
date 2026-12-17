@@ -10,6 +10,9 @@ use super::{JsonValue, Key};
 /// B-tree so that inserts stay logarithmic.
 const SMALL: usize = 32;
 
+/// Most members searched by a linear scan.
+const LINEAR: usize = 8;
+
 /// A JSON object with members in UTF-8 key order; a repeated key keeps its
 /// last value.
 ///
@@ -62,20 +65,31 @@ impl JsonObject {
         Self(Repr::Small(members))
     }
 
+    /// The insertion position of `key` among sorted `members`.
     fn find(members: &[(Key, JsonValue)], key: &str) -> Result<usize, usize> {
         members.binary_search_by(|(name, _)| name.as_str().cmp(key))
     }
 
+    /// The position of `key`. Up to a few members, comparing lengths
+    /// first skips most byte comparisons that a binary search would make.
+    fn position(members: &[(Key, JsonValue)], key: &str) -> Option<usize> {
+        if members.len() <= LINEAR {
+            members.iter().position(|(name, _)| name.as_str() == key)
+        } else {
+            Self::find(members, key).ok()
+        }
+    }
+
     pub(crate) fn get(&self, key: &str) -> Option<&JsonValue> {
         match &self.0 {
-            Repr::Small(members) => Self::find(members, key).ok().map(|at| &members[at].1),
+            Repr::Small(members) => Self::position(members, key).map(|at| &members[at].1),
             Repr::Large(map) => map.get(key),
         }
     }
 
     pub(crate) fn get_mut(&mut self, key: &str) -> Option<&mut JsonValue> {
         match &mut self.0 {
-            Repr::Small(members) => Self::find(members, key).ok().map(|at| &mut members[at].1),
+            Repr::Small(members) => Self::position(members, key).map(|at| &mut members[at].1),
             Repr::Large(map) => map.get_mut(key),
         }
     }
@@ -105,7 +119,7 @@ impl JsonObject {
 
     pub(crate) fn remove(&mut self, key: &str) -> Option<JsonValue> {
         match &mut self.0 {
-            Repr::Small(members) => Self::find(members, key).ok().map(|at| members.remove(at).1),
+            Repr::Small(members) => Self::position(members, key).map(|at| members.remove(at).1),
             Repr::Large(map) => map.remove(key),
         }
     }

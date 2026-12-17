@@ -20,7 +20,10 @@ impl Expander<'_> {
                 _ => {}
             }
         }
-        let mut result = JsonObject::from([(Key::from("@value"), value.clone())]);
+        // A value object has at most `@value`, `@direction`, `@language`
+        // and `@type`; three members at once.
+        let mut result = JsonObject::with_capacity(3);
+        result.insert(Key::from("@value"), value.clone());
         match type_mapping {
             Some(kind) if !matches!(kind, "@id" | "@vocab" | "@none") => {
                 result.insert("@type".into(), JsonValue::String(kind.to_owned()));
