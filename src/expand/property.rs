@@ -13,7 +13,7 @@ impl Expander<'_> {
         &self,
         entries: &mut Entries<'_>,
         key: &str,
-        property: &str,
+        property: Key,
         value: &JsonValue,
     ) -> Expanded<()> {
         let active = entries.active;
@@ -235,7 +235,7 @@ impl Expander<'_> {
                     type_scoped: entries.type_scoped,
                     property: entries.property,
                     base_url: entries.base_url,
-                    input_type: entries.input_type.clone(),
+                    json_type: entries.json_type,
                     result: std::mem::take(&mut entries.result),
                     nests: Default::default(),
                 };

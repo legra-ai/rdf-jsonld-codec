@@ -8,9 +8,9 @@ use tokio::io::AsyncRead;
 use super::input::EventSource;
 use super::unit::{Outcome, Unit};
 use super::{DecodeError, InputForm, ResourceLimit};
-use crate::expand::context::{ActiveContext, ContextMemo, ContextProcessor, RemoteStore};
+use crate::expand::context::{ActiveContext, ContextMemo, ContextProcessor, NameMemo, RemoteStore};
 use crate::expand::{Expander, Halt, LimitKind};
-use crate::json::{JsonEvent, KeyOrder, TreeBuilder, TreeError, TreeLimits};
+use crate::json::{JsonEvent, Key, KeyOrder, TreeBuilder, TreeError, TreeLimits};
 use crate::limits::ReadLimits;
 
 /// Where the driver is in the top-level structure.
@@ -38,6 +38,8 @@ pub(super) struct Document {
     pub(super) active: Arc<ActiveContext>,
     pub(super) store: RemoteStore,
     memo: ContextMemo,
+    names: NameMemo,
+    builder: TreeBuilder,
 }
 
 /// A unit ready to expand, or the end of the document.
@@ -56,6 +58,16 @@ impl Document {
             active: Arc::new(active),
             store: RemoteStore::default(),
             memo: ContextMemo::default(),
+            names: NameMemo::default(),
+            builder: TreeBuilder::new(
+                TreeLimits {
+                    max_bytes: limits.max_item_bytes,
+                },
+                match form {
+                    InputForm::General => KeyOrder::Any,
+                    InputForm::Streaming => KeyOrder::Streaming,
+                },
+            ),
         }
     }
 
@@ -67,6 +79,7 @@ impl Document {
                 memo: &self.memo,
                 limits: &self.limits,
             },
+            names: &self.names,
         };
         unit.run(expander, &self.active, self.base.as_ref())
     }
@@ -115,7 +128,7 @@ impl Document {
                     self.phase = Phase::End;
                 }
                 (Phase::AfterGraph, JsonEvent::Key(key)) => {
-                    return Err(DecodeError::StreamingOrder { key });
+                    return Err(DecodeError::StreamingOrder { key: key.into() });
                 }
                 (Phase::Object { context_seen }, JsonEvent::Key(key)) => {
                     if let Some(next) = self.object_member(source, context_seen, key).await? {
@@ -131,16 +144,16 @@ impl Document {
         &mut self,
         source: &mut EventSource<R>,
         context_seen: bool,
-        key: String,
+        key: Key,
     ) -> Result<Option<Next>, DecodeError> {
-        match key.as_str() {
+        match &*key {
             "@context" if !context_seen => {
-                let event = self.event(source).await?;
+                let event = Self::event(source).await?;
                 let context = self.tree(source, event, None).await?;
                 self.phase = Phase::Object { context_seen: true };
                 Ok(Some(Next::Unit(Unit::Context(context))))
             }
-            "@graph" => match self.event(source).await? {
+            "@graph" => match Self::event(source).await? {
                 JsonEvent::StartArray => {
                     self.phase = Phase::Graph;
                     Ok(None)
@@ -161,7 +174,6 @@ impl Document {
     }
 
     async fn event<R: AsyncRead + Unpin>(
-        &self,
         source: &mut EventSource<R>,
     ) -> Result<JsonEvent, DecodeError> {
         source.next().await?.ok_or(DecodeError::Json(
@@ -171,28 +183,20 @@ impl Document {
 
     /// Assemble one bounded value starting with `first`.
     async fn tree<R: AsyncRead + Unpin>(
-        &self,
+        &mut self,
         source: &mut EventSource<R>,
         first: JsonEvent,
-        key: Option<String>,
+        key: Option<Key>,
     ) -> Result<crate::json::JsonValue, DecodeError> {
-        let order = match self.form {
-            InputForm::General => KeyOrder::Any,
-            InputForm::Streaming => KeyOrder::Streaming,
-        };
-        let limits = TreeLimits {
-            max_bytes: self.limits.max_item_bytes,
-        };
-        let mut builder = TreeBuilder::new(limits, order);
         let mut event = first;
         let mut pending_key = key;
         loop {
-            if let Some(value) = builder.push(event).map_err(tree_error)? {
+            if let Some(value) = self.builder.push(event).map_err(tree_error)? {
                 return Ok(value);
             }
             event = match pending_key.take() {
                 Some(key) => JsonEvent::Key(key),
-                None => self.event(source).await?,
+                None => Self::event(source).await?,
             };
         }
     }

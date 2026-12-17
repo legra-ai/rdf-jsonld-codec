@@ -39,9 +39,9 @@ pub struct JsonLdReader<R: AsyncRead + Unpin, L = NoDocumentLoader> {
     document: Document,
     resolver: Option<ContextResolver<L>>,
     identities: Identities,
-    walker: Option<RdfWalker>,
+    walker: RdfWalker,
+    walking: bool,
     pending: Option<Unit>,
-    policy: Arc<LiteralPolicy>,
     options: ReadOptions,
     loads: usize,
     emitted: usize,
@@ -101,12 +101,12 @@ impl<R: AsyncRead + Unpin, L: DocumentLoader> JsonLdReader<R, L> {
                 options.scope.clone(),
                 options.limits.max_blank_nodes,
             )),
-            walker: None,
-            pending,
-            policy: Arc::new(LiteralPolicy::new(
+            walker: RdfWalker::new(Arc::new(LiteralPolicy::new(
                 options.rdf_direction,
                 options.json_literals,
-            )),
+            ))),
+            walking: false,
+            pending,
             options,
             loads: 0,
             emitted: 0,
@@ -175,8 +175,8 @@ impl<R: AsyncRead + Unpin, L: DocumentLoader> JsonLdReader<R, L> {
 
     async fn advance(&mut self) -> Result<Option<Statement>, DecodeError> {
         loop {
-            if let Some(walker) = &mut self.walker {
-                let next = walker.next(&mut self.identities).map_err(|_| {
+            if self.walking {
+                let next = self.walker.next(&mut self.identities).map_err(|_| {
                     DecodeError::ResourceLimit(ResourceLimit::BlankNodes {
                         limit: self.options.limits.max_blank_nodes,
                     })
@@ -185,7 +185,7 @@ impl<R: AsyncRead + Unpin, L: DocumentLoader> JsonLdReader<R, L> {
                     Some(statement)
                         if statement.is_generalized() && !self.options.produce_generalized_rdf => {}
                     Some(statement) => return Ok(Some(statement)),
-                    None => self.walker = None,
+                    None => self.walking = false,
                 }
                 continue;
             }
@@ -199,7 +199,8 @@ impl<R: AsyncRead + Unpin, L: DocumentLoader> JsonLdReader<R, L> {
             match self.document.run(&unit) {
                 Ok(Outcome::Context(active)) => self.document.active = active,
                 Ok(Outcome::Expanded(expanded)) => {
-                    self.walker = Some(RdfWalker::new(expanded, Arc::clone(&self.policy)));
+                    self.walker.walk(expanded);
+                    self.walking = true;
                 }
                 Err(Halt::Error(error)) => return Err(DecodeError::Syntax(error)),
                 Err(Halt::Limit(kind)) => return Err(limit_error(kind, &self.options.limits)),

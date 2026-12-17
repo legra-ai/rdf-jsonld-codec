@@ -76,7 +76,7 @@ impl JcsValue {
                     let Some(Frame::Object(_, pending)) = stack.last_mut() else {
                         return None;
                     };
-                    *pending = Some(key);
+                    *pending = Some(String::from(key));
                     continue;
                 }
                 JsonEvent::EndArray => match stack.pop()? {

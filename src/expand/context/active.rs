@@ -17,7 +17,9 @@ pub(crate) struct ActiveContext {
     pub(crate) language: Option<String>,
     pub(crate) direction: Option<Direction>,
     // bounded: by `ReadLimits::max_context_terms`.
-    pub(crate) terms: Arc<BTreeMap<String, TermDefinition>>,
+    // Definitions are shared, so a B-tree node holds pointers, not the
+    // definitions themselves.
+    pub(crate) terms: Arc<BTreeMap<String, Arc<TermDefinition>>>,
     pub(crate) previous: Option<Arc<ActiveContext>>,
     pub(crate) mode: ProcessingMode,
 }
@@ -37,7 +39,7 @@ impl ActiveContext {
     }
 
     pub(crate) fn term(&self, name: &str) -> Option<&TermDefinition> {
-        self.terms.get(name)
+        self.terms.get(name).map(|definition| &**definition)
     }
 
     pub(crate) fn is_1_0(&self) -> bool {

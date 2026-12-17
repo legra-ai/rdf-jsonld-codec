@@ -130,25 +130,25 @@ impl ContextProcessor<'_> {
             JsonValue::Object(map) => (map.clone(), false),
             _ => return Err(Halt::code(Code::InvalidTermDefinition, term)),
         };
-        let Some(mut definition) = self.build(active, scope, term, &map, simple)? else {
+        let Some(definition) = self.build(active, scope, term, &map, simple)? else {
             // A keyword-like IRI mapping: ignore the term entirely.
             scope.defined.insert(term.to_owned(), true);
             return Ok(());
         };
         if definition.reverse {
             scope.defined.insert(term.to_owned(), true);
-            Arc::make_mut(&mut active.terms).insert(term.to_owned(), definition);
+            Arc::make_mut(&mut active.terms).insert(term.to_owned(), Arc::new(definition));
             return Ok(());
         }
-        if let Some(previous) = previous
-            && previous.protected
-            && !scope.flags.override_protected
-        {
-            if !definition.same_except_protection(&previous) {
-                return Err(Halt::code(Code::ProtectedTermRedefinition, term));
+        let definition = match previous {
+            Some(previous) if previous.protected && !scope.flags.override_protected => {
+                if !definition.same_except_protection(&previous) {
+                    return Err(Halt::code(Code::ProtectedTermRedefinition, term));
+                }
+                previous
             }
-            definition = previous;
-        }
+            _ => Arc::new(definition),
+        };
         Arc::make_mut(&mut active.terms).insert(term.to_owned(), definition);
         scope.defined.insert(term.to_owned(), true);
         Ok(())
@@ -280,7 +280,7 @@ impl ContextProcessor<'_> {
             return Ok(false);
         }
         match self.expand_defining(active, scope, reverse, true)? {
-            Some(iri) if is_absolute(&iri) || is_blank(&iri) => definition.iri = Some(iri),
+            Some(iri) if is_absolute(&iri) || is_blank(&iri) => definition.iri = Some(iri.into()),
             _ => return Err(Halt::code(Code::InvalidIriMapping, term)),
         }
         if let Some(container) = map.get("@container") {
@@ -341,9 +341,9 @@ impl ContextProcessor<'_> {
                 {
                     definition.prefix = true;
                 }
-                definition.iri = Some(iri);
+                definition.iri = Some(iri.into());
             }
-            _ => definition.iri = Some(self.implicit_iri(active, scope, term)?),
+            _ => definition.iri = Some(self.implicit_iri(active, scope, term)?.into()),
         }
         Ok(true)
     }

@@ -9,14 +9,12 @@ use crate::json::{JsonEvent, JsonLexer, LexerLimits, Step};
 use crate::limit::{LimitReached, LimitedInput};
 
 /// Largest read requested from the source per lexer refill.
-const READ_SIZE: usize = 8 * 1024;
+const READ_SIZE: usize = 4 * 1024;
 
-/// Reads bytes only when the lexer needs them.
+/// Reads bytes only when the lexer needs them, straight into its window.
 pub(super) struct EventSource<R> {
     input: LimitedInput<R>,
     lexer: JsonLexer,
-    // bounded: one read buffer of READ_SIZE bytes.
-    buffer: Box<[u8]>,
 }
 
 impl<R: AsyncRead + Unpin> EventSource<R> {
@@ -24,7 +22,6 @@ impl<R: AsyncRead + Unpin> EventSource<R> {
         Self {
             input,
             lexer: JsonLexer::new(limits),
-            buffer: vec![0; READ_SIZE].into_boxed_slice(),
         }
     }
 
@@ -36,15 +33,12 @@ impl<R: AsyncRead + Unpin> EventSource<R> {
                 Step::End => return Ok(None),
                 Step::NeedInput => {}
             }
-            let count = self
-                .input
-                .read(&mut self.buffer)
-                .await
-                .map_err(read_error)?;
+            let room = self.lexer.room(READ_SIZE);
+            let count = self.input.read(room).await.map_err(read_error)?;
             if count == 0 {
                 self.lexer.finish();
             } else {
-                self.lexer.feed(&self.buffer[..count]);
+                self.lexer.filled(count);
             }
         }
     }
