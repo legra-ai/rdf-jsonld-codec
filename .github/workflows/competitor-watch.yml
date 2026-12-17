@@ -40,9 +40,12 @@ jobs:
           rustflags: -D warnings
       - name: Update competitors to their latest compatible releases
         run: |
+          # Everything moves to its latest compatible release, so a competitor
+          # that shares a name across major versions (json-ld) needs no spec.
+          cargo update || { printf 'cargo update failed\n' >&2; exit 1; }
           read -r -a crates <<< "$COMPETITORS" || true  # read returns 1 at end of input
-          cargo update "${crates[@]/#/--package=}" || { printf 'cargo update failed\n' >&2; exit 1; }
-          cargo tree --depth 1 --edges dev | grep -E "$(printf '%s|' "${crates[@]}" | sed 's/|$//')" || true  # listing only
+          pattern=$(printf '%s|' "${crates[@]}")
+          cargo tree --depth 1 --edges dev | grep -E " (${pattern%|}) v" || true  # listing only
       - name: Run the comparison benchmark
         run: |
           for run in $(seq 1 "$RUNS"); do
