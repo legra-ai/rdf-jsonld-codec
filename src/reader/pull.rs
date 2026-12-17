@@ -1,7 +1,5 @@
 //! The public Tokio pull reader.
 
-use std::sync::Arc;
-
 use rdf_structural_model::{GeneralizedQuad, Quad};
 use tokio::io::AsyncRead;
 
@@ -101,10 +99,10 @@ impl<R: AsyncRead + Unpin, L: DocumentLoader> JsonLdReader<R, L> {
                 options.scope.clone(),
                 options.limits.max_blank_nodes,
             )),
-            walker: RdfWalker::new(Arc::new(LiteralPolicy::new(
+            walker: RdfWalker::new(LiteralPolicy::new(
                 options.rdf_direction,
                 options.json_literals,
-            ))),
+            )),
             walking: false,
             pending,
             options,

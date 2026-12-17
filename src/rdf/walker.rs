@@ -3,7 +3,6 @@
 mod terms;
 
 use std::collections::VecDeque;
-use std::sync::Arc;
 
 use super::blank::BlankTableFull;
 use super::identities::Identities;
@@ -72,11 +71,11 @@ pub(crate) struct RdfWalker {
     // bounded: one task step queues at most four statements: a value and
     // the three of a compound literal.
     pub(super) ready: VecDeque<Statement>,
-    pub(super) policy: Arc<LiteralPolicy>,
+    pub(super) policy: LiteralPolicy,
 }
 
 impl RdfWalker {
-    pub(crate) fn new(policy: Arc<LiteralPolicy>) -> Self {
+    pub(crate) fn new(policy: LiteralPolicy) -> Self {
         Self {
             tasks: Vec::new(),
             frames: Vec::new(),

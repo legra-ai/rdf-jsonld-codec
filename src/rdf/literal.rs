@@ -21,6 +21,39 @@ pub(crate) struct LiteralPolicy {
     json: JsonLiteralForm,
     datatypes: Datatypes,
     pub(crate) vocabulary: Vocabulary,
+    recent: Recent,
+}
+
+/// The most recent language tag and datatype, which value objects of one
+/// property repeat; reusing them skips parsing.
+#[derive(Debug, Clone, Default)]
+struct Recent {
+    tag: Option<(String, LanguageTag)>,
+    datatype: Option<(String, Iri<String>)>,
+}
+
+impl Recent {
+    fn tag(&mut self, text: &str) -> Option<LanguageTag> {
+        if let Some((seen, tag)) = &self.tag
+            && seen == text
+        {
+            return Some(tag.clone());
+        }
+        let tag = LanguageTag::try_new(text.to_owned()).ok()?;
+        self.tag = Some((text.to_owned(), tag.clone()));
+        Some(tag)
+    }
+
+    fn datatype(&mut self, text: &str) -> Option<Iri<String>> {
+        if let Some((seen, iri)) = &self.datatype
+            && seen == text
+        {
+            return Some(iri.clone());
+        }
+        let iri = Iri::parse_owned(text.to_owned()).ok()?;
+        self.datatype = Some((text.to_owned(), iri.clone()));
+        Some(iri)
+    }
 }
 
 /// RDF vocabulary nodes used by list and compound literal conversion.
@@ -77,6 +110,26 @@ impl Datatypes {
     }
 }
 
+/// The datatype ToRDF assigns to a native value without `@type`.
+#[derive(Clone, Copy)]
+enum NativeType {
+    Boolean,
+    Double,
+    Integer,
+    String,
+}
+
+impl Datatypes {
+    fn of(&self, kind: NativeType) -> &Iri<String> {
+        match kind {
+            NativeType::Boolean => &self.boolean,
+            NativeType::Double => &self.double,
+            NativeType::Integer => &self.integer,
+            NativeType::String => &self.string,
+        }
+    }
+}
+
 /// The RDF shape of one value object.
 pub(crate) enum Converted {
     Literal(Literal),
@@ -97,10 +150,11 @@ impl LiteralPolicy {
             json,
             datatypes: Datatypes::new(),
             vocabulary: Vocabulary::new(),
+            recent: Recent::default(),
         }
     }
 
-    pub(crate) fn convert(&self, mut value: JsonObject) -> Converted {
+    pub(crate) fn convert(&mut self, mut value: JsonObject) -> Converted {
         let Some(raw) = value.remove("@value") else {
             return Converted::Skip;
         };
@@ -108,28 +162,28 @@ impl LiteralPolicy {
         if datatype == Some("@json") {
             let lexical = raw.canonical(MemberOrder::Utf8);
             let lexical = self.json.apply(&lexical).unwrap_or(lexical);
-            return typed(lexical, RDF_JSON);
+            return self.typed(lexical, RDF_JSON);
         }
         let language = value.get("@language").and_then(JsonValue::as_str);
         let (lexical, default_type) = match raw {
-            JsonValue::Boolean(flag) => (flag.to_string(), &self.datatypes.boolean),
+            JsonValue::Boolean(flag) => (flag.to_string(), NativeType::Boolean),
             JsonValue::Number(number)
                 if is_double(number) || datatype == Some(self.datatypes.double.as_str()) =>
             {
-                (canonical_double(number), &self.datatypes.double)
+                (canonical_double(number), NativeType::Double)
             }
-            JsonValue::Number(number) => (canonical_integer(number), &self.datatypes.integer),
-            JsonValue::String(text) => (text, &self.datatypes.string),
+            JsonValue::Number(number) => (canonical_integer(number), NativeType::Integer),
+            JsonValue::String(text) => (text, NativeType::String),
             _ => return Converted::Skip,
         };
         if let Some(datatype) = datatype {
-            return typed(lexical, datatype);
+            return self.typed(lexical, datatype);
         }
         if let Some(direction) = value.get("@direction").and_then(JsonValue::as_str) {
             match self.rdf_direction {
                 Some(RdfDirection::I18nDatatype) => {
                     let language = language.unwrap_or_default().to_ascii_lowercase();
-                    return typed(lexical, &format!("{I18N}{language}_{direction}"));
+                    return self.typed(lexical, &format!("{I18N}{language}_{direction}"));
                 }
                 Some(RdfDirection::CompoundLiteral) => {
                     return Converted::Compound {
@@ -142,24 +196,24 @@ impl LiteralPolicy {
             }
         }
         if let Some(language) = language {
-            return match LanguageTag::try_new(language.to_owned()) {
-                Ok(tag) => Converted::Literal(Literal::language_tagged(lexical, tag)),
-                Err(_) => Converted::Skip,
+            return match self.recent.tag(language) {
+                Some(tag) => Converted::Literal(Literal::language_tagged(lexical, tag)),
+                None => Converted::Skip,
             };
         }
-        match Literal::typed(lexical, default_type.clone()) {
+        match Literal::typed(lexical, self.datatypes.of(default_type).clone()) {
             Ok(literal) => Converted::Literal(literal),
             Err(_) => Converted::Skip,
         }
     }
-}
 
-fn typed(lexical: String, datatype: &str) -> Converted {
-    let Ok(datatype) = Iri::parse_owned(datatype.to_owned()) else {
-        return Converted::Skip;
-    };
-    match Literal::typed(lexical, datatype) {
-        Ok(literal) => Converted::Literal(literal),
-        Err(_) => Converted::Skip,
+    fn typed(&mut self, lexical: String, datatype: &str) -> Converted {
+        let Some(datatype) = self.recent.datatype(datatype) else {
+            return Converted::Skip;
+        };
+        match Literal::typed(lexical, datatype) {
+            Ok(literal) => Converted::Literal(literal),
+            Err(_) => Converted::Skip,
+        }
     }
 }
