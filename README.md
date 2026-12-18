@@ -112,24 +112,38 @@ Full W3C suite qualification, compaction, flattening, and additional RDF convers
 
 ## Performance
 
-`cargo bench --bench codec` compares the native reader and writer with
-oxjsonld 0.2.8, a comparison-only dev-dependency, on generated person records
-(11 quads each, 20,000 records). Both engines run on one Tokio current-thread
-runtime; each figure is the best of nine interleaved runs. Peak heap is
-measured above the input and decoded quads, with a counting allocator.
+`cargo bench --bench codec` compares the native reader and writer with the
+other Rust JSON-LD crates, all comparison-only dev-dependencies: oxjsonld
+0.2.8, json-ld 0.23.0 and sophia_jsonld 0.10.0. The input is generated
+person records (11 quads each, 20,000 records). Every engine runs on one
+Tokio current-thread runtime; each time is the best of nine runs. Peak heap
+is measured above the input and decoded quads, with a counting allocator.
 
-| Workload | Engine | Time | Quads/s | Peak heap | Allocations/quad |
-| --- | --- | ---: | ---: | ---: | ---: |
-| `@context` + `@graph`, streaming form, 5.3 MB | native | 120 ms | 1.83 M | 16.4 KiB | 7.9 |
-| | oxjsonld, streaming profile | 123 ms | 1.79 M | 18.1 KiB | 8.4 |
-| Array of nodes, each with its own `@context`, 9.3 MB | native | 147 ms | 1.50 M | 17.1 KiB | 9.1 |
-| | oxjsonld | 262 ms | 0.84 M | 27.9 KiB | 19.5 |
-| Writer, 220,000 quads | native | 12 ms | 18.4 M | 0.4 KiB | 0.0 |
-| | oxjsonld | 75 ms | 2.9 M | 1.2 KiB | 3.9 |
+| Workload | Engine | Time | Peak heap |
+| --- | --- | ---: | ---: |
+| `@context` + `@graph`, streaming form, 5.3 MB | native | 216 ms | 14.5 KiB |
+| | oxjsonld, streaming profile | 242 ms | 15.4 KiB |
+| | sophia_jsonld | 1,016 ms | 359 MiB |
+| | json-ld | 1,289 ms | 288 MiB |
+| Array of nodes, each with its own `@context`, 9.3 MB | native | 261 ms | 15.1 KiB |
+| | oxjsonld | 510 ms | 27.9 KiB |
+| | sophia_jsonld | 1,470 ms | 494 MiB |
+| | json-ld | 1,796 ms | 380 MiB |
+| Writer, 220,000 quads | native | 22 ms | 0.3 KiB |
+| | oxjsonld | 164 ms | 1.0 KiB |
+| | sophia_jsonld | 602 ms | 255 MiB |
 
-Measured on an Apple Silicon laptop. Without its streaming profile, oxjsonld
-buffers the whole `@graph` document (188 MB peak heap for the first workload);
-the native reader streams `@graph` members in the streaming input form.
+Times are the medians of three competitor-watch runs on a hosted
+`ubuntu-latest` runner; KiB peaks come from the same counting allocator on
+an Apple Silicon laptop. json-ld 0.23.0 has no writer row: converting even a single quad to an
+expanded document through its `DeserializeLinkedData` implementation does
+not terminate. Other JSON-LD crates on crates.io were surveyed and left out:
+the rdf.rs `rdf-reader-jsonld` and `rdf-writer-jsonld` wrap oxjsonld and
+sophia_jsonld, and `affinidi-rdf-encoding` implements a Verifiable
+Credential subset that reads no top-level `@graph`. The weekly
+[competitor watch](.github/workflows/competitor-watch.yml) reruns the
+comparison with each competitor's latest release and opens an issue when
+one wins.
 
 ## Standards and conformance targets
 
