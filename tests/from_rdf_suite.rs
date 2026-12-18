@@ -9,32 +9,37 @@ use std::path::Path;
 
 use iri_rfc3987::Iri;
 use rdf_jsonld_codec::{
-    EncodeError, JsonLdReader, JsonLdWriter, RdfDirection, ReadOptions, WriteOptions,
+    EncodeError, IndexedWriteError, JsonLdReader, JsonLdWriter, RdfDirection, ReadOptions,
+    WriteOptions,
 };
+use rdf_structural_model::DatasetItem;
 use serde_json::Value;
 
 mod common;
 
-use common::Dataset;
+use common::{Dataset, indexed::budget};
 
 const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/w3c");
 const SCOPE: &str = "urn:w3c:fromrdf";
 
-/// Cases whose expected document reads back as a different dataset, with
-/// the reason. See `tests/w3c/SOURCE.md`.
-const EXCEPTIONS: &[(&str, &str)] = &[
-    (
-        "#t0016",
-        "list folding drops rdf:type rdf:List; the streaming writer cannot \
+/// The writer under qualification.
+#[derive(Debug, Clone, Copy)]
+enum Mode {
+    /// `JsonLdWriter::write_quad`, one quad at a time.
+    Streaming,
+    /// `JsonLdWriter::write_indexed_dataset` over an exact index, folding
+    /// `rdf:type rdf:List` statements on list cells.
+    IndexedFold,
+}
+
+/// Cases whose expected document reads back as a different dataset from the
+/// streaming writer's output, with the reason. See `tests/w3c/SOURCE.md`.
+const STREAMING_EXCEPTIONS: &[(&str, &str)] = &[(
+    "#t0016",
+    "list folding drops rdf:type rdf:List; the streaming writer cannot \
          prove a cell folds before later quads arrive, so it keeps the cell \
          and its type statement (tests/w3c/SOURCE.md)",
-    ),
-    (
-        "#t0027",
-        "the fixture maps xsd:boolean \"0\" and \"1\" to native booleans; \
-         JSON-LD 1.1 API 8.5.2.2.4.2 keeps those lexical forms typed",
-    ),
-];
+)];
 
 fn iri(text: &str) -> Iri<String> {
     Iri::parse_owned(text.to_owned()).unwrap()
@@ -89,12 +94,35 @@ impl Case {
         }
     }
 
-    async fn write(&self, input: &[u8]) -> Result<Vec<u8>, EncodeError> {
+    async fn write(&self, input: &[u8], mode: Mode) -> Result<Vec<u8>, EncodeError> {
         let mut writer = JsonLdWriter::new(Vec::new(), self.write_options());
-        for quad in common::nquads(input, SCOPE) {
-            writer.write_quad(&quad).await?;
+        let quads = common::nquads(input, SCOPE);
+        match mode {
+            Mode::Streaming => {
+                for quad in quads {
+                    writer.write_quad(&quad).await?;
+                }
+                writer.finish().await
+            }
+            Mode::IndexedFold => {
+                let mut items = Vec::new();
+                for quad in quads {
+                    let item = DatasetItem::Quad(quad);
+                    if !items.contains(&item) {
+                        items.push(item);
+                    }
+                }
+                let dataset = common::indexed::Dataset(items);
+                match writer
+                    .write_indexed_dataset(&dataset, budget(1 << 20).fold_list_cell_types())
+                    .await
+                {
+                    Ok(bytes) => Ok(bytes),
+                    Err(IndexedWriteError::Output(error)) => Err(error),
+                    Err(error) => panic!("indexed write failed: {error}"),
+                }
+            }
         }
-        writer.finish().await
     }
 
     async fn read(&self, document: &[u8]) -> Dataset {
@@ -109,23 +137,22 @@ impl Case {
     }
 }
 
-#[tokio::test]
-async fn qualifies_every_pinned_case_as_dataset_equivalence() {
+/// The failing case ids of one qualification run over all 54 cases.
+async fn failures(mode: Mode) -> Vec<String> {
     let manifest: Value =
         serde_json::from_str(include_str!("w3c/fromRdf-manifest.jsonld")).unwrap();
     let entries = manifest["sequence"].as_array().unwrap();
     assert_eq!(entries.len(), 54);
-    let mut passed = 0;
     let mut failures = Vec::new();
     for entry in entries {
         let id = entry["@id"].as_str().unwrap();
         let case = Case::new(entry);
-        let written = case.write(&fixture(entry["input"].as_str().unwrap())).await;
+        let written = case
+            .write(&fixture(entry["input"].as_str().unwrap()), mode)
+            .await;
         if let Some(code) = entry.get("expectErrorCode") {
             assert_eq!(code, "invalid JSON literal", "{id}");
-            if matches!(written, Err(EncodeError::InvalidJsonLiteral(_))) {
-                passed += 1;
-            } else {
+            if !matches!(written, Err(EncodeError::InvalidJsonLiteral(_))) {
                 failures.push(id.to_owned());
             }
             continue;
@@ -133,19 +160,29 @@ async fn qualifies_every_pinned_case_as_dataset_equivalence() {
         let written = written.unwrap_or_else(|error| panic!("{id}: {error}"));
         let actual = case.read(&written).await;
         let expected = case.read(&fixture(entry["expect"].as_str().unwrap())).await;
-        if actual.isomorphic(&expected) {
-            passed += 1;
-        } else {
+        if !actual.isomorphic(&expected) {
             if std::env::var_os("FROMRDF_TRACE").is_some() {
                 eprintln!(
-                    "{id}\n--- written\n{}\n--- actual\n{actual:#?}\n--- expected\n{expected:#?}",
+                    "{id} ({mode:?})\n--- written\n{}\n--- actual\n{actual:#?}\n--- expected\n{expected:#?}",
                     String::from_utf8_lossy(&written)
                 );
             }
             failures.push(id.to_owned());
         }
     }
-    let exceptions: Vec<String> = EXCEPTIONS.iter().map(|(id, _)| (*id).to_owned()).collect();
-    assert_eq!(failures, exceptions);
-    assert_eq!(passed, 54 - EXCEPTIONS.len());
+    failures
+}
+
+#[tokio::test]
+async fn qualifies_every_pinned_case_as_dataset_equivalence() {
+    let exceptions: Vec<String> = STREAMING_EXCEPTIONS
+        .iter()
+        .map(|(id, _)| (*id).to_owned())
+        .collect();
+    assert_eq!(failures(Mode::Streaming).await, exceptions);
+}
+
+#[tokio::test]
+async fn indexed_list_type_folding_qualifies_every_pinned_case() {
+    assert_eq!(failures(Mode::IndexedFold).await, Vec::<String>::new());
 }

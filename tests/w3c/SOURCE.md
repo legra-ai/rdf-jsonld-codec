@@ -74,31 +74,36 @@ negative cases must fail with `EncodeError::InvalidJsonLiteral`.
 
 | Cases | Pass | Exception |
 | --- | ---: | ---: |
-| All 54 | 52 | 2 |
+| All 54, streaming `write_quad` | 53 | 1 |
+| All 54, indexed writer folding list cell types | 54 | 0 |
 
 The writer streams. It does not build a node map, so the output shape differs
 from the W3C output: nodes are not merged, duplicates are not removed, and
 lists stay as `rdf:first`/`rdf:rest` cells. This check therefore covers what
-the output means, not how it is shaped. Two cases fail by design:
+the output means, not how it is shaped. One case fails by design:
 
 - `t0016`: list folding drops `rdf:type rdf:List` from list cells. The
   streaming writer keeps the cells as nodes, so it also keeps those type
   statements and the datasets differ by exactly those statements.
 
-  This cannot be fixed in the streaming writer. Folding a cell, and so
-  dropping its type statement, is correct only when the cell is a blank
-  node that is the object of exactly one statement in its graph and has
-  exactly one `rdf:first`, one `rdf:rest`, and no other properties
-  (FromRDF step 6.4.3). Each of those conditions can be broken by a quad
-  that arrives after the cell's own statements, in any order. A writer that
-  emits each quad as it arrives, in bounded memory, must decide before it
-  has seen those quads: dropping the type statement of a cell that a later
-  quad disqualifies loses an asserted statement, and holding every
-  candidate cell until the end of input is unbounded buffering. The
-  indexed writer can prove the conditions, but it keeps the type statement
-  too, because dropping it changes the dataset; see
-  `docs/indexed-from-rdf.md`.
-- `t0027`: described below.
+  The per-quad writer cannot drop them. Folding a cell, and so dropping
+  its type statement, is correct only when the cell is a blank node that
+  is the object of exactly one statement in its graph, has exactly one
+  `rdf:first` and one `rdf:rest`, and has no other property than
+  `rdf:type rdf:List` (FromRDF step 6.4.3). A quad that arrives after the
+  cell's own statements, in any order, can break each condition. A writer
+  that emits each quad as it arrives must decide before it has seen those
+  quads, and holding every candidate cell until the end of input is
+  unbounded buffering.
+
+  A bounded, spill-capable writer does pass it. The conditions are exact
+  subject, object and graph-name probes, which `write_indexed_dataset`
+  pulls from a caller-owned `IndexedDataset` through bounded cursors. A
+  backend can serve them from spill storage, for example external runs
+  sorted by subject, by object and by graph name. With
+  `IndexedWriteOptions::fold_list_cell_types` the indexed writer folds
+  typed cells and drops their type statements, and all 54 cases pass. The
+  default keeps the statements because dropping them changes the dataset.
 
 Run it with `cargo test --locked --test from_rdf_suite`.
 
@@ -117,17 +122,17 @@ deduplication, blank-node projection, or full FromRDF output shape.
 
 | Projection cases | Matches | Expected rejection | Fixture mismatch |
 | --- | ---: | ---: | ---: |
-| Default/native types and language/datatype distinction | 5 | 0 | 1 |
+| Default/native types and language/datatype distinction | 6 | 0 | 0 |
 | Named graphs, type projection, IRI references and empty lists | 5 | 0 | 0 |
 | i18n datatypes with and without direction projection | 4 | 0 | 0 |
 | RDF JSON literals | 9 | 2 | 0 |
 
-In `t0027`, the fixture expects native `false` and `true` for the two
-`xsd:boolean` lexical forms `0` and `1`. The writer retains the typed
-lexical strings as required by the
-[JSON-LD 1.1 RDF to Object Conversion algorithm](https://www.w3.org/TR/json-ld11-api/#rdf-to-object-conversion).
-The test asserts exactly those two value differences. All other
-`t0027` projections match.
+`t0027` expects native `true` and `false` for the `xsd:boolean` lexical
+forms `1` and `0`. The current JSON-LD API editor's draft requires this in
+RDF to Object Conversion step 2.4.2, after
+[w3c/json-ld-api#656](https://github.com/w3c/json-ld-api/issues/656)
+(commit `98d5f01fe5`). The 2020 JSON-LD 1.1 Recommendation keeps those forms
+typed; the writer follows the draft and the fixture.
 
 Run the locked check with `cargo test --locked --test from_rdf`. The ToRDF
 baseline remains independent.

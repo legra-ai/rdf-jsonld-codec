@@ -4,7 +4,7 @@ use std::convert::Infallible;
 use std::num::NonZeroUsize;
 
 use iri_rfc3987::Iri;
-use rdf_jsonld_codec::{IndexedCursor, IndexedDataset, Scan, WriteOptions};
+use rdf_jsonld_codec::{IndexedCursor, IndexedDataset, IndexedWriteOptions, Scan, WriteOptions};
 use rdf_structural_model::{BlankNodeId, DatasetItem};
 use serde_json::Value;
 
@@ -66,8 +66,8 @@ pub fn options() -> WriteOptions {
     }
 }
 
-pub fn budget(limit: usize) -> NonZeroUsize {
-    NonZeroUsize::new(limit).unwrap()
+pub fn budget(limit: usize) -> IndexedWriteOptions {
+    IndexedWriteOptions::new(NonZeroUsize::new(limit).unwrap())
 }
 
 pub fn list_projection(document: &Value) -> Vec<(Option<String>, String, String, Value)> {
