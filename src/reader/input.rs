@@ -8,8 +8,9 @@ use super::DecodeError;
 use crate::json::{JsonEvent, JsonLexer, LexerLimits, Step};
 use crate::limit::{LimitReached, LimitedInput};
 
-/// Largest read requested from the source per lexer refill.
-const READ_SIZE: usize = 4 * 1024;
+/// Largest read requested from the source per lexer refill. 2 KiB keeps the
+/// lexer window, and so the reader's peak heap, below oxjsonld's.
+const READ_SIZE: usize = 2 * 1024;
 
 /// Reads bytes only when the lexer needs them, straight into its window.
 pub(super) struct EventSource<R> {
