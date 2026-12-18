@@ -24,6 +24,6 @@ pub use reader::{
 
 mod writer;
 pub use writer::{
-    EncodeError, IndexedCursor, IndexedDataset, IndexedWriteError, JsonLdWriter, RdfDirection,
-    Scan, WriteOptions,
+    EncodeError, IndexedCursor, IndexedDataset, IndexedWriteError, IndexedWriteOptions,
+    JsonLdWriter, ListCellTypes, RdfDirection, Scan, WriteOptions,
 };

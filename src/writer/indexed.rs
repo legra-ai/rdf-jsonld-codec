@@ -1,6 +1,6 @@
 //! Indexed, bounded recognition of a graph-preserving subset of RDF lists.
 
-use std::{error::Error, future::Future, num::NonZeroUsize};
+use std::{error::Error, future::Future};
 
 use rdf_structural_model::{BlankNodeId, DatasetItem, GraphName, Quad, Subject, Term};
 use tokio::io::AsyncWrite;
@@ -8,8 +8,10 @@ use tokio::io::AsyncWrite;
 use super::{EncodeError, JsonLdWriter, RDF_FIRST, RDF_NIL, RDF_REST, Record, WriteOptions};
 
 mod index;
+mod options;
 
 use index::{Index, anchor_head};
+pub use options::{IndexedWriteOptions, ListCellTypes};
 
 const MAX_LIST_DEPTH: usize = 32;
 
@@ -109,6 +111,8 @@ impl<W: AsyncWrite + Unpin> JsonLdWriter<W> {
     /// A blank graph name cannot be eliminated.
     /// The writer uses a single bounded output item and no dataset-sized map.
     /// The global budget counts cursor opens and reads, including EOF.
+    /// [`ListCellTypes::Fold`] also folds cells typed `rdf:List` and drops
+    /// those type statements, as the W3C FromRDF algorithm does.
     ///
     /// Soundness requires the immutable snapshot contract on [`IndexedDataset`].
     /// This is a conservative projection. Other quads are serialized normally.
@@ -116,7 +120,7 @@ impl<W: AsyncWrite + Unpin> JsonLdWriter<W> {
     pub async fn write_indexed_dataset<S: IndexedDataset>(
         mut self,
         snapshot: &S,
-        max_probe_steps: NonZeroUsize,
+        options: IndexedWriteOptions,
     ) -> Result<W, IndexedWriteError<S::Error>> {
         self.ensure_ready()?;
         if self.started {
@@ -125,7 +129,8 @@ impl<W: AsyncWrite + Unpin> JsonLdWriter<W> {
         let mut index = Index {
             snapshot,
             steps: 0,
-            limit: max_probe_steps.get(),
+            limit: options.max_probe_steps.get(),
+            cell_types: options.list_cell_types,
         };
         let mut rows = index.open(Scan::All).await?;
         while let Some(row) = index.next(&mut rows, &Scan::All).await? {
@@ -138,7 +143,8 @@ impl<W: AsyncWrite + Unpin> JsonLdWriter<W> {
             // fold the suffix. If that edge is omitted too, its enclosing
             // proven list represents the same suffix.
             if let Subject::BlankNode(id) = triple.subject()
-                && matches!(triple.predicate().as_str(), RDF_FIRST | RDF_REST)
+                && (matches!(triple.predicate().as_str(), RDF_FIRST | RDF_REST)
+                    || index.folds_cell_type(triple))
                 && let Some(anchor) = index.only_incoming(id).await?
                 && anchor.graph() == quad.graph()
                 && let Some(root) = anchor_head(&anchor)

@@ -10,10 +10,13 @@ use crate::json::JsonSyntaxError;
 mod indexed;
 mod record;
 
-pub use indexed::{IndexedCursor, IndexedDataset, IndexedWriteError, Scan};
+pub use indexed::{
+    IndexedCursor, IndexedDataset, IndexedWriteError, IndexedWriteOptions, ListCellTypes, Scan,
+};
 use record::Record;
 
 const RDF_FIRST: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#first";
+const RDF_LIST: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#List";
 const RDF_NIL: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#nil";
 const RDF_REST: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#rest";
 const RDF_TYPE: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type";

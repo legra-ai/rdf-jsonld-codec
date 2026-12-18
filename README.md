@@ -62,8 +62,8 @@ predicate. An `rdf:nil` object in a property value is written as an empty
 `@list`. The writer retains `rdf:rest` links as IRI references so RDF list
 chains can stream without a node map. Leave `use_native_types` false to keep
 typed lexical strings.
-Enabling it emits canonical XSD booleans and finite XSD integer and double
-values as native JSON. Numeric lexical interpretation and the encoded
+Enabling it emits XSD booleans (`true`, `false`, `1` and `0`) and finite
+XSD integer and double values as native JSON. Numeric lexical interpretation and the encoded
 item both use the item byte budget. Invalid lexical forms, nonfinite values,
 and other datatypes retain typed strings. Converting to native numbers can
 round large integers and lose the original lexical form or datatype.
@@ -90,16 +90,19 @@ graph. The writer checks incoming uses across the whole
 dataset and retains blank nodes that also name graphs. It uses pull cursors
 and a bounded output item, so the caller can serve indexes from spill storage.
 Ordinary `write_quad` continues to stream raw collection statements.
+By default a cell typed `rdf:List` stays explicit. `IndexedWriteOptions::fold_list_cell_types`
+opts in to the W3C FromRDF behaviour, which folds such a cell and drops its
+type statements.
 See the [indexed projection contract](docs/indexed-from-rdf.md).
 
 The [pinned W3C FromRDF suite](tests/w3c/SOURCE.md#fromrdf) runs all 54
-cases as dataset equivalence: 52 pass, and `t0016` and `t0027` differ by
-design. The streaming writer keeps `rdf:type rdf:List` on list cells, and it
-keeps `xsd:boolean` `0` and `1` typed as the algorithm requires. A separate
-output-shape projection check covers 26 cases. Twenty-three projections match, two invalid JSON inputs
-return the expected error, and one fixture differs on native conversion of
-XSD Boolean `0` and `1`. The check preserves graph membership and compares
-properties independently of how the writer groups expanded nodes.
+cases as dataset equivalence. The streaming writer passes 53. It keeps
+`rdf:type rdf:List` on list cells, so `t0016` differs by those statements.
+The indexed writer with `IndexedWriteOptions::fold_list_cell_types` passes
+all 54. A separate output-shape projection check covers 26 cases: 24
+projections match and two invalid JSON inputs return the expected error. The
+check preserves graph membership and compares properties independently of
+how the writer groups expanded nodes.
 
 The [pinned W3C ToRDF qualification](tests/w3c/SOURCE.md) runs all 468 cases
 through the public reader with an offline context fixture loader, every

@@ -48,8 +48,13 @@ the sink. Earlier accepted items can already be in the sink. The writer
 awaits the sink before pulling the next outer item.
 
 The [FromRDF algorithm](https://www.w3.org/TR/json-ld11-api/#serialize-rdf-as-json-ld-algorithm)
-also permits an explicit `rdf:type rdf:List` statement on a list cell. This
-projection keeps those statements and their subjects in explicit RDF form.
+also permits an explicit `rdf:type rdf:List` statement on a list cell. By
+default this projection keeps those statements and their subjects in explicit
+RDF form. `IndexedWriteOptions::fold_list_cell_types` selects
+`ListCellTypes::Fold`: a cell whose only statements besides its first and
+rest edges are `rdf:type rdf:List` in the anchor graph is proven like any
+other cell, and those type statements are suppressed with it. Reading the
+output back then yields the list without them, as in W3C FromRDF `t0016`.
 Full FromRDF output also requires typed cell conversion and whole-dataset
 node grouping. Replacing repeated indexed proofs with amortized work
 would also require caller-owned indexed state for completed folds and

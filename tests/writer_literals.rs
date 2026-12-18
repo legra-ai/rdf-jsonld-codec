@@ -28,6 +28,8 @@ async fn native_type_mode_serializes_the_w3c_boolean_and_number_cases() {
     for (lexical, datatype) in [
         ("true", XSD_BOOLEAN),
         ("false", XSD_BOOLEAN),
+        ("1", XSD_BOOLEAN),
+        ("0", XSD_BOOLEAN),
         ("1", XSD_INTEGER),
         ("1.1", XSD_DECIMAL),
         ("1.1E-1", XSD_DOUBLE),
@@ -52,6 +54,8 @@ async fn native_type_mode_serializes_the_w3c_boolean_and_number_cases() {
         [
             &serde_json::json!({"@value":true}),
             &serde_json::json!({"@value":false}),
+            &serde_json::json!({"@value":true}),
+            &serde_json::json!({"@value":false}),
             &serde_json::json!({"@value":1}),
             &serde_json::json!({"@value":"1.1","@type":XSD_DECIMAL}),
             &serde_json::json!({"@value":0.11}),
@@ -67,7 +71,8 @@ async fn typed_output_preserves_non_native_and_invalid_lexical_forms() {
     configuration.use_native_types = true;
     let mut writer = JsonLdWriter::new(Vec::new(), configuration);
     let inputs = [
-        ("1", XSD_BOOLEAN),
+        ("True", XSD_BOOLEAN),
+        ("01", XSD_BOOLEAN),
         (" 1 ", XSD_INTEGER),
         ("1e2", XSD_INTEGER),
         ("NaN", XSD_DOUBLE),

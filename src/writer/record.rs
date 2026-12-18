@@ -201,7 +201,12 @@ impl Record {
     ) -> Result<bool, EncodeError> {
         let mut number = ryu_js::Buffer::new();
         let value = match datatype {
-            XSD_BOOLEAN if matches!(lexical, "true" | "false") => lexical,
+            // JSON-LD API §8.5.2 step 2.4.2 (w3c/json-ld-api#656).
+            XSD_BOOLEAN => match lexical {
+                "true" | "1" => "true",
+                "false" | "0" => "false",
+                _ => return Ok(false),
+            },
             XSD_INTEGER | XSD_DOUBLE => {
                 // Keep the lexical validator's temporary allocation bounded
                 // even if the resulting JSON number has a small spelling.

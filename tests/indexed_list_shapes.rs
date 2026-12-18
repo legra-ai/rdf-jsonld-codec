@@ -178,6 +178,38 @@ async fn an_explicit_rdf_list_type_remains_an_asserted_statement() {
     assert_dataset_equivalent(input, &bytes).await;
 }
 
+#[tokio::test]
+async fn folding_list_cell_types_matches_the_w3c_t0016_output() {
+    let input = include_bytes!("w3c/fromRdf/0016-in.nq");
+    let dataset = Dataset::parse(input);
+    let bytes = JsonLdWriter::new(Vec::new(), options())
+        .write_indexed_dataset(&dataset, budget(10_000).fold_list_cell_types())
+        .await
+        .unwrap();
+    let written: Value = serde_json::from_slice(&bytes).unwrap();
+    let expected: Value =
+        serde_json::from_slice(include_bytes!("w3c/fromRdf/0016-out.jsonld")).unwrap();
+    assert_eq!(written, expected);
+}
+
+#[tokio::test]
+async fn folding_list_cell_types_keeps_a_cell_with_another_type() {
+    let rdf = "http://www.w3.org/1999/02/22-rdf-syntax-ns#";
+    let input = format!(
+        "<urn:s> <urn:p> _:b0 .\n\
+         _:b0 <{rdf}type> <{rdf}List> .\n\
+         _:b0 <{rdf}type> <urn:Other> .\n\
+         _:b0 <{rdf}first> \"A\" .\n\
+         _:b0 <{rdf}rest> <{rdf}nil> .\n"
+    );
+    let dataset = Dataset::parse(input.as_bytes());
+    let bytes = JsonLdWriter::new(Vec::new(), options())
+        .write_indexed_dataset(&dataset, budget(10_000).fold_list_cell_types())
+        .await
+        .unwrap();
+    assert_dataset_equivalent(input.as_bytes(), &bytes).await;
+}
+
 fn nesting_input(depth: usize) -> String {
     use std::fmt::Write as _;
     let rdf = "http://www.w3.org/1999/02/22-rdf-syntax-ns#";

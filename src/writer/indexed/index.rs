@@ -1,9 +1,9 @@
 //! Bounded probes of an indexed dataset: list cells and their uses.
 
-use rdf_structural_model::{BlankNodeId, DatasetItem, GraphName, Quad, Subject, Term};
+use rdf_structural_model::{BlankNodeId, DatasetItem, GraphName, Quad, Subject, Term, Triple};
 
-use super::{IndexedCursor, IndexedDataset, IndexedWriteError, Scan};
-use crate::writer::{EncodeError, RDF_FIRST, RDF_NIL, RDF_REST, RDF_TYPE};
+use super::{IndexedCursor, IndexedDataset, IndexedWriteError, ListCellTypes, Scan};
+use crate::writer::{EncodeError, RDF_FIRST, RDF_LIST, RDF_NIL, RDF_REST, RDF_TYPE};
 
 pub(super) fn anchor_head(quad: &Quad) -> Option<&BlankNodeId> {
     let triple = quad.triple();
@@ -28,9 +28,18 @@ pub(super) struct Index<'a, S> {
     pub(super) snapshot: &'a S,
     pub(super) steps: usize,
     pub(super) limit: usize,
+    pub(super) cell_types: ListCellTypes,
 }
 
 impl<'a, S: IndexedDataset> Index<'a, S> {
+    /// Whether `triple` is an `rdf:type rdf:List` statement that a proven
+    /// cell absorbs in this serialization.
+    pub(super) fn folds_cell_type(&self, triple: &Triple) -> bool {
+        self.cell_types == ListCellTypes::Fold
+            && triple.predicate().as_str() == RDF_TYPE
+            && matches!(triple.object(), Term::Iri(iri) if iri.as_str() == RDF_LIST)
+    }
+
     pub(super) fn charge(&mut self) -> Result<(), IndexedWriteError<S::Error>> {
         if self.steps == self.limit {
             return Err(IndexedWriteError::ProbeLimit { limit: self.limit });
@@ -95,6 +104,7 @@ impl<'a, S: IndexedDataset> Index<'a, S> {
             match quad.triple().predicate().as_str() {
                 RDF_FIRST if first.is_none() => first = Some(quad),
                 RDF_REST if rest.is_none() => rest = Some(quad),
+                _ if self.folds_cell_type(quad.triple()) => {}
                 _ => return Ok(None),
             }
         }
