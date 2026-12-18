@@ -23,7 +23,7 @@ concurrency:
 
 env:
   BENCH: codec
-  COMPETITORS: oxjsonld json-ld sophia_jsonld
+  COMPETITORS: oxjsonld json-ld sophia_jsonld oxixml-jsonld jsonld
   METRIC: ${{ inputs.metric || 'both' }}
   RUNS: '3'
 

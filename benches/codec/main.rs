@@ -1,6 +1,7 @@
 //! Throughput and peak heap of the asynchronous reader (toRdf) and writer
-//! (fromRdf) against the Rust JSON-LD crates: oxjsonld, json-ld and
-//! sophia_jsonld. The competitors are comparison-only dev-dependencies.
+//! (fromRdf) against the Rust JSON-LD crates: oxjsonld, json-ld, sophia_jsonld,
+//! oxixml-jsonld and jsonld (the json-ld fork; toRdf only). The competitors
+//! are comparison-only dev-dependencies.
 //!
 //! Run with `cargo bench --bench codec`. `BENCH_NODES` sets the corpus size;
 //! without `--bench`, as under `cargo test`, a small corpus runs as a smoke

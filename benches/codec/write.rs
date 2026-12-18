@@ -19,12 +19,13 @@ type SophiaQuad = Spog<SimpleTerm<'static>>;
 pub struct Quads {
     native: Vec<Quad>,
     oxjsonld: Vec<oxrdf::Quad>,
+    oxixml: Vec<oxixml_model::Quad>,
     sophia: Vec<SophiaQuad>,
 }
 
 impl Quads {
     pub fn decode(runtime: &Runtime, workload: &Workload) -> Self {
-        let (native, oxjsonld) = runtime.block_on(async {
+        let (native, oxjsonld, oxixml) = runtime.block_on(async {
             let mut options = ReadOptions::new(scope());
             options.form = workload.form;
             let mut reader = JsonLdReader::new(workload.bytes.as_slice(), options).unwrap();
@@ -38,7 +39,13 @@ impl Quads {
             while let Some(quad) = parser.next().await {
                 oxjsonld.push(quad.unwrap());
             }
-            (native, oxjsonld)
+            let mut parser = oxixml_jsonld::JsonLdParser::new()
+                .for_tokio_async_reader(workload.bytes.as_slice());
+            let mut oxixml = Vec::new();
+            while let Some(quad) = parser.next().await {
+                oxixml.push(quad.unwrap());
+            }
+            (native, oxjsonld, oxixml)
         });
         let mut sophia = Vec::new();
         runtime
@@ -61,9 +68,15 @@ impl Quads {
             sophia.len(),
             "decoders disagree on quad count"
         );
+        assert_eq!(
+            native.len(),
+            oxixml.len(),
+            "decoders disagree on quad count"
+        );
         Self {
             native,
             oxjsonld,
+            oxixml,
             sophia,
         }
     }
@@ -95,6 +108,18 @@ impl Quads {
         runtime.block_on(async {
             let mut serializer = oxjsonld::JsonLdSerializer::new().for_tokio_async_writer(sink);
             for quad in &self.oxjsonld {
+                serializer.serialize_quad(quad).await.unwrap();
+            }
+            serializer.finish().await.unwrap()
+        })
+    }
+
+    /// oxixml-jsonld's tokio serializer into `sink`.
+    pub fn oxixml<W: AsyncWrite + Unpin>(&self, runtime: &Runtime, sink: W) -> W {
+        runtime.block_on(async {
+            let mut serializer =
+                oxixml_jsonld::JsonLdSerializer::new().for_tokio_async_writer(sink);
+            for quad in &self.oxixml {
                 serializer.serialize_quad(quad).await.unwrap();
             }
             serializer.finish().await.unwrap()

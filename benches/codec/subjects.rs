@@ -12,19 +12,29 @@ pub enum Subject {
     OxjsonldRead,
     JsonLdRead,
     SophiaRead,
+    OxixmlRead,
+    JsonldRead,
     NativeWrite,
     OxjsonldWrite,
     SophiaWrite,
+    OxixmlWrite,
 }
 
 impl Subject {
-    pub const READERS: [Self; 4] = [
+    pub const READERS: [Self; 6] = [
         Self::NativeRead,
         Self::OxjsonldRead,
         Self::JsonLdRead,
         Self::SophiaRead,
+        Self::OxixmlRead,
+        Self::JsonldRead,
     ];
-    pub const WRITERS: [Self; 3] = [Self::NativeWrite, Self::OxjsonldWrite, Self::SophiaWrite];
+    pub const WRITERS: [Self; 4] = [
+        Self::NativeWrite,
+        Self::OxjsonldWrite,
+        Self::SophiaWrite,
+        Self::OxixmlWrite,
+    ];
 
     /// The subject chosen through `BENCH_SUBJECT`: its index in readers, then writers.
     pub fn from_env() -> Option<Self> {
@@ -42,6 +52,8 @@ impl Subject {
             Self::OxjsonldRead | Self::OxjsonldWrite => "oxjsonld",
             Self::JsonLdRead => "json-ld",
             Self::SophiaRead | Self::SophiaWrite => "sophia_jsonld",
+            Self::OxixmlRead | Self::OxixmlWrite => "oxixml-jsonld",
+            Self::JsonldRead => "jsonld",
         }
     }
 
@@ -59,6 +71,8 @@ impl Subject {
             Self::OxjsonldRead => read::oxjsonld(runtime, workload),
             Self::JsonLdRead => read::json_ld(workload),
             Self::SophiaRead => read::sophia(runtime, workload),
+            Self::OxixmlRead => read::oxixml(runtime, workload),
+            Self::JsonldRead => read::jsonld(runtime, workload),
             _ => unreachable!("not a reader"),
         }
     }
@@ -68,6 +82,7 @@ impl Subject {
         match self {
             Self::NativeWrite => quads.native(runtime, Counter::default()).bytes,
             Self::OxjsonldWrite => quads.oxjsonld(runtime, Counter::default()).bytes,
+            Self::OxixmlWrite => quads.oxixml(runtime, Counter::default()).bytes,
             Self::SophiaWrite => {
                 let mut sink = Counter::default();
                 quads.sophia(&mut sink);
@@ -83,6 +98,7 @@ impl Subject {
         let bytes = match self {
             Self::NativeWrite => quads.native(runtime, Vec::new()),
             Self::OxjsonldWrite => quads.oxjsonld(runtime, Vec::new()),
+            Self::OxixmlWrite => quads.oxixml(runtime, Vec::new()),
             Self::SophiaWrite => {
                 let mut sink = Vec::new();
                 quads.sophia(&mut sink);
