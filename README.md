@@ -121,20 +121,21 @@ is measured above the input and decoded quads, with a counting allocator.
 
 | Workload | Engine | Time | Peak heap |
 | --- | --- | ---: | ---: |
-| `@context` + `@graph`, streaming form, 5.3 MB | native | 119 ms | 14.5 KiB |
-| | oxjsonld, streaming profile | 130 ms | 15.4 KiB |
-| | sophia_jsonld | 501 ms | 359 MiB |
-| | json-ld | 721 ms | 288 MiB |
-| Array of nodes, each with its own `@context`, 9.3 MB | native | 143 ms | 15.1 KiB |
-| | oxjsonld | 272 ms | 27.9 KiB |
-| | sophia_jsonld | 2,236 ms | 493 MiB |
-| | json-ld | 2,684 ms | 380 MiB |
-| Writer, 220,000 quads | native | 12 ms | 0.3 KiB |
-| | oxjsonld | 106 ms | 1.0 KiB |
-| | sophia_jsonld | 660 ms | 253 MiB |
+| `@context` + `@graph`, streaming form, 5.3 MB | native | 216 ms | 14.5 KiB |
+| | oxjsonld, streaming profile | 242 ms | 15.4 KiB |
+| | sophia_jsonld | 1,016 ms | 359 MiB |
+| | json-ld | 1,289 ms | 288 MiB |
+| Array of nodes, each with its own `@context`, 9.3 MB | native | 261 ms | 15.1 KiB |
+| | oxjsonld | 510 ms | 27.9 KiB |
+| | sophia_jsonld | 1,470 ms | 494 MiB |
+| | json-ld | 1,796 ms | 380 MiB |
+| Writer, 220,000 quads | native | 22 ms | 0.3 KiB |
+| | oxjsonld | 164 ms | 1.0 KiB |
+| | sophia_jsonld | 602 ms | 255 MiB |
 
-Measured on an Apple Silicon laptop; native peak heap with a 2 KiB read
-size. json-ld 0.23.0 has no writer row: converting even a single quad to an
+Times are the medians of three competitor-watch runs on a hosted
+`ubuntu-latest` runner; KiB peaks come from the same counting allocator on
+an Apple Silicon laptop. json-ld 0.23.0 has no writer row: converting even a single quad to an
 expanded document through its `DeserializeLinkedData` implementation does
 not terminate. Other JSON-LD crates on crates.io were surveyed and left out:
 the rdf.rs `rdf-reader-jsonld` and `rdf-writer-jsonld` wrap oxjsonld and
