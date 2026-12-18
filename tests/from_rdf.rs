@@ -173,31 +173,7 @@ async fn qualifies_pinned_bounded_projections() {
         }
     }
     assert_eq!(checked, ids);
-    // The fixture maps the lexical forms "0" and "1" to native booleans.
-    // JSON-LD 1.1 API §8.5.2.2.4.2 explicitly keeps those forms typed.
-    let boolean_number = |json: Value| {
-        (
-            None,
-            "http://example.com/boolean-number".to_owned(),
-            "http://example.com/example".to_owned(),
-            json.to_string(),
-        )
-    };
-    let typed_boolean = |value| {
-        boolean_number(serde_json::json!({
-            "@type":"http://www.w3.org/2001/XMLSchema#boolean",
-            "@value": value
-        }))
-    };
-    assert_eq!(
-        differences,
-        vec![(
-            "#t0027",
-            vec![
-                boolean_number(serde_json::json!({"@value": false})),
-                boolean_number(serde_json::json!({"@value": true})),
-            ],
-            vec![typed_boolean("0"), typed_boolean("1")],
-        )],
-    );
+    // JSON-LD API §8.5.2 step 2.4.2 (w3c/json-ld-api#656) converts the
+    // xsd:boolean lexical forms "0" and "1" as well as "false" and "true".
+    assert_eq!(differences, Vec::new());
 }
