@@ -5,25 +5,40 @@ use std::io;
 use tokio::io::{AsyncRead, AsyncReadExt};
 
 use super::DecodeError;
-use crate::json::{JsonEvent, JsonLexer, LexerLimits, Step};
+use crate::budget::MemoryPlan;
+use crate::json::{JsonEvent, JsonLexer, LexerBuffers, LexerLimits, Step};
 use crate::limit::{LimitReached, LimitedInput};
-
-/// Largest read requested from the source per lexer refill. 2 KiB keeps the
-/// lexer window, and so the reader's peak heap, below oxjsonld's.
-const READ_SIZE: usize = 2 * 1024;
 
 /// Reads bytes only when the lexer needs them, straight into its window.
 pub(super) struct EventSource<R> {
     input: LimitedInput<R>,
     lexer: JsonLexer,
+    /// The window's planned size now.
+    window: usize,
+    /// The planned size up to which full reads double `window`.
+    max_window: usize,
 }
 
 impl<R: AsyncRead + Unpin> EventSource<R> {
-    pub(super) fn new(input: LimitedInput<R>, limits: LexerLimits) -> Self {
+    pub(super) fn new(
+        input: LimitedInput<R>,
+        limits: LexerLimits,
+        memory: MemoryPlan,
+        mut buffers: LexerBuffers,
+    ) -> Self {
+        buffers.limit_window(memory.max_window);
         Self {
             input,
-            lexer: JsonLexer::new(limits),
+            // A larger window left by an earlier document is used in full.
+            window: memory.first_window.max(buffers.window_size()),
+            max_window: memory.max_window,
+            lexer: JsonLexer::with_buffers(limits, buffers),
         }
+    }
+
+    /// The lexer's buffers, without the source.
+    pub(super) fn into_buffers(self) -> LexerBuffers {
+        self.lexer.into_buffers(self.max_window)
     }
 
     /// The next event, or `None` after the complete top-level value.
@@ -51,12 +66,17 @@ impl<R: AsyncRead + Unpin> EventSource<R> {
 
     /// Read the next input chunk into the lexer window.
     pub(super) async fn fill(&mut self) -> Result<(), DecodeError> {
-        let room = self.lexer.room(READ_SIZE);
+        let room = self.lexer.room(self.window);
+        let size = room.len();
         let count = self.input.read(room).await.map_err(read_error)?;
         if count == 0 {
             self.lexer.finish();
         } else {
             self.lexer.filled(count);
+            if count == size && self.window < self.max_window {
+                // The source may have had more to give.
+                self.window = (2 * self.window).min(self.max_window);
+            }
         }
         Ok(())
     }

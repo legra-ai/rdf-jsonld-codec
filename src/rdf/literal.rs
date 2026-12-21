@@ -19,8 +19,7 @@ const I18N: &str = "https://www.w3.org/ns/i18n#";
 pub(crate) struct LiteralPolicy {
     rdf_direction: Option<RdfDirection>,
     json: JsonLiteralForm,
-    datatypes: Datatypes,
-    pub(crate) vocabulary: Vocabulary,
+    pub(super) constants: Constants,
     recent: Recent,
 }
 
@@ -53,6 +52,22 @@ impl Recent {
         let iri = Iri::parse_owned(text.to_owned()).ok()?;
         self.datatype = Some((text.to_owned(), iri.clone()));
         Some(iri)
+    }
+}
+
+/// The terms every document uses, which depend on no document.
+#[derive(Debug, Clone)]
+pub(super) struct Constants {
+    datatypes: Datatypes,
+    pub(super) vocabulary: Vocabulary,
+}
+
+impl Constants {
+    fn new() -> Self {
+        Self {
+            datatypes: Datatypes::new(),
+            vocabulary: Vocabulary::new(),
+        }
     }
 }
 
@@ -144,14 +159,23 @@ pub(crate) enum Converted {
 }
 
 impl LiteralPolicy {
-    pub(crate) fn new(rdf_direction: Option<RdfDirection>, json: JsonLiteralForm) -> Self {
+    /// A policy using the constant terms of an earlier one, if any.
+    pub(super) fn new(
+        rdf_direction: Option<RdfDirection>,
+        json: JsonLiteralForm,
+        constants: Option<Constants>,
+    ) -> Self {
         Self {
             rdf_direction,
             json,
-            datatypes: Datatypes::new(),
-            vocabulary: Vocabulary::new(),
+            constants: constants.unwrap_or_else(Constants::new),
             recent: Recent::default(),
         }
+    }
+
+    /// The constant terms, for the policy of another document.
+    pub(super) fn into_constants(self) -> Constants {
+        self.constants
     }
 
     pub(crate) fn convert(&mut self, mut value: JsonObject) -> Converted {
@@ -168,7 +192,8 @@ impl LiteralPolicy {
         let (lexical, default_type) = match raw {
             JsonValue::Boolean(flag) => (flag.to_string(), NativeType::Boolean),
             JsonValue::Number(number)
-                if is_double(number) || datatype == Some(self.datatypes.double.as_str()) =>
+                if is_double(number)
+                    || datatype == Some(self.constants.datatypes.double.as_str()) =>
             {
                 (canonical_double(number), NativeType::Double)
             }
@@ -201,7 +226,7 @@ impl LiteralPolicy {
                 None => Converted::Skip,
             };
         }
-        match Literal::typed(lexical, self.datatypes.of(default_type).clone()) {
+        match Literal::typed(lexical, self.constants.datatypes.of(default_type).clone()) {
             Ok(literal) => Converted::Literal(literal),
             Err(_) => Converted::Skip,
         }

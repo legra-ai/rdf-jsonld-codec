@@ -6,9 +6,12 @@ use std::collections::VecDeque;
 
 use super::blank::BlankTableFull;
 use super::identities::Identities;
-use super::literal::LiteralPolicy;
+use super::literal::{Constants, LiteralPolicy};
 use super::{Node, Statement};
+use crate::budget::Retained;
+use crate::jcs::JsonLiteralForm;
 use crate::json::{JsonObject, JsonValue, Key, ObjectIntoIter};
+use crate::writer::RdfDirection;
 
 /// The graph of a statement: the default graph, the subject of the node
 /// frame at an index, or `Invalid`, which suppresses every statement.
@@ -62,6 +65,15 @@ pub(super) enum Task {
     List(Node, std::vec::IntoIter<JsonValue>, GraphRef),
 }
 
+/// The allocations of a walker between two documents.
+#[derive(Default)]
+pub(crate) struct WalkerBuffers {
+    tasks: Vec<Task>,
+    frames: Vec<NodeFrame>,
+    ready: VecDeque<Statement>,
+    constants: Option<Constants>,
+}
+
 /// Walks one expanded item without materializing its statements.
 pub(crate) struct RdfWalker {
     // bounded: the task stack holds parts of one bounded expanded item.
@@ -75,20 +87,42 @@ pub(crate) struct RdfWalker {
 }
 
 impl RdfWalker {
-    pub(crate) fn new(policy: LiteralPolicy) -> Self {
+    pub(crate) fn new(
+        rdf_direction: Option<RdfDirection>,
+        json: JsonLiteralForm,
+        mut buffers: WalkerBuffers,
+    ) -> Self {
+        buffers.ready.reserve_exact(1);
         Self {
-            tasks: Vec::new(),
-            frames: Vec::new(),
-            ready: VecDeque::with_capacity(1),
-            policy,
+            tasks: buffers.tasks,
+            frames: buffers.frames,
+            ready: buffers.ready,
+            policy: LiteralPolicy::new(rdf_direction, json, buffers.constants),
         }
+    }
+
+    /// The emptied buffers and the constant terms.
+    pub(crate) fn into_buffers(mut self) -> WalkerBuffers {
+        self.clear();
+        self.tasks.shrink_to(Retained::SCRATCH);
+        self.frames.shrink_to(Retained::SCRATCH);
+        WalkerBuffers {
+            tasks: self.tasks,
+            frames: self.frames,
+            ready: self.ready,
+            constants: Some(self.policy.into_constants()),
+        }
+    }
+
+    fn clear(&mut self) {
+        self.tasks.clear();
+        self.frames.clear();
+        self.ready.clear();
     }
 
     /// Start walking `item`; the walker keeps its buffers between items.
     pub(crate) fn walk(&mut self, item: JsonValue) {
-        self.tasks.clear();
-        self.frames.clear();
-        self.ready.clear();
+        self.clear();
         match item {
             JsonValue::Array(members) => self.tasks.extend(
                 members
@@ -182,7 +216,7 @@ impl RdfWalker {
                 self.edges(owner, predicate, values, reverse);
             }
             Part::Types(types) => {
-                let predicate = Some(self.policy.vocabulary.kind.clone());
+                let predicate = Some(self.policy.constants.vocabulary.kind.clone());
                 self.edges(owner, predicate, types, false);
             }
         }

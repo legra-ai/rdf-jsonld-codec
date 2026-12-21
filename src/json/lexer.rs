@@ -3,6 +3,7 @@
 use super::error::{JsonSyntaxError, JsonSyntaxReason};
 use super::scan::{self, Literal, Scan, StringToken};
 use super::{JsonEvent, Key, KeyInterner};
+use crate::budget::Retained;
 
 /// Bounds applied to every token and to container nesting.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -49,17 +50,36 @@ pub(crate) struct JsonLexer {
 
 impl JsonLexer {
     pub(crate) fn new(limits: LexerLimits) -> Self {
+        Self::with_buffers(limits, LexerBuffers::default())
+    }
+
+    /// Tokenize in the buffers of an earlier lexer.
+    pub(crate) fn with_buffers(limits: LexerLimits, buffers: LexerBuffers) -> Self {
         Self {
-            window: Vec::new(),
+            // Bytes left in the window lie beyond `end`: room, not input.
+            window: buffers.window,
             end: 0,
             position: 0,
             consumed: 0,
             complete: false,
-            stack: Vec::new(),
+            stack: buffers.stack,
             expect: Expect::Value,
             limits,
-            names: KeyInterner::default(),
+            names: buffers.names,
         }
+    }
+
+    /// The emptied buffers, with a window of at most `max_window` bytes.
+    pub(crate) fn into_buffers(mut self, max_window: usize) -> LexerBuffers {
+        self.stack.clear();
+        self.stack.shrink_to(Retained::SCRATCH);
+        let mut buffers = LexerBuffers {
+            window: self.window,
+            stack: self.stack,
+            names: self.names.recycled(),
+        };
+        buffers.limit_window(max_window);
+        buffers
     }
 
     /// Tokenize a complete in-memory JSON text.
@@ -310,6 +330,28 @@ impl JsonLexer {
             }
             Scan::Invalid(reason, at) => Err(self.invalid_at(reason, at)),
         }
+    }
+}
+
+/// The allocations of a lexer between two documents.
+#[derive(Default)]
+pub(crate) struct LexerBuffers {
+    // bounded: the memory budget, once `limit_window` has run.
+    window: Vec<u8>,
+    stack: Vec<Container>,
+    names: KeyInterner,
+}
+
+impl LexerBuffers {
+    /// Release what the window holds beyond `max` bytes.
+    pub(crate) fn limit_window(&mut self, max: usize) {
+        self.window.truncate(max);
+        self.window.shrink_to(max);
+    }
+
+    /// The bytes the window has room for.
+    pub(crate) fn window_size(&self) -> usize {
+        self.window.len()
     }
 }
 

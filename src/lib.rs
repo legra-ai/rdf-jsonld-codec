@@ -1,5 +1,6 @@
 //! Pull-based JSON-LD to RDF dataset conversion using Tokio I/O.
 
+mod budget;
 mod context;
 mod error;
 mod expand;
@@ -18,8 +19,10 @@ pub use error::{JsonLdError, JsonLdErrorCode};
 pub use jcs::JsonLiteralForm;
 pub use json::{JsonSyntaxError, JsonSyntaxReason};
 pub use limits::ReadLimits;
+pub use memory_budget::reader::{MemoryBudget, MemoryBudgetError};
 pub use reader::{
-    DecodeError, ExpandContext, InputForm, JsonLdReader, ProcessingMode, ReadOptions, ResourceLimit,
+    DecodeError, ExpandContext, InputForm, JsonLdReader, ProcessingMode, ReadOptions,
+    ReaderBuffers, ResourceLimit,
 };
 
 mod writer;

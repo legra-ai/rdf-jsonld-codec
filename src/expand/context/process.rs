@@ -45,12 +45,22 @@ impl ContextProcessor<'_> {
         flags: ProcessFlags,
     ) -> Expanded<ActiveContext> {
         let memoizable = flags.propagate && flags.validate_scoped && !flags.override_protected;
-        if memoizable && let Some(output) = self.memo.get(active, local, base_url) {
+        if memoizable
+            && let Some(output) =
+                self.memo
+                    .get(active, local, base_url, self.limits.max_context_terms)
+        {
             return Ok(output);
         }
         let output = self.process_with(active, local, base_url, &mut Vec::new(), flags)?;
         if memoizable {
-            self.memo.put(active, local, base_url, &output);
+            self.memo.put(
+                active,
+                local,
+                base_url,
+                &output,
+                self.limits.max_context_terms,
+            );
         }
         Ok(output)
     }

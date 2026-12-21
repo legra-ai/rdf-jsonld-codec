@@ -110,6 +110,104 @@ manifest option enabled. All 468 pass.
 
 Full W3C suite qualification, compaction, flattening, and additional RDF conversion modes remain ahead.
 
+## Memory
+
+`ReadLimits::with_memory_budget` sets the size of the reader's input window.
+It changes speed and memory, never which quads are read or when one is
+returned: a quad is returned as soon as its bytes have arrived, whatever the
+size of the window.
+
+```rust
+use rdf_jsonld_codec::{MemoryBudget, MemoryBudgetError, ReadLimits};
+
+fn for_files() -> Result<ReadLimits, MemoryBudgetError> {
+    ReadLimits::default().with_memory_budget(MemoryBudget::new(16 * 1024))
+}
+```
+
+`MemoryBudget` and `MemoryBudgetError` come from
+[`memory-budget`](https://docs.rs/memory-budget/latest/memory_budget/reader/),
+which the other codecs share. The default is 2 KiB and the minimum,
+`ReadLimits::MINIMUM_MEMORY_BUDGET`, 512 bytes; less is refused. A larger
+window starts at 2 KiB and doubles only while reads fill it.
+
+Every read of a `tokio::fs::File` is a round trip to another thread, so there
+a larger window pays. In memory it gains nothing. Time relative to the
+default, and peak heap, on the 5.3 MB `@graph` document described below:
+
+| Budget | Time, in memory | Time, `tokio::fs` | Peak heap, in memory | Peak heap, `tokio::fs` |
+| ---: | ---: | ---: | ---: | ---: |
+| 512 B | 1.00 | 1.58 | 13.1 KiB | 13.7 KiB |
+| 1 KiB | 1.00 | 1.19 | 13.6 KiB | 14.7 KiB |
+| 2 KiB (default) | 1.00 | 1.00 | 14.6 KiB | 16.7 KiB |
+| 4 KiB | 1.00 | 0.90 | 16.6 KiB | 20.7 KiB |
+| 8 KiB | 1.00 | 0.84 | 20.6 KiB | 28.7 KiB |
+| 16 KiB | 1.00 | 0.81 | 28.6 KiB | 44.7 KiB |
+| 64 KiB | 1.00 | 0.78 | 76.6 KiB | 140.7 KiB |
+
+### Many documents
+
+`JsonLdReader::into_buffers` takes the buffers out of a reader that has
+finished, failed or stopped anywhere, and `JsonLdReader::with_buffers` or
+`with_resolver_and_buffers` reads the next document in them:
+
+```rust
+use rdf_jsonld_codec::{DecodeError, JsonLdReader, ReadOptions, ReaderBuffers};
+
+async fn count(documents: Vec<(Vec<u8>, ReadOptions)>) -> Result<usize, DecodeError> {
+    let mut buffers = ReaderBuffers::new();
+    let mut quads = 0;
+    for (document, options) in documents {
+        let mut reader = JsonLdReader::with_buffers(document.as_slice(), options, buffers)?;
+        while reader.next_quad().await?.is_some() {
+            quads += 1;
+        }
+        buffers = reader.into_buffers();
+    }
+    Ok(quads)
+}
+```
+
+No state of a document passes to the next: its active context, base,
+language, loaded remote contexts and blank nodes are dropped. The result of
+processing a context is reused only for an identical context that uses no
+base IRI and no other context document; the base of the new document
+applies. Names and predicate IRIs are reused because they depend on their
+text alone. The buffers retain at most the memory budget and about 80 KiB,
+usually a few KiB.
+
+Time relative to a new reader per document:
+
+| Documents | Reused buffers | Reused, 8 KiB budget |
+| --- | ---: | ---: |
+| One statement, in memory | 0.52 | 0.52 |
+| 0.5 to 3.5 KB with the same `@context`, in memory | 0.86 | 0.86 |
+| 0.5 to 3.5 KB, each with its own `@context` and names, in memory | 0.97 | 0.97 |
+| 0.5 to 3.5 KB files through `tokio::fs::File` | 0.90 | 0.85 |
+| The same files, each read with `tokio::fs::read` | 0.61 | |
+
+So read a small file whole and parse it from memory. A reader that is not
+given buffers takes the same time and heap as in 0.0.4, the release before
+this option. These are medians over eight hosted runners with five different
+CPUs, nine rounds each.
+
+### What the budget does not cover
+
+The budget is not a cap on the reader's heap. These parts depend on the
+document and come on top:
+
+| Memory | Limit |
+| --- | --- |
+| A JSON token longer than the window, which grows to hold it | `with_max_value_bytes`, 1 MiB by default |
+| The item being read, its expansion and the statements walked from it | `with_max_item_bytes`, 16 MiB by default, for the item |
+| Active and remembered contexts | `with_max_context_terms`, 4096 terms by default |
+| Remote contexts loaded for the document | the `ContextLimits` of the resolver, which also has a cache of its own |
+| Labelled blank nodes | `with_max_blank_nodes`, 1,048,576 by default |
+| Member names, vocabulary expansions and predicate IRIs seen | 1024 entries in each of three tables, fixed |
+
+The source has its own memory: `tokio::fs::File` buffers as much as the
+reader asks for.
+
 ## Performance
 
 `cargo bench --bench codec` compares the native reader and writer with the

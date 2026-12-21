@@ -65,9 +65,9 @@ impl RdfWalker {
         let rest = if more {
             Node::Blank(ids.blanks.fresh())
         } else {
-            self.policy.vocabulary.nil.clone()
+            self.policy.constants.vocabulary.nil.clone()
         };
-        let vocabulary = &self.policy.vocabulary;
+        let vocabulary = &self.policy.constants.vocabulary;
         let (first_predicate, rest_predicate) = (vocabulary.first.clone(), vocabulary.rest.clone());
         self.emit(Some(cell.clone()), Some(first_predicate), first, graph);
         self.emit(
@@ -110,7 +110,9 @@ impl RdfWalker {
         if let Some(list) = object.remove("@list") {
             let items = list.into_array();
             if items.is_empty() {
-                return Ok(Some(ObjectTerm::Node(self.policy.vocabulary.nil.clone())));
+                return Ok(Some(ObjectTerm::Node(
+                    self.policy.constants.vocabulary.nil.clone(),
+                )));
             }
             let head = Node::Blank(ids.blanks.fresh());
             self.tasks
@@ -135,7 +137,7 @@ impl RdfWalker {
         let node = Node::Blank(ids.blanks.fresh());
         let string =
             |text: String| ObjectTerm::Literal(rdf_structural_model::Literal::string(text));
-        let vocabulary = &self.policy.vocabulary;
+        let vocabulary = &self.policy.constants.vocabulary;
         let (value, language_predicate, direction_predicate) = (
             vocabulary.value.clone(),
             vocabulary.language.clone(),

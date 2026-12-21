@@ -1,6 +1,7 @@
 //! Assemble bounded value trees from lexer events.
 
 use super::{JsonEvent, JsonObject, JsonValue, Key};
+use crate::budget::Retained;
 
 /// Retained-size bound for one assembled tree.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -68,8 +69,25 @@ impl StreamingKeys {
     }
 }
 
-/// Scratch entries kept after a tree completes; more are released.
-const RETAINED_SCRATCH: usize = 256;
+/// The open containers and finished children of a tree being built, or
+/// their emptied allocations.
+#[derive(Default)]
+pub(crate) struct TreeScratch {
+    // bounded: depth by the lexer, retained bytes by `limits.max_bytes`.
+    stack: Vec<Frame>,
+    // bounded: retained bytes by `limits.max_bytes`.
+    items: Vec<JsonValue>,
+    // bounded: retained bytes by `limits.max_bytes`.
+    members: Vec<(Key, JsonValue)>,
+}
+
+impl TreeScratch {
+    /// Release the room of the children beyond what trees usually need.
+    fn shrink(&mut self) {
+        self.items.shrink_to(Retained::SCRATCH);
+        self.members.shrink_to(Retained::SCRATCH);
+    }
+}
 
 /// Builds one value from events; `push` returns the value once complete.
 ///
@@ -77,12 +95,7 @@ const RETAINED_SCRATCH: usize = 256;
 /// array or object is allocated once at its exact size. A builder is reused
 /// for every tree of a document.
 pub(crate) struct TreeBuilder {
-    // bounded: depth by the lexer, retained bytes by `limits.max_bytes`.
-    stack: Vec<Frame>,
-    // bounded: retained bytes by `limits.max_bytes`.
-    items: Vec<JsonValue>,
-    // bounded: retained bytes by `limits.max_bytes`.
-    members: Vec<(Key, JsonValue)>,
+    scratch: TreeScratch,
     bytes: usize,
     limits: TreeLimits,
     order: KeyOrder,
@@ -90,14 +103,28 @@ pub(crate) struct TreeBuilder {
 
 impl TreeBuilder {
     pub(crate) fn new(limits: TreeLimits, order: KeyOrder) -> Self {
+        Self::with_scratch(limits, order, TreeScratch::default())
+    }
+
+    /// Build in the emptied scratch of an earlier builder.
+    pub(crate) fn with_scratch(limits: TreeLimits, order: KeyOrder, scratch: TreeScratch) -> Self {
         Self {
-            stack: Vec::new(),
-            items: Vec::new(),
-            members: Vec::new(),
+            scratch,
             bytes: 0,
             limits,
             order,
         }
+    }
+
+    /// The scratch, without the parts of an unfinished tree.
+    pub(crate) fn into_scratch(self) -> TreeScratch {
+        let mut scratch = self.scratch;
+        scratch.stack.clear();
+        scratch.stack.shrink_to(Retained::SCRATCH);
+        scratch.items.clear();
+        scratch.members.clear();
+        scratch.shrink();
+        scratch
     }
 
     /// Feed one event. Returns the finished tree at its closing event.
@@ -115,21 +142,21 @@ impl TreeBuilder {
         }
         let complete = match event {
             JsonEvent::StartObject => {
-                self.stack.push(Frame::Object {
-                    start: self.members.len(),
+                self.scratch.stack.push(Frame::Object {
+                    start: self.scratch.members.len(),
                     pending: None,
                     keys: StreamingKeys::default(),
                 });
                 return Ok(None);
             }
             JsonEvent::StartArray => {
-                self.stack.push(Frame::Array {
-                    start: self.items.len(),
+                self.scratch.stack.push(Frame::Array {
+                    start: self.scratch.items.len(),
                 });
                 return Ok(None);
             }
             JsonEvent::Key(key) => {
-                if let Some(Frame::Object { pending, keys, .. }) = self.stack.last_mut() {
+                if let Some(Frame::Object { pending, keys, .. }) = self.scratch.stack.last_mut() {
                     if self.order == KeyOrder::Streaming && !keys.accept(&key) {
                         return Err(TreeError::StreamingOrder { key: key.into() });
                     }
@@ -137,15 +164,15 @@ impl TreeBuilder {
                 }
                 return Ok(None);
             }
-            JsonEvent::EndObject => match self.stack.pop() {
+            JsonEvent::EndObject => match self.scratch.stack.pop() {
                 Some(Frame::Object { start, .. }) => JsonValue::Object(JsonObject::from_members(
-                    self.members.drain(start..).collect(),
+                    self.scratch.members.drain(start..).collect(),
                 )),
                 _ => JsonValue::Null,
             },
-            JsonEvent::EndArray => match self.stack.pop() {
+            JsonEvent::EndArray => match self.scratch.stack.pop() {
                 Some(Frame::Array { start }) => {
-                    JsonValue::Array(self.items.drain(start..).collect())
+                    JsonValue::Array(self.scratch.items.drain(start..).collect())
                 }
                 _ => JsonValue::Null,
             },
@@ -158,20 +185,19 @@ impl TreeBuilder {
     }
 
     fn attach(&mut self, value: JsonValue) -> Option<JsonValue> {
-        match self.stack.last_mut() {
+        match self.scratch.stack.last_mut() {
             None => {
                 self.bytes = 0;
-                self.items.shrink_to(RETAINED_SCRATCH);
-                self.members.shrink_to(RETAINED_SCRATCH);
+                self.scratch.shrink();
                 Some(value)
             }
             Some(Frame::Array { .. }) => {
-                self.items.push(value);
+                self.scratch.items.push(value);
                 None
             }
             Some(Frame::Object { pending, .. }) => {
                 if let Some(key) = pending.take() {
-                    self.members.push((key, value));
+                    self.scratch.members.push((key, value));
                 }
                 None
             }

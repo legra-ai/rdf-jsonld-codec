@@ -2,6 +2,10 @@
 
 use std::num::NonZeroUsize;
 
+use memory_budget::reader::{MemoryBudget, MemoryBudgetError};
+
+use crate::budget::MemoryPlan;
+
 /// Resource bounds applied while reading one document.
 ///
 /// Every buffer the reader retains is bounded by one of these values or by
@@ -14,6 +18,7 @@ pub struct ReadLimits {
     pub(crate) max_context_terms: usize,
     pub(crate) max_remote_context_depth: usize,
     pub(crate) max_blank_nodes: usize,
+    pub(crate) memory: MemoryPlan,
 }
 
 impl Default for ReadLimits {
@@ -25,11 +30,37 @@ impl Default for ReadLimits {
             max_context_terms: 4096,
             max_remote_context_depth: 32,
             max_blank_nodes: 1 << 20,
+            memory: MemoryPlan::DEFAULT_PLAN,
         }
     }
 }
 
 impl ReadLimits {
+    /// The smallest memory budget: a 512-byte input window.
+    pub const MINIMUM_MEMORY_BUDGET: MemoryBudget = MemoryPlan::MINIMUM;
+
+    /// The default memory budget: a 2 KiB input window.
+    pub const DEFAULT_MEMORY_BUDGET: MemoryBudget = MemoryPlan::DEFAULT;
+
+    /// The bytes of the reader's input window. A window larger than 2 KiB
+    /// starts at 2 KiB and doubles while reads fill it. The budget changes
+    /// speed and memory, never which statements are read or when one is
+    /// returned.
+    ///
+    /// It is *not* a cap on the reader's whole heap. What a document forces
+    /// the reader to hold comes on top, under the other limits: the retained
+    /// item and its expansion, a token longer than the window, contexts,
+    /// blank node labels and up to 1024 names in each of three tables. The
+    /// README lists every part.
+    ///
+    /// # Errors
+    ///
+    /// A budget below [`ReadLimits::MINIMUM_MEMORY_BUDGET`].
+    pub fn with_memory_budget(mut self, budget: MemoryBudget) -> Result<Self, MemoryBudgetError> {
+        self.memory = MemoryPlan::try_new(budget)?;
+        Ok(self)
+    }
+
     /// Deepest nesting of JSON arrays and objects.
     #[must_use]
     pub fn with_max_depth(mut self, value: NonZeroUsize) -> Self {

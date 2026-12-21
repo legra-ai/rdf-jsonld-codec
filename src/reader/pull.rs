@@ -6,7 +6,7 @@ use tokio::io::AsyncRead;
 use super::document::{Document, Next, limit_error};
 use super::input::EventSource;
 use super::unit::{Outcome, Unit};
-use super::{DecodeError, ExpandContext, ReadOptions, ResourceLimit};
+use super::{DecodeError, ExpandContext, ReadOptions, ReaderBuffers, ResourceLimit};
 use crate::context::{
     ContextResolver, DocumentLoader, DocumentRequest, NoDocumentLoader, RequestProfile,
 };
@@ -15,7 +15,7 @@ use crate::expand::Halt;
 use crate::expand::context::{ActiveContext, RemoteDocumentBody};
 use crate::json::{JsonValue, LexerLimits};
 use crate::limit::LimitedInput;
-use crate::rdf::{BlankNodeTable, Identities, LiteralPolicy, RdfWalker, Statement};
+use crate::rdf::{Identities, RdfWalker, Statement};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum State {
@@ -49,7 +49,32 @@ pub struct JsonLdReader<R: AsyncRead + Unpin, L = NoDocumentLoader> {
 impl<R: AsyncRead + Unpin> JsonLdReader<R> {
     /// A reader that refuses every remote context.
     pub fn new(input: R, options: ReadOptions) -> Result<Self, DecodeError> {
-        Self::build(input, options, None)
+        Self::build(input, options, None, ReaderBuffers::new())
+    }
+
+    /// As [`JsonLdReader::new`], in the buffers of an earlier reader.
+    pub fn with_buffers(
+        input: R,
+        options: ReadOptions,
+        buffers: ReaderBuffers,
+    ) -> Result<Self, DecodeError> {
+        Self::build(input, options, None, buffers)
+    }
+}
+
+impl<R: AsyncRead + Unpin, L> JsonLdReader<R, L> {
+    /// The reader's buffers, for reading another document. The reader may
+    /// have finished, failed, or stopped anywhere; its source is dropped.
+    pub fn into_buffers(self) -> ReaderBuffers {
+        let (contexts, names, tree) = self.document.into_parts();
+        ReaderBuffers {
+            lexer: self.source.into_buffers(),
+            tree,
+            contexts,
+            names,
+            identities: self.identities.into_tables(),
+            walker: self.walker.into_buffers(),
+        }
     }
 }
 
@@ -61,13 +86,26 @@ impl<R: AsyncRead + Unpin, L: DocumentLoader> JsonLdReader<R, L> {
         options: ReadOptions,
         resolver: ContextResolver<L>,
     ) -> Result<Self, DecodeError> {
-        Self::build(input, options, Some(resolver))
+        Self::build(input, options, Some(resolver), ReaderBuffers::new())
+    }
+
+    /// As [`JsonLdReader::with_resolver`], in the buffers of an earlier
+    /// reader. Contexts loaded for that reader's document are loaded again,
+    /// through `resolver` and its cache.
+    pub fn with_resolver_and_buffers(
+        input: R,
+        options: ReadOptions,
+        resolver: ContextResolver<L>,
+        buffers: ReaderBuffers,
+    ) -> Result<Self, DecodeError> {
+        Self::build(input, options, Some(resolver), buffers)
     }
 
     fn build(
         input: R,
         options: ReadOptions,
         resolver: Option<ContextResolver<L>>,
+        buffers: ReaderBuffers,
     ) -> Result<Self, DecodeError> {
         let lexer = LexerLimits {
             max_value_bytes: options.limits.max_value_bytes,
@@ -92,17 +130,27 @@ impl<R: AsyncRead + Unpin, L: DocumentLoader> JsonLdReader<R, L> {
             }
         };
         Ok(Self {
-            source: EventSource::new(LimitedInput::new(input, options.max_bytes), lexer),
-            document: Document::new(options.form, options.limits, active),
+            source: EventSource::new(
+                LimitedInput::new(input, options.max_bytes),
+                lexer,
+                options.limits.memory,
+                buffers.lexer,
+            ),
+            document: Document::new(
+                options.form,
+                options.limits,
+                active,
+                buffers.contexts,
+                buffers.names,
+                buffers.tree,
+            ),
             resolver,
-            identities: Identities::new(BlankNodeTable::new(
+            identities: Identities::new(
                 options.scope.clone(),
                 options.limits.max_blank_nodes,
-            )),
-            walker: RdfWalker::new(LiteralPolicy::new(
-                options.rdf_direction,
-                options.json_literals,
-            )),
+                buffers.identities,
+            ),
+            walker: RdfWalker::new(options.rdf_direction, options.json_literals, buffers.walker),
             walking: false,
             pending,
             options,

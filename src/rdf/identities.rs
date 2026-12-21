@@ -6,7 +6,8 @@ use std::hash::BuildHasherDefault;
 use iri_rfc3987::Iri;
 
 use super::Node;
-use super::blank::{BlankNodeTable, BlankTableFull};
+use super::blank::{BlankLabels, BlankNodeTable, BlankTableFull};
+use crate::budget::Retained;
 use crate::expand::iri::is_blank;
 use crate::json::{FxHasher, Key};
 
@@ -19,14 +20,45 @@ const MAX_PREDICATES: usize = 1024;
 pub(crate) struct Identities {
     pub(crate) blanks: BlankNodeTable,
     // bounded: at most MAX_PREDICATES entries.
-    predicates: HashMap<Key, Option<Iri<String>>, BuildHasherDefault<FxHasher>>,
+    predicates: Predicates,
+    /// Bytes of the remembered predicates.
+    text: usize,
+}
+
+type Predicates = HashMap<Key, Option<Iri<String>>, BuildHasherDefault<FxHasher>>;
+
+/// The tables between two documents: room for blank node labels, and
+/// predicates, whose validation depends on their text alone.
+#[derive(Debug, Default)]
+pub(crate) struct IdentityTables {
+    labels: BlankLabels,
+    predicates: Predicates,
+    text: usize,
 }
 
 impl Identities {
-    pub(crate) fn new(blanks: BlankNodeTable) -> Self {
+    pub(crate) fn new(scope: Iri<String>, max_blank_nodes: usize, tables: IdentityTables) -> Self {
         Self {
-            blanks,
-            predicates: HashMap::default(),
+            blanks: BlankNodeTable::new(scope, max_blank_nodes, tables.labels),
+            predicates: tables.predicates,
+            text: tables.text,
+        }
+    }
+
+    /// The tables for another document, without this one's blank nodes.
+    pub(crate) fn into_tables(self) -> IdentityTables {
+        let labels = self.blanks.into_labels();
+        if Retained::allows(self.predicates.capacity(), self.text) {
+            IdentityTables {
+                labels,
+                predicates: self.predicates,
+                text: self.text,
+            }
+        } else {
+            IdentityTables {
+                labels,
+                ..IdentityTables::default()
+            }
         }
     }
 
@@ -58,7 +90,9 @@ impl Identities {
         let iri = Iri::parse_owned(text.as_str().to_owned()).ok();
         if self.predicates.len() == MAX_PREDICATES {
             self.predicates.clear();
+            self.text = 0;
         }
+        self.text += text.len();
         self.predicates.insert(text.clone(), iri.clone());
         Ok(iri.map(Node::Iri))
     }
