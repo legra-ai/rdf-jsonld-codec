@@ -6,30 +6,45 @@ use std::hash::BuildHasherDefault;
 use iri_rfc3987::Iri;
 use rdf_structural_model::BlankNodeId;
 
+use crate::budget::Retained;
 use crate::json::FxHasher;
 
 /// The document's blank node table reached its configured size.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct BlankTableFull;
 
+/// Identifiers by document label.
+pub(super) type BlankLabels = HashMap<String, BlankNodeId, BuildHasherDefault<FxHasher>>;
+
 /// Maps document labels to issued identifiers for the whole document.
 #[derive(Debug)]
 pub(crate) struct BlankNodeTable {
     scope: Iri<String>,
     // bounded: at most `max_entries` labelled blank nodes per document.
-    labels: HashMap<String, BlankNodeId, BuildHasherDefault<FxHasher>>,
+    labels: BlankLabels,
     max_entries: usize,
     counter: u64,
 }
 
 impl BlankNodeTable {
-    pub(crate) fn new(scope: Iri<String>, max_entries: usize) -> Self {
+    /// An empty table in the room of `labels`, which is empty.
+    pub(super) fn new(scope: Iri<String>, max_entries: usize, labels: BlankLabels) -> Self {
         Self {
             scope,
-            labels: HashMap::default(),
+            labels,
             max_entries,
             counter: 0,
         }
+    }
+
+    /// The room of the table; every label is forgotten.
+    pub(super) fn into_labels(self) -> BlankLabels {
+        if !Retained::allows(self.labels.capacity(), 0) {
+            return BlankLabels::default();
+        }
+        let mut labels = self.labels;
+        labels.clear();
+        labels
     }
 
     /// A new identifier not tied to any document label.

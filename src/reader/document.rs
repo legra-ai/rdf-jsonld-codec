@@ -10,7 +10,7 @@ use super::unit::{Outcome, Unit};
 use super::{DecodeError, InputForm, ResourceLimit};
 use crate::expand::context::{ActiveContext, ContextMemo, ContextProcessor, NameMemo, RemoteStore};
 use crate::expand::{Expander, Halt, LimitKind};
-use crate::json::{JsonEvent, Key, KeyOrder, TreeBuilder, TreeError, TreeLimits};
+use crate::json::{JsonEvent, Key, KeyOrder, TreeBuilder, TreeError, TreeLimits, TreeScratch};
 use crate::limits::ReadLimits;
 
 /// Where the driver is in the top-level structure.
@@ -49,7 +49,15 @@ pub(super) enum Next {
 }
 
 impl Document {
-    pub(super) fn new(form: InputForm, limits: ReadLimits, active: ActiveContext) -> Self {
+    /// A document read with the memos and scratch of an earlier one.
+    pub(super) fn new(
+        form: InputForm,
+        limits: ReadLimits,
+        active: ActiveContext,
+        memo: ContextMemo,
+        names: NameMemo,
+        scratch: TreeScratch,
+    ) -> Self {
         Self {
             phase: Phase::Start,
             form,
@@ -57,9 +65,9 @@ impl Document {
             base: active.base.clone(),
             active: Arc::new(active),
             store: RemoteStore::default(),
-            memo: ContextMemo::default(),
-            names: NameMemo::default(),
-            builder: TreeBuilder::new(
+            memo,
+            names,
+            builder: TreeBuilder::with_scratch(
                 TreeLimits {
                     max_bytes: limits.max_item_bytes,
                 },
@@ -67,8 +75,18 @@ impl Document {
                     InputForm::General => KeyOrder::Any,
                     InputForm::Streaming => KeyOrder::Streaming,
                 },
+                scratch,
             ),
         }
+    }
+
+    /// What another document may use: nothing that depends on this one.
+    pub(super) fn into_parts(self) -> (ContextMemo, NameMemo, TreeScratch) {
+        (
+            self.memo.recycled(),
+            self.names.recycled(),
+            self.builder.into_scratch(),
+        )
     }
 
     /// Run one unit against the current context and loaded documents.

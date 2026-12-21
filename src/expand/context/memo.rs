@@ -6,6 +6,8 @@ use std::sync::Arc;
 use iri_rfc3987::Iri;
 
 use super::ActiveContext;
+use crate::budget::Retained;
+use crate::expand::iri::is_absolute;
 use crate::json::JsonValue;
 
 struct Entry {
@@ -13,6 +15,47 @@ struct Entry {
     local: JsonValue,
     base_url: Option<Iri<String>>,
     output: ActiveContext,
+    /// The term limit the output was accepted under.
+    max_terms: usize,
+    /// Whether an earlier document left this entry; see
+    /// [`ContextMemo::recycled`].
+    inherited: bool,
+}
+
+impl Entry {
+    /// The output for `input`, if processing would produce exactly it.
+    fn output_for(
+        &self,
+        input: &ActiveContext,
+        local: &JsonValue,
+        base_url: Option<&Iri<String>>,
+        max_terms: usize,
+    ) -> Option<ActiveContext> {
+        if self.max_terms != max_terms || !self.input.same_mappings(input) {
+            return None;
+        }
+        let same_base = self.input.same_base(input) && self.base_url.as_ref() == base_url;
+        if !(same_base || self.inherited) || self.local != *local {
+            return None;
+        }
+        let mut output = self.output.clone();
+        if !same_base {
+            // An inherited result passes the base IRIs through.
+            output.base.clone_from(&input.base);
+            output.original_base.clone_from(&input.original_base);
+        }
+        Some(output)
+    }
+
+    /// Whether another document may use this entry: processing it read no
+    /// base IRI and no remote document, and it is small enough to keep.
+    fn outlives_document(&self) -> bool {
+        self.inherited
+            || (self.input.terms.is_empty()
+                && self.input.previous.is_none()
+                && self.local.items().iter().all(JsonValue::is_self_contained)
+                && self.local.text_within(Retained::TEXT).is_some())
+    }
 }
 
 /// Repeated embedded contexts, such as one `@context` per top-level array
@@ -29,11 +72,12 @@ impl ContextMemo {
         input: &ActiveContext,
         local: &JsonValue,
         base_url: Option<&Iri<String>>,
+        max_terms: usize,
     ) -> Option<ActiveContext> {
         let entry = self.entry.borrow();
-        let entry = entry.as_ref()?;
-        (entry.input.same_as(input) && entry.base_url.as_ref() == base_url && entry.local == *local)
-            .then(|| entry.output.clone())
+        entry
+            .as_ref()?
+            .output_for(input, local, base_url, max_terms)
     }
 
     pub(super) fn put(
@@ -42,22 +86,78 @@ impl ContextMemo {
         local: &JsonValue,
         base_url: Option<&Iri<String>>,
         output: &ActiveContext,
+        max_terms: usize,
     ) {
         *self.entry.borrow_mut() = Some(Entry {
             input: input.clone(),
             local: local.clone(),
             base_url: base_url.cloned(),
             output: output.clone(),
+            max_terms,
+            inherited: false,
         });
+    }
+
+    /// The memo for another document, whose base IRI, loaded documents and
+    /// limits may differ. It keeps its entry only when the result depends on
+    /// none of them but the term limit, which is compared on use.
+    pub(crate) fn recycled(self) -> Self {
+        let entry = self
+            .entry
+            .into_inner()
+            .filter(Entry::outlives_document)
+            .map(|entry| Entry {
+                inherited: true,
+                ..entry
+            });
+        Self {
+            entry: RefCell::new(entry),
+        }
+    }
+}
+
+impl JsonValue {
+    /// Whether this local context maps terms from its own text alone: an
+    /// object that names no other context, at any depth, does not read or
+    /// change the base IRI, and leaves no previous context behind.
+    fn is_self_contained(&self) -> bool {
+        // `null` and strings reset to the original base or load a document.
+        let Self::Object(context) = self else {
+            return false;
+        };
+        context.iter().all(|(key, value)| match key.as_str() {
+            "@base" | "@import" | "@propagate" => false,
+            // Anything else resolves against the base.
+            "@vocab" => value.as_str().is_some_and(is_absolute),
+            _ => !value
+                .as_object()
+                .is_some_and(|definition| definition.contains_key("@context")),
+        })
+    }
+
+    /// What is left of `budget` after this value's text and nodes, or
+    /// `None` when they exceed it.
+    fn text_within(&self, budget: usize) -> Option<usize> {
+        let text = self.as_str().map_or(0, str::len);
+        let budget = budget.checked_sub(Self::weight(text))?;
+        match self {
+            Self::Array(items) => items
+                .iter()
+                .try_fold(budget, |rest, item| item.text_within(rest)),
+            Self::Object(object) => object.iter().try_fold(budget, |rest, (key, value)| {
+                value.text_within(rest.checked_sub(key.len())?)
+            }),
+            _ => Some(budget),
+        }
     }
 }
 
 impl ActiveContext {
-    /// Identity of two contexts that share their term map.
-    fn same_as(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.terms, &other.terms)
-            && self.base == other.base
-            && self.original_base == other.original_base
+    /// Whether two contexts share their term map and agree on every other
+    /// part but the base IRIs.
+    fn same_mappings(&self, other: &Self) -> bool {
+        (Arc::ptr_eq(&self.terms, &other.terms)
+            || (self.terms.is_empty() && other.terms.is_empty()))
             && self.vocab == other.vocab
             && self.language == other.language
             && self.direction == other.direction
@@ -67,5 +167,9 @@ impl ActiveContext {
                 (Some(left), Some(right)) => Arc::ptr_eq(left, right),
                 _ => false,
             }
+    }
+
+    fn same_base(&self, other: &Self) -> bool {
+        self.base == other.base && self.original_base == other.original_base
     }
 }
