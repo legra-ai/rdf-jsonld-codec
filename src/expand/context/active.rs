@@ -6,7 +6,7 @@ use std::sync::Arc;
 use iri_rfc3987::Iri;
 
 use super::term::{Direction, TermDefinition};
-use crate::expand::iri::is_blank;
+use crate::expand::iri::{KeywordSet, is_blank};
 use crate::reader::ProcessingMode;
 
 /// Mapping state for expansion of one document.
@@ -23,10 +23,15 @@ pub(crate) struct ActiveContext {
     pub(crate) terms: Arc<BTreeMap<String, Arc<TermDefinition>>>,
     pub(crate) previous: Option<Arc<ActiveContext>>,
     pub(crate) mode: ProcessingMode,
+    pub(crate) keywords: KeywordSet,
 }
 
 impl ActiveContext {
-    pub(crate) fn new(base: Option<Iri<String>>, mode: ProcessingMode) -> Self {
+    pub(crate) fn new(
+        base: Option<Iri<String>>,
+        mode: ProcessingMode,
+        keywords: KeywordSet,
+    ) -> Self {
         Self {
             original_base: base.clone(),
             base,
@@ -36,6 +41,7 @@ impl ActiveContext {
             terms: Arc::default(),
             previous: None,
             mode,
+            keywords,
         }
     }
 
@@ -53,6 +59,11 @@ impl ActiveContext {
             .filter(|(_, iri)| !is_blank(iri))
     }
 
+    /// Whether `value` is a keyword in this document.
+    pub(crate) fn is_keyword(&self, value: &str) -> bool {
+        self.keywords.contains(value)
+    }
+
     pub(crate) fn is_1_0(&self) -> bool {
         self.mode == ProcessingMode::JsonLd1_0
     }
@@ -63,6 +74,6 @@ impl ActiveContext {
 
     /// A fresh context that keeps only the original base.
     pub(crate) fn reset(&self) -> Self {
-        Self::new(self.original_base.clone(), self.mode)
+        Self::new(self.original_base.clone(), self.mode, self.keywords)
     }
 }

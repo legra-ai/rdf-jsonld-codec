@@ -1,6 +1,7 @@
 //! Statements of edges and list cells, and object terms of values.
 
 use super::{GraphRef, NodeFrame, RdfWalker, Reference, Task};
+use crate::expand::iri::TRIPLE;
 use crate::json::JsonValue;
 use crate::rdf::blank::BlankTableFull;
 use crate::rdf::identities::Identities;
@@ -118,6 +119,11 @@ impl RdfWalker {
             self.tasks
                 .push(Task::List(head.clone(), items.into_iter(), graph));
             return Ok(Some(ObjectTerm::Node(head)));
+        }
+        if self.triple_terms
+            && let Some(node) = object.remove(TRIPLE)
+        {
+            return self.triple_term(node, ids);
         }
         let frame = NodeFrame::new(object, graph, ids)?;
         let term = frame.subject.clone().map(ObjectTerm::Node);

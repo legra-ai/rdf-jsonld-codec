@@ -213,6 +213,7 @@ async fn decode(
         rdf_direction: case.rdf_direction,
         expand_context: case.expand_context.clone(),
         produce_generalized_rdf: case.generalized,
+        triple_terms: false,
         limits: ReadLimits::default(),
     };
     let mut reader = JsonLdReader::with_resolver(bytes, options, resolver.clone())?;

@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::hash::BuildHasherDefault;
 
 use iri_rfc3987::Iri;
-use rdf_structural_model::BlankNodeId;
+use rdf_structural_model::{BlankNodeId, BlankNodeOrigin};
 
 use crate::budget::Retained;
 use crate::json::FxHasher;
@@ -49,14 +49,37 @@ impl BlankNodeTable {
 
     /// A new identifier not tied to any document label.
     pub(crate) fn fresh(&mut self) -> BlankNodeId {
-        let label = Self::label(self.counter);
+        self.issue(BlankNodeOrigin::Anonymous)
+    }
+
+    /// How the document introduced the node that this table labelled `label`.
+    pub(crate) fn origin(label: &str) -> BlankNodeOrigin {
+        if label.starts_with(Self::initial(BlankNodeOrigin::Anonymous)) {
+            BlankNodeOrigin::Anonymous
+        } else {
+            BlankNodeOrigin::Labelled
+        }
+    }
+
+    /// The first character of the labels of an origin. The document's own
+    /// labels are never kept, so they cannot be confused with either.
+    const fn initial(origin: BlankNodeOrigin) -> char {
+        match origin {
+            BlankNodeOrigin::Labelled => 'b',
+            BlankNodeOrigin::Anonymous => 'g',
+        }
+    }
+
+    fn issue(&mut self, origin: BlankNodeOrigin) -> BlankNodeId {
+        let label = Self::label(origin, self.counter);
         self.counter += 1;
         BlankNodeId::try_new(self.scope.clone(), label)
             .expect("generated labels are valid blank node labels")
     }
 
-    /// `b` followed by the decimal counter, in one exact allocation.
-    fn label(counter: u64) -> String {
+    /// The initial of `origin` followed by the decimal counter, in one exact
+    /// allocation.
+    fn label(origin: BlankNodeOrigin, counter: u64) -> String {
         let mut digits = [0; 20];
         let mut at = digits.len();
         let mut rest = counter;
@@ -69,7 +92,7 @@ impl BlankNodeTable {
             }
         }
         let mut label = String::with_capacity(1 + digits.len() - at);
-        label.push('b');
+        label.push(Self::initial(origin));
         label.extend(digits[at..].iter().map(|&digit| char::from(digit)));
         label
     }
@@ -82,7 +105,7 @@ impl BlankNodeTable {
         if self.labels.len() == self.max_entries {
             return Err(BlankTableFull);
         }
-        let id = self.fresh();
+        let id = self.issue(BlankNodeOrigin::Labelled);
         self.labels.insert(label.to_owned(), id.clone());
         Ok(id)
     }

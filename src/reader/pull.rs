@@ -1,6 +1,7 @@
 //! The public Tokio pull reader.
 
-use rdf_structural_model::{GeneralizedQuad, Quad};
+use borrow_or_share::Bos;
+use rdf_structural_model::{BlankNodeId, BlankNodeOrigin, DocumentPosition, GeneralizedQuad, Quad};
 use tokio::io::AsyncRead;
 
 use super::document::{Document, Next, limit_error};
@@ -13,9 +14,11 @@ use crate::context::{
 use crate::error::{JsonLdError, JsonLdErrorCode};
 use crate::expand::Halt;
 use crate::expand::context::{ActiveContext, RemoteDocumentBody};
+use crate::expand::iri::KeywordSet;
 use crate::json::{JsonValue, LexerLimits};
 use crate::limit::LimitedInput;
-use crate::rdf::{Identities, RdfWalker, Statement};
+use crate::rdf::{BlankNodeTable, Identities, RdfWalker, Statement};
+use crate::writer::RdfDirection;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum State {
@@ -44,6 +47,8 @@ pub struct JsonLdReader<R: AsyncRead + Unpin, L = NoDocumentLoader> {
     loads: usize,
     emitted: usize,
     state: State,
+    /// Where reading failed on the document itself.
+    failed_at: Option<DocumentPosition>,
 }
 
 impl<R: AsyncRead + Unpin> JsonLdReader<R> {
@@ -73,6 +78,36 @@ impl<R: AsyncRead + Unpin, L> JsonLdReader<R, L> {
     /// included.
     pub fn prefixes(&self) -> impl Iterator<Item = (&str, &str)> {
         self.document.context().prefixes()
+    }
+
+    /// Whether the document labelled `blank`, a node that this reader
+    /// returned, or its syntax implied it.
+    ///
+    /// `"@id": "_:x"` and every other use of a `_:x` identifier is
+    /// [`BlankNodeOrigin::Labelled`]. A node object without `@id`, a cell of
+    /// a `@list`, a graph object without `@id` and the node of a compound
+    /// literal give [`BlankNodeOrigin::Anonymous`]. The answer has no
+    /// meaning for a node of another reader or one that was relabelled.
+    pub fn blank_node_origin<T>(&self, blank: &BlankNodeId<T>) -> BlankNodeOrigin
+    where
+        T: Bos<str> + AsRef<str>,
+    {
+        BlankNodeTable::origin(blank.label())
+    }
+
+    /// Where the document could not be read further, as a byte offset and a
+    /// line.
+    ///
+    /// For text that is not JSON this is the offending byte or token. A
+    /// JSON-LD error is found once a whole item is read, so for that it is
+    /// where reading had got to: the end of the item, which is a top-level
+    /// object, a member of a top-level array or, in streaming form, of a
+    /// top-level `@graph`.
+    ///
+    /// `None` until reading fails, and also when that says nothing about the
+    /// document: the source failed or a read was cancelled.
+    pub const fn error_position(&self) -> Option<DocumentPosition> {
+        self.failed_at
     }
 
     /// The reader's buffers, for reading another document. The reader may
@@ -123,7 +158,15 @@ impl<R: AsyncRead + Unpin, L: DocumentLoader> JsonLdReader<R, L> {
             max_value_bytes: options.limits.max_value_bytes,
             max_depth: options.limits.max_depth,
         };
-        let active = ActiveContext::new(options.base.clone(), options.processing_mode);
+        let active = ActiveContext::new(
+            options.base.clone(),
+            options.processing_mode,
+            if options.triple_terms {
+                KeywordSet::WithTriple
+            } else {
+                KeywordSet::JsonLd1_1
+            },
+        );
         let pending = match &options.expand_context {
             None => None,
             Some(ExpandContext::Iri(iri)) => {
@@ -151,6 +194,7 @@ impl<R: AsyncRead + Unpin, L: DocumentLoader> JsonLdReader<R, L> {
             document: Document::new(
                 options.form,
                 options.limits,
+                options.rdf_direction == Some(RdfDirection::CompoundLiteral),
                 active,
                 buffers.contexts,
                 buffers.names,
@@ -162,13 +206,19 @@ impl<R: AsyncRead + Unpin, L: DocumentLoader> JsonLdReader<R, L> {
                 options.limits.max_blank_nodes,
                 buffers.identities,
             ),
-            walker: RdfWalker::new(options.rdf_direction, options.json_literals, buffers.walker),
+            walker: RdfWalker::new(
+                options.rdf_direction,
+                options.json_literals,
+                options.triple_terms,
+                buffers.walker,
+            ),
             walking: false,
             pending,
             options,
             loads: 0,
             emitted: 0,
             state: State::Ready,
+            failed_at: None,
         })
     }
 
@@ -202,10 +252,7 @@ impl<R: AsyncRead + Unpin, L: DocumentLoader> JsonLdReader<R, L> {
             State::Ready => {}
             State::Done => return Ok(None),
             State::Failed => return Err(DecodeError::Stopped),
-            State::Reading => {
-                self.state = State::Failed;
-                return Err(DecodeError::Interrupted);
-            }
+            State::Reading => return Err(self.fail(DecodeError::Interrupted)),
         }
         self.state = State::Reading;
         loop {
@@ -218,10 +265,7 @@ impl<R: AsyncRead + Unpin, L: DocumentLoader> JsonLdReader<R, L> {
                     return Ok(Some(item));
                 }
                 Ok(None) => {}
-                Err(error) => {
-                    self.state = State::Failed;
-                    return Err(error);
-                }
+                Err(error) => return Err(self.fail(error)),
             }
             match self.refill().await {
                 Ok(true) => {}
@@ -229,12 +273,15 @@ impl<R: AsyncRead + Unpin, L: DocumentLoader> JsonLdReader<R, L> {
                     self.state = State::Done;
                     return Ok(None);
                 }
-                Err(error) => {
-                    self.state = State::Failed;
-                    return Err(error);
-                }
+                Err(error) => return Err(self.fail(error)),
             }
         }
+    }
+
+    fn fail(&mut self, error: DecodeError) -> DecodeError {
+        self.failed_at = self.source.position_of(&error);
+        self.state = State::Failed;
+        error
     }
 
     /// The next statement of the walked item, counted against the quad

@@ -9,9 +9,7 @@ use super::term::{Container, TermDefinition};
 use super::{ActiveContext, ContextProcessor, ProcessFlags, split_compact};
 use crate::error::JsonLdErrorCode as Code;
 use crate::expand::halt::{Expanded, Halt};
-use crate::expand::iri::{
-    ends_with_gen_delim, has_keyword_form, is_absolute, is_blank, is_keyword,
-};
+use crate::expand::iri::{ends_with_gen_delim, has_keyword_form, is_absolute, is_blank};
 use crate::json::{JsonObject, JsonValue};
 
 /// The local context being defined and the per-term progress markers.
@@ -71,7 +69,7 @@ impl ContextProcessor<'_> {
         value: &str,
         vocab: bool,
     ) -> Expanded<Option<String>> {
-        if !is_keyword(value) && !has_keyword_form(value) {
+        if !active.is_keyword(value) && !has_keyword_form(value) {
             if scope.pending(value) {
                 self.define(active, scope, value)?;
             }
@@ -102,7 +100,7 @@ impl ContextProcessor<'_> {
         }
         scope.defined.insert(term.to_owned(), false);
         let value = scope.local.get(term).cloned().unwrap_or(JsonValue::Null);
-        if is_keyword(term) {
+        if active.is_keyword(term) {
             let allowed = term == "@type"
                 && !active.is_1_0()
                 && value.as_object().is_some_and(|map| {
@@ -205,7 +203,7 @@ impl ContextProcessor<'_> {
                 return Err(Halt::code(Code::InvalidTermDefinition, term));
             };
             match active.expand_iri(index, false, true) {
-                Some(iri) if is_absolute(&iri) && !is_keyword(&iri) => {}
+                Some(iri) if is_absolute(&iri) && !active.is_keyword(&iri) => {}
                 _ => return Err(Halt::code(Code::InvalidTermDefinition, term)),
             }
             definition.index = Some(index.clone());
@@ -313,12 +311,12 @@ impl ContextProcessor<'_> {
                     }
                     return Err(Halt::code(Code::InvalidIriMapping, term));
                 };
-                if !is_keyword(id) && has_keyword_form(id) {
+                if !active.is_keyword(id) && has_keyword_form(id) {
                     return Ok(false);
                 }
                 let iri = self
                     .expand_defining(active, scope, id, true)?
-                    .filter(|iri| is_keyword(iri) || is_absolute(iri) || is_blank(iri))
+                    .filter(|iri| active.is_keyword(iri) || is_absolute(iri) || is_blank(iri))
                     .ok_or_else(|| Halt::code(Code::InvalidIriMapping, term))?;
                 if iri == "@context" {
                     return Err(Halt::code(Code::InvalidKeywordAlias, term));

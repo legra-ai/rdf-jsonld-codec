@@ -1,5 +1,7 @@
 //! A push lexer: callers feed byte chunks and pull complete events.
 
+use rdf_structural_model::DocumentPosition;
+
 use super::error::{JsonSyntaxError, JsonSyntaxReason};
 use super::scan::{self, Literal, Scan, StringToken};
 use super::{JsonEvent, Key, KeyInterner};
@@ -40,7 +42,9 @@ pub(crate) struct JsonLexer {
     window: Vec<u8>,
     end: usize,
     position: usize,
-    consumed: u64,
+    /// The document position of the window's first byte. Only text that
+    /// leaves the window is counted on the way.
+    front: DocumentPosition,
     complete: bool,
     stack: Vec<Container>,
     expect: Expect,
@@ -60,7 +64,7 @@ impl JsonLexer {
             window: buffers.window,
             end: 0,
             position: 0,
-            consumed: 0,
+            front: DocumentPosition::START,
             complete: false,
             stack: buffers.stack,
             expect: Expect::Value,
@@ -102,9 +106,9 @@ impl JsonLexer {
     /// while one token fills it.
     pub(crate) fn room(&mut self, size: usize) -> &mut [u8] {
         if self.position > 0 {
+            self.front = self.front.after(&self.window[..self.position]);
             self.window.copy_within(self.position..self.end, 0);
             self.end -= self.position;
-            self.consumed += self.position as u64;
             self.position = 0;
         }
         let length = if self.end == self.window.len() {
@@ -122,6 +126,20 @@ impl JsonLexer {
     /// Record that `count` bytes were written into [`Self::room`].
     pub(crate) fn filled(&mut self, count: usize) {
         self.end += count;
+    }
+
+    /// Where `error` is, or where this lexer had got to for one that does
+    /// not say. It must be the last error, so its bytes are still here.
+    pub(crate) fn position_of(&self, error: Option<&JsonSyntaxError>) -> DocumentPosition {
+        let read = match error {
+            Some(JsonSyntaxError::Invalid { offset, .. }) => {
+                usize::try_from(offset.saturating_sub(self.front.byte_offset()))
+                    .map_or(self.end, |read| read.min(self.end))
+            }
+            Some(JsonSyntaxError::UnexpectedEof) => self.end,
+            _ => self.position,
+        };
+        self.front.after(&self.window[..read])
     }
 
     fn input(&self) -> &[u8] {
@@ -202,7 +220,7 @@ impl JsonLexer {
 
     fn invalid_at(&self, reason: JsonSyntaxReason, relative: usize) -> JsonSyntaxError {
         JsonSyntaxError::Invalid {
-            offset: self.consumed + (self.position + relative) as u64,
+            offset: self.front.byte_offset() + (self.position + relative) as u64,
             reason,
         }
     }
@@ -284,7 +302,7 @@ impl JsonLexer {
 
     fn invalid_at_offset(&self, reason: JsonSyntaxReason, position: usize) -> JsonSyntaxError {
         JsonSyntaxError::Invalid {
-            offset: self.consumed + position as u64,
+            offset: self.front.byte_offset() + position as u64,
             reason,
         }
     }

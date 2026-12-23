@@ -54,6 +54,18 @@ pub struct ReadOptions {
     /// The `produceGeneralizedRdf` option: keep blank-node predicates.
     /// Read such statements with [`crate::JsonLdReader::next_generalized_quad`].
     pub produce_generalized_rdf: bool,
+    /// Read `@triple`, a triple term of RDF 1.2, which JSON-LD 1.1 has not.
+    ///
+    /// `{"@triple": {"@id": "ex:s", "ex:p": "o"}}` as a value is the triple
+    /// term `<<( ex:s ex:p "o" )>>`; the triple in it is not asserted. The
+    /// node object must stand for exactly one triple, or reading fails with
+    /// [`crate::JsonLdErrorCode::InvalidTripleTerm`].
+    ///
+    /// JSON-LD has no recommendation with this keyword yet, so it can still
+    /// change; the README names the draft that this follows. While `false`,
+    /// the default, `@triple` is ignored like any unknown keyword, which is
+    /// what JSON-LD 1.1 prescribes.
+    pub triple_terms: bool,
     /// Bounds on retained state.
     pub limits: ReadLimits,
 }
@@ -74,6 +86,7 @@ impl ReadOptions {
             rdf_direction: None,
             expand_context: None,
             produce_generalized_rdf: false,
+            triple_terms: false,
             limits: ReadLimits::default(),
         }
     }

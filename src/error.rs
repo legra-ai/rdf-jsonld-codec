@@ -59,6 +59,7 @@ error_codes! {
     InvalidScopedContext => "invalid scoped context",
     InvalidSetOrListObject => "invalid set or list object",
     InvalidTermDefinition => "invalid term definition",
+    InvalidTripleTerm => "invalid triple term",
     InvalidTypeMapping => "invalid type mapping",
     InvalidTypeValue => "invalid type value",
     InvalidTypedValue => "invalid typed value",

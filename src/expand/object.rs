@@ -9,7 +9,7 @@ use super::context::{ActiveContext, ProcessFlags};
 use super::expander::Expander;
 use super::halt::{Expanded, Halt};
 use crate::error::JsonLdErrorCode as Code;
-use crate::expand::iri::is_absolute;
+use crate::expand::iri::{KeywordSet, TRIPLE, is_absolute};
 use crate::json::{JsonObject, JsonValue};
 
 /// The contexts and accumulators shared by the entries of one map.
@@ -145,7 +145,14 @@ impl Expander<'_> {
         property: Option<&str>,
         mut result: JsonObject,
     ) -> Expanded<JsonValue> {
-        if let Some(value) = result.get("@value") {
+        if active.keywords == KeywordSet::WithTriple && result.contains_key(TRIPLE) {
+            if result.len() > 1 {
+                return Err(Halt::code(
+                    Code::InvalidTripleTerm,
+                    "@triple with another entry",
+                ));
+            }
+        } else if let Some(value) = result.get("@value") {
             Self::check_value_object(&result, value)?;
             let json = result.get("@type").and_then(JsonValue::as_str) == Some("@json");
             if *value == JsonValue::Null && !json {
@@ -167,7 +174,6 @@ impl Expander<'_> {
                 return Ok(set);
             }
         }
-        let _ = active;
         if result.len() == 1 && result.contains_key("@language") {
             return Ok(JsonValue::Null);
         }
@@ -175,6 +181,7 @@ impl Expander<'_> {
             let floating = result.is_empty()
                 || result.contains_key("@value")
                 || result.contains_key("@list")
+                || result.contains_key(TRIPLE)
                 || (result.len() == 1 && result.contains_key("@id"));
             if floating {
                 return Ok(JsonValue::Null);
