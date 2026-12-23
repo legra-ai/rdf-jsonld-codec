@@ -36,6 +36,8 @@ pub(super) struct Document {
     limits: ReadLimits,
     base: Option<Iri<String>>,
     pub(super) active: Arc<ActiveContext>,
+    /// The context of a top-level object expanded whole, once processed.
+    whole: Option<Arc<ActiveContext>>,
     pub(super) store: RemoteStore,
     memo: ContextMemo,
     names: NameMemo,
@@ -64,6 +66,7 @@ impl Document {
             limits,
             base: active.base.clone(),
             active: Arc::new(active),
+            whole: None,
             store: RemoteStore::default(),
             memo,
             names,
@@ -89,8 +92,13 @@ impl Document {
         )
     }
 
+    /// The context in force at the top level of the document.
+    pub(super) fn context(&self) -> &ActiveContext {
+        self.whole.as_ref().unwrap_or(&self.active)
+    }
+
     /// Run one unit against the current context and loaded documents.
-    pub(super) fn run(&self, unit: &Unit) -> Result<Outcome, Halt> {
+    pub(super) fn run(&mut self, unit: &Unit) -> Result<Outcome, Halt> {
         let expander = Expander {
             contexts: ContextProcessor {
                 store: &self.store,
@@ -99,7 +107,13 @@ impl Document {
             },
             names: &self.names,
         };
-        unit.run(expander, &self.active, self.base.as_ref())
+        let base = self.base.as_ref();
+        if self.whole.is_none() {
+            self.whole = unit
+                .document_context(expander, &self.active, base)?
+                .map(Arc::new);
+        }
+        unit.run(expander, &self.active, base)
     }
 
     /// Pull events until the next unit of work is complete.

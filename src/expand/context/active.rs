@@ -6,6 +6,7 @@ use std::sync::Arc;
 use iri_rfc3987::Iri;
 
 use super::term::{Direction, TermDefinition};
+use crate::expand::iri::is_blank;
 use crate::reader::ProcessingMode;
 
 /// Mapping state for expansion of one document.
@@ -40,6 +41,16 @@ impl ActiveContext {
 
     pub(crate) fn term(&self, name: &str) -> Option<&TermDefinition> {
         self.terms.get(name).map(|definition| &**definition)
+    }
+
+    /// The terms that may be the prefix of a compact IRI, with their IRIs,
+    /// in label order.
+    pub(crate) fn prefixes(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.terms
+            .iter()
+            .filter(|(_, definition)| definition.prefix)
+            .filter_map(|(label, definition)| Some((label.as_str(), definition.iri.as_deref()?)))
+            .filter(|(_, iri)| !is_blank(iri))
     }
 
     pub(crate) fn is_1_0(&self) -> bool {

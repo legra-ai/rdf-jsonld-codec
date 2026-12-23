@@ -63,6 +63,18 @@ impl<R: AsyncRead + Unpin> JsonLdReader<R> {
 }
 
 impl<R: AsyncRead + Unpin, L> JsonLdReader<R, L> {
+    /// The prefixes in force at the top level of the document, in label
+    /// order: each term of its context that may begin a compact IRI, with the
+    /// IRI it stands for.
+    ///
+    /// After the last quad these are the prefixes the document declares. A
+    /// reader stopped by an error reports those processed before it. Contexts
+    /// of embedded nodes, and of the elements of a top-level array, are not
+    /// included.
+    pub fn prefixes(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.document.context().prefixes()
+    }
+
     /// The reader's buffers, for reading another document. The reader may
     /// have finished, failed, or stopped anywhere; its source is dropped.
     pub fn into_buffers(self) -> ReaderBuffers {
