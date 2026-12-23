@@ -56,6 +56,11 @@ impl<R: AsyncRead + Unpin> EventSource<R> {
         }
     }
 
+    /// Up to where the document has been read.
+    pub(super) fn position(&self) -> DocumentPosition {
+        self.lexer.position_of(None)
+    }
+
     /// The next event, or `None` after the complete top-level value.
     pub(super) async fn next(&mut self) -> Result<Option<JsonEvent>, DecodeError> {
         loop {

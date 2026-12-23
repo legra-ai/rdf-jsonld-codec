@@ -221,3 +221,24 @@ async fn a_labelled_node_keeps_its_label() {
         assert!(labels.insert(label), "{name}");
     }
 }
+
+#[tokio::test]
+async fn the_position_follows_the_items_read() {
+    let first = "[\n{\"@id\":\"ex:a\",\"ex:p\":[1,2]}";
+    let json = format!("{first},\n\n{{\"@id\":\"ex:b\",\"ex:p\":1}}\n]");
+    for budget in [512, 4096] {
+        let mut options =
+            ReadOptions::new(Iri::parse_owned("urn:test:document".to_owned()).unwrap());
+        options.limits = rdf_jsonld_codec::ReadLimits::default()
+            .with_memory_budget(rdf_jsonld_codec::MemoryBudget::new(budget))
+            .unwrap();
+        let mut reader = JsonLdReader::new(json.as_bytes(), options).unwrap();
+        let mut seen = Vec::new();
+        while reader.next_quad().await.unwrap().is_some() {
+            let position = reader.position();
+            seen.push((position.line().get(), position.byte_offset()));
+        }
+        let (first, second) = (first.len() as u64, json.len() as u64 - 2);
+        assert_eq!(seen, [(2, first), (2, first), (4, second)]);
+    }
+}

@@ -105,6 +105,8 @@ the property `rdf:reifies` and a `@triple` value instead.
 - `JsonLdReader::node_ordinal` numbers the parts of the document. A blank node
   that the syntax implied occurs in the statements of one ordinal only, so a
   consumer may forget such nodes when the ordinal changes.
+- `JsonLdReader::position` is the byte offset and line at which the item of the
+  last statement ends, for a consumer that refuses the statement.
 - `JsonLdReader::error_position` is the byte offset and line at which reading
   failed: the offending byte or token of text that is not JSON, and the end of
   the item (a top-level object or a member of a top-level array) for an error in

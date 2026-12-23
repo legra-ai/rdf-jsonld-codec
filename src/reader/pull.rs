@@ -120,6 +120,14 @@ impl<R: AsyncRead + Unpin, L> JsonLdReader<R, L> {
         self.failed_at
     }
 
+    /// Up to where the document has been read: the end of the item that the
+    /// last statement came from. For a consumer that refuses a statement and
+    /// has to say where it is.
+    #[must_use]
+    pub fn position(&self) -> DocumentPosition {
+        self.source.position()
+    }
+
     /// The reader's buffers, for reading another document. The reader may
     /// have finished, failed, or stopped anywhere; its source is dropped.
     pub fn into_buffers(self) -> ReaderBuffers {
