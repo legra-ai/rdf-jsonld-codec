@@ -6,7 +6,7 @@ use std::hash::BuildHasherDefault;
 use iri_rfc3987::Iri;
 
 use super::Node;
-use super::blank::{BlankLabels, BlankNodeTable, BlankTableFull};
+use super::blank::BlankNodes;
 use crate::budget::Retained;
 use crate::expand::iri::is_blank;
 use crate::json::{FxHasher, Key};
@@ -19,7 +19,7 @@ const MAX_PREDICATES: usize = 1024;
 /// across the nodes of a document.
 #[derive(Debug)]
 pub(crate) struct Identities {
-    pub(crate) blanks: BlankNodeTable,
+    pub(crate) blanks: BlankNodes,
     // bounded: at most MAX_PREDICATES entries.
     predicates: Predicates,
     /// Bytes of the remembered predicates.
@@ -30,19 +30,18 @@ pub(crate) struct Identities {
 
 type Predicates = HashMap<Key, Option<Iri<String>>, BuildHasherDefault<FxHasher>>;
 
-/// The tables between two documents: room for blank node labels, and
-/// predicates, whose validation depends on their text alone.
+/// The tables between two documents: predicates, whose validation
+/// depends on their text alone.
 #[derive(Debug, Default)]
 pub(crate) struct IdentityTables {
-    labels: BlankLabels,
     predicates: Predicates,
     text: usize,
 }
 
 impl Identities {
-    pub(crate) fn new(scope: Iri<String>, max_blank_nodes: usize, tables: IdentityTables) -> Self {
+    pub(crate) fn new(scope: Iri<String>, tables: IdentityTables) -> Self {
         Self {
-            blanks: BlankNodeTable::new(scope, max_blank_nodes, tables.labels),
+            blanks: BlankNodes::new(scope),
             predicates: tables.predicates,
             text: tables.text,
             lost: None,
@@ -65,42 +64,37 @@ impl Identities {
             .ok()
     }
 
-    /// The tables for another document, without this one's blank nodes.
+    /// The tables for another document, if they are small enough to keep.
     pub(crate) fn into_tables(self) -> IdentityTables {
-        let labels = self.blanks.into_labels();
         if Retained::allows(self.predicates.capacity(), self.text) {
             IdentityTables {
-                labels,
                 predicates: self.predicates,
                 text: self.text,
             }
         } else {
-            IdentityTables {
-                labels,
-                ..IdentityTables::default()
-            }
+            IdentityTables::default()
         }
     }
 
     /// A node for an expanded IRI or blank node identifier, or `None` when
     /// the text is neither.
-    pub(crate) fn node(&mut self, text: &str) -> Result<Option<Node>, BlankTableFull> {
+    pub(crate) fn node(&mut self, text: &str) -> Option<Node> {
         if is_blank(text) {
-            return Ok(Some(Node::Blank(self.blanks.labelled(text)?)));
+            return Some(Node::Blank(self.blanks.labelled(text)));
         }
-        Ok(self.iri(text.to_owned()).map(Node::Iri))
+        self.iri(text.to_owned()).map(Node::Iri)
     }
 
     /// Like [`Self::node`], taking ownership to avoid a copy.
-    pub(crate) fn owned_node(&mut self, text: String) -> Result<Option<Node>, BlankTableFull> {
+    pub(crate) fn owned_node(&mut self, text: String) -> Option<Node> {
         if is_blank(&text) {
-            return Ok(Some(Node::Blank(self.blanks.labelled(&text)?)));
+            return Some(Node::Blank(self.blanks.labelled(&text)));
         }
-        Ok(self.iri(text).map(Node::Iri))
+        self.iri(text).map(Node::Iri)
     }
 
     /// Like [`Self::node`], memoized for property keys.
-    pub(crate) fn predicate(&mut self, text: &Key) -> Result<Option<Node>, BlankTableFull> {
+    pub(crate) fn predicate(&mut self, text: &Key) -> Option<Node> {
         if is_blank(text) {
             return self.node(text);
         }
@@ -109,7 +103,7 @@ impl Identities {
             if iri.is_none() {
                 self.lose(LostData::reference(text));
             }
-            return Ok(iri.map(Node::Iri));
+            return iri.map(Node::Iri);
         }
         let iri = self.iri(text.as_str().to_owned());
         if self.predicates.len() == MAX_PREDICATES {
@@ -118,6 +112,6 @@ impl Identities {
         }
         self.text += text.len();
         self.predicates.insert(text.clone(), iri.clone());
-        Ok(iri.map(Node::Iri))
+        iri.map(Node::Iri)
     }
 }

@@ -75,17 +75,6 @@ async fn an_item_larger_than_the_item_limit_fails() {
 }
 
 #[tokio::test]
-async fn more_labelled_blank_nodes_than_the_table_limit_fail() {
-    let mut settings = options();
-    settings.limits = ReadLimits::default().with_max_blank_nodes(size(2));
-    let input = br#"[{"@id":"_:a","urn:p":{"@id":"_:b"}},{"@id":"_:c","urn:p":"x"}]"#;
-    assert!(matches!(
-        first_error(input, settings).await,
-        DecodeError::ResourceLimit(ResourceLimit::BlankNodes { limit: 2 })
-    ));
-}
-
-#[tokio::test]
 async fn a_context_with_too_many_terms_fails() {
     let mut settings = options();
     settings.limits = ReadLimits::default().with_max_context_terms(size(2));

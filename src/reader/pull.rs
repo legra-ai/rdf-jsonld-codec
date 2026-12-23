@@ -7,7 +7,7 @@ use tokio::io::AsyncRead;
 use super::document::{Document, Next, limit_error};
 use super::input::EventSource;
 use super::unit::{Outcome, Unit};
-use super::{DecodeError, ExpandContext, ReadOptions, ReaderBuffers, ResourceLimit};
+use super::{DecodeError, ExpandContext, ReadOptions, ReaderBuffers};
 use crate::context::{
     ContextResolver, DocumentLoader, DocumentRequest, NoDocumentLoader, RequestProfile,
 };
@@ -18,7 +18,7 @@ use crate::expand::iri::KeywordSet;
 use crate::json::{JsonValue, LexerLimits};
 use crate::limit::LimitedInput;
 use crate::loss::{DataLoss, LossKind, LostData};
-use crate::rdf::{BlankNodeTable, Identities, NodeOrdinal, RdfWalker, Statement, WalkHalt};
+use crate::rdf::{BlankNodes, Identities, NodeOrdinal, RdfWalker, Statement};
 use crate::writer::RdfDirection;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -93,7 +93,7 @@ impl<R: AsyncRead + Unpin, L> JsonLdReader<R, L> {
     where
         T: Bos<str> + AsRef<str>,
     {
-        BlankNodeTable::origin(blank.label())
+        BlankNodes::origin(blank.label())
     }
 
     /// Which node object of the document the last statement came from.
@@ -213,11 +213,7 @@ impl<R: AsyncRead + Unpin, L: DocumentLoader> JsonLdReader<R, L> {
                 buffers.tree,
             ),
             resolver,
-            identities: Identities::new(
-                options.scope.clone(),
-                options.limits.max_blank_nodes,
-                buffers.identities,
-            ),
+            identities: Identities::new(options.scope.clone(), buffers.identities),
             walker: RdfWalker::new(
                 options.rdf_direction,
                 options.json_literals,
@@ -304,14 +300,7 @@ impl<R: AsyncRead + Unpin, L: DocumentLoader> JsonLdReader<R, L> {
             let next = self
                 .walker
                 .next(&mut self.identities)
-                .map_err(|halt| match halt {
-                    WalkHalt::BlankTableFull => {
-                        DecodeError::ResourceLimit(ResourceLimit::BlankNodes {
-                            limit: self.options.limits.max_blank_nodes,
-                        })
-                    }
-                    WalkHalt::Lost(lost) => DecodeError::DataLoss(lost),
-                })?;
+                .map_err(DecodeError::DataLoss)?;
             match next {
                 Some(statement)
                     if statement.is_generalized() && !self.options.produce_generalized_rdf =>

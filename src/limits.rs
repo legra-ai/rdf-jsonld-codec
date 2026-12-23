@@ -17,7 +17,6 @@ pub struct ReadLimits {
     pub(crate) max_item_bytes: usize,
     pub(crate) max_context_terms: usize,
     pub(crate) max_remote_context_depth: usize,
-    pub(crate) max_blank_nodes: usize,
     pub(crate) memory: MemoryPlan,
 }
 
@@ -29,7 +28,6 @@ impl Default for ReadLimits {
             max_item_bytes: 16 * 1024 * 1024,
             max_context_terms: 4096,
             max_remote_context_depth: 32,
-            max_blank_nodes: 1 << 20,
             memory: MemoryPlan::DEFAULT_PLAN,
         }
     }
@@ -49,8 +47,8 @@ impl ReadLimits {
     ///
     /// It is *not* a cap on the reader's whole heap. What a document forces
     /// the reader to hold comes on top, under the other limits: the retained
-    /// item and its expansion, a token longer than the window, contexts,
-    /// blank node labels and up to 1024 names in each of three tables. The
+    /// item and its expansion, a token longer than the window, contexts
+    /// and up to 1024 names in each of three tables. The
     /// README lists every part.
     ///
     /// # Errors
@@ -98,13 +96,6 @@ impl ReadLimits {
         self
     }
 
-    /// Most distinct labelled blank nodes in one document.
-    #[must_use]
-    pub fn with_max_blank_nodes(mut self, value: NonZeroUsize) -> Self {
-        self.max_blank_nodes = value.get();
-        self
-    }
-
     pub fn max_depth(&self) -> usize {
         self.max_depth
     }
@@ -123,9 +114,5 @@ impl ReadLimits {
 
     pub fn max_remote_context_depth(&self) -> usize {
         self.max_remote_context_depth
-    }
-
-    pub fn max_blank_nodes(&self) -> usize {
-        self.max_blank_nodes
     }
 }

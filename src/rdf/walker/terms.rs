@@ -4,7 +4,6 @@ use super::{GraphRef, NodeFrame, RdfWalker, Reference, Task};
 use crate::expand::iri::TRIPLE;
 use crate::json::JsonValue;
 use crate::loss::{LossKind, LostData};
-use crate::rdf::blank::BlankTableFull;
 use crate::rdf::identities::Identities;
 use crate::rdf::literal::Converted;
 use crate::rdf::{Node, ObjectTerm, Statement};
@@ -16,12 +15,7 @@ impl RdfWalker {
     }
 
     /// One value of the edges task at `index`.
-    pub(super) fn edge(
-        &mut self,
-        index: usize,
-        value: JsonValue,
-        ids: &mut Identities,
-    ) -> Result<(), BlankTableFull> {
+    pub(super) fn edge(&mut self, index: usize, value: JsonValue, ids: &mut Identities) {
         let Task::Edges {
             owner,
             predicate,
@@ -38,7 +32,7 @@ impl RdfWalker {
         };
         let (owner, reverse) = (*owner, *reverse);
         let graph = self.frame(owner).graph();
-        let object = self.object_term(value, graph, ids)?;
+        let object = self.object_term(value, graph, ids);
         let subject = self.frame(owner).subject.clone();
         if reverse {
             let source = match object {
@@ -49,21 +43,16 @@ impl RdfWalker {
         } else {
             self.emit(subject, predicate, object, graph);
         }
-        Ok(())
     }
 
     /// The first item of the list task on top; the rest follows in a new
     /// cell, walked before anything the item itself started.
-    pub(super) fn list_item(
-        &mut self,
-        item: JsonValue,
-        ids: &mut Identities,
-    ) -> Result<(), BlankTableFull> {
+    pub(super) fn list_item(&mut self, item: JsonValue, ids: &mut Identities) {
         let Some(Task::List(cell, items, graph)) = self.tasks.pop() else {
             unreachable!("the top task is a list");
         };
         self.unlabelled -= 1;
-        let first = self.object_term(item, graph, ids)?;
+        let first = self.object_term(item, graph, ids);
         let more = items.len() > 0;
         let rest = if more {
             Node::Blank(ids.blanks.fresh())
@@ -82,7 +71,6 @@ impl RdfWalker {
         if more {
             self.push_list(rest, items, graph);
         }
-        Ok(())
     }
 
     fn push_list(&mut self, cell: Node, items: std::vec::IntoIter<JsonValue>, graph: GraphRef) {
@@ -95,17 +83,17 @@ impl RdfWalker {
         value: JsonValue,
         graph: GraphRef,
         ids: &mut Identities,
-    ) -> Result<Option<ObjectTerm>, BlankTableFull> {
+    ) -> Option<ObjectTerm> {
         let mut object = match value {
             JsonValue::Object(object) => object,
             // A type value: an IRI or blank node reference.
             JsonValue::String(text) => {
-                return Ok(ids.owned_node(text)?.map(ObjectTerm::Node));
+                return ids.owned_node(text).map(ObjectTerm::Node);
             }
-            _ => return Ok(None),
+            _ => return None,
         };
         if object.contains_key("@value") {
-            return Ok(match self.policy.convert(object) {
+            return match self.policy.convert(object) {
                 Converted::Literal(literal) => Some(ObjectTerm::Literal(literal)),
                 Converted::Lost(lost) => {
                     ids.lose(lost);
@@ -116,28 +104,28 @@ impl RdfWalker {
                     language,
                     direction,
                 } => Some(self.compound(lexical, language, direction, graph, ids)),
-            });
+            };
         }
         if let Some(list) = object.remove("@list") {
             let items = list.into_array();
             if items.is_empty() {
-                return Ok(Some(ObjectTerm::Node(
+                return Some(ObjectTerm::Node(
                     self.policy.constants.vocabulary.nil.clone(),
-                )));
+                ));
             }
             let head = Node::Blank(ids.blanks.fresh());
             self.push_list(head.clone(), items.into_iter(), graph);
-            return Ok(Some(ObjectTerm::Node(head)));
+            return Some(ObjectTerm::Node(head));
         }
         if self.triple_terms
             && let Some(node) = object.remove(TRIPLE)
         {
             return self.triple_term(node, ids);
         }
-        let frame = NodeFrame::new(object, graph, ids)?;
+        let frame = NodeFrame::new(object, graph, ids);
         let term = frame.subject.clone().map(ObjectTerm::Node);
         self.open(frame);
-        Ok(term)
+        term
     }
 
     /// A compound literal node: its value, language and direction.
@@ -177,18 +165,15 @@ impl RdfWalker {
         ObjectTerm::Node(node)
     }
 
-    pub(super) fn identify(
-        id: Option<JsonValue>,
-        ids: &mut Identities,
-    ) -> Result<Reference, BlankTableFull> {
+    pub(super) fn identify(id: Option<JsonValue>, ids: &mut Identities) -> Reference {
         match id {
             Some(JsonValue::String(text)) => ids.owned_node(text),
             // Expansion made it null: its text had the form of a keyword.
             Some(_) => {
                 ids.lose(LostData::new(LossKind::Keyword, "@id"));
-                Ok(None)
+                None
             }
-            None => Ok(Some(Node::Blank(ids.blanks.fresh()))),
+            None => Some(Node::Blank(ids.blanks.fresh())),
         }
     }
 

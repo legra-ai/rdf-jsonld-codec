@@ -11,8 +11,8 @@ processing mode, a byte cap and a maximum number of output quads.
 
 A bounded incremental tokenizer feeds the reader. `ReadLimits` bounds
 nesting depth, the size of one JSON token, the size of one retained item,
-the term definitions of an active context, the chain of remote contexts
-and the number of labelled blank nodes. JSON-LD cannot always expand a
+the term definitions of an active context and the chain of remote contexts.
+Blank nodes take no memory. JSON-LD cannot always expand a
 member before later members of its object are known, for example when
 `@context` follows data, so the reader retains one item at a time: one
 top-level array element, or one member of a top-level `@graph` in
@@ -278,7 +278,6 @@ document and come on top:
 | The item being read, its expansion and the statements walked from it | `with_max_item_bytes`, 16 MiB by default, for the item |
 | Active and remembered contexts | `with_max_context_terms`, 4096 terms by default |
 | Remote contexts loaded for the document | the `ContextLimits` of the resolver, which also has a cache of its own |
-| Labelled blank nodes | `with_max_blank_nodes`, 1,048,576 by default |
 | Member names, vocabulary expansions and predicate IRIs seen | 1024 entries in each of three tables, fixed |
 
 The source has its own memory: `tokio::fs::File` buffers as much as the
