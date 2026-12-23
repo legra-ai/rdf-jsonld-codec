@@ -53,7 +53,9 @@ if an in-progress read is cancelled.
 `write_dataset_item` also emits explicit named graph declarations as named
 graph objects with an empty `@graph` array. The default graph is implicit.
 The writer checks the caller's output-item byte limit before touching the
-sink and awaits all writes. It retains no index of earlier subjects, predicates, or
+sink and awaits all writes. Call `grouping_subjects()` to write consecutive
+quads about one subject as one node object, within the same item limit.
+The writer retains no index of earlier subjects, predicates, or
 graphs. The writer uses one caller-selected blank-node scope to prevent
 collisions and encodes labels without including the scope IRI in the output.
 A different scope or RDF 1.2 term is an explicit error. Set `use_rdf_type`

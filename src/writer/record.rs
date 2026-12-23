@@ -18,6 +18,9 @@ use crate::json::{JsonLexer, LexerLimits, Step};
 pub(super) struct Record {
     pub(super) bytes: Vec<u8>,
     pub(super) max: usize,
+    /// Where the first type or property value of a staged quad ends, and the
+    /// item's closing brackets begin.
+    pub(super) first_object_end: usize,
 }
 
 impl Record {
@@ -30,15 +33,10 @@ impl Record {
         self.raw(b"{")?;
         // Streaming JSON-LD requires @type to precede @id.
         let keyword_type = match (options.use_rdf_type, predicate, object) {
-            (false, RDF_TYPE, Term::Iri(iri)) => {
+            (false, RDF_TYPE, Term::Iri(_) | Term::BlankNode(_)) => {
                 self.raw(br#""@type":["#)?;
-                self.string(iri.as_str())?;
-                self.raw(b"],")?;
-                true
-            }
-            (false, RDF_TYPE, Term::BlankNode(id)) => {
-                self.raw(br#""@type":["#)?;
-                self.blank(id, scope)?;
+                self.type_object(object, scope)?;
+                self.first_object_end = self.bytes.len();
                 self.raw(b"],")?;
                 true
             }
@@ -48,12 +46,26 @@ impl Record {
         self.subject(triple.subject(), scope)?;
         if !keyword_type {
             self.property(predicate, object, options)?;
+            self.first_object_end = self.bytes.len() - 1;
         }
         self.raw(b"}")?;
         if named {
             self.raw(b"]}")?;
         }
         Ok(())
+    }
+
+    /// The value of `@type` for a type statement's object.
+    pub(super) fn type_object(
+        &mut self,
+        object: &Term,
+        scope: &Iri<String>,
+    ) -> Result<(), EncodeError> {
+        match object {
+            Term::Iri(iri) => self.string(iri.as_str()),
+            Term::BlankNode(id) => self.blank(id, scope),
+            _ => Err(EncodeError::UnsupportedTerm),
+        }
     }
 
     pub(super) fn subject(

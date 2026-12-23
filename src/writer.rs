@@ -8,11 +8,13 @@ use xsd_datatypes::XsdNumericDatatype;
 use crate::json::JsonSyntaxError;
 
 mod indexed;
+mod node;
 mod record;
 
 pub use indexed::{
     IndexedCursor, IndexedDataset, IndexedWriteError, IndexedWriteOptions, ListCellTypes, Scan,
 };
+use node::OpenNode;
 use record::Record;
 
 const RDF_FIRST: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#first";
@@ -86,7 +88,8 @@ enum State {
 
 /// Write expanded JSON-LD in RDF 1.1 conversion mode.
 ///
-/// Each quad becomes one array item. Named graph items carry a graph wrapper.
+/// Each quad becomes one array item, unless the writer
+/// [groups subjects](Self::grouping_subjects). Named graph items carry a graph wrapper.
 /// A named graph declaration becomes a wrapper with an empty graph array.
 /// The writer retains one bounded item and no registry of earlier statements.
 /// Blank labels are mapped injectively within the selected document scope
@@ -95,6 +98,8 @@ pub struct JsonLdWriter<W> {
     sink: W,
     record: Record,
     options: WriteOptions,
+    grouping: bool,
+    open: Option<OpenNode>,
     started: bool,
     state: State,
 }
@@ -106,11 +111,29 @@ impl<W: AsyncWrite + Unpin> JsonLdWriter<W> {
             record: Record {
                 bytes: Vec::new(),
                 max: options.max_item_bytes,
+                first_object_end: 0,
             },
             options,
+            grouping: false,
+            open: None,
             started: false,
             state: State::Ready,
         }
+    }
+
+    /// Write consecutive quads about one subject in one graph as one node
+    /// object, for a smaller document. The writer still holds one statement
+    /// at a time, and closes a node object before it exceeds the item limit.
+    /// A subject also gets another node object when a property comes back
+    /// after a different one, or a type comes after a property: a JSON key
+    /// must not repeat, and streaming JSON-LD wants types first.
+    ///
+    /// The end of a node object is written with the next statement or by
+    /// [`finish`](Self::finish).
+    #[must_use]
+    pub fn grouping_subjects(mut self) -> Self {
+        self.grouping = true;
+        self
     }
 
     /// Validate and stage one item before writing to the sink. A validation
@@ -118,10 +141,19 @@ impl<W: AsyncWrite + Unpin> JsonLdWriter<W> {
     /// leave partial bytes and make the writer unusable.
     pub async fn write_quad(&mut self, quad: &Quad) -> Result<(), EncodeError> {
         self.ensure_ready()?;
+        if let Some(open) = &mut self.open
+            && open.extend(quad, &mut self.record, &self.options)?
+        {
+            return self.deliver(None).await;
+        }
         self.record.bytes.clear();
         self.record.quad(quad, &self.options)?;
-
-        self.write_staged_item().await
+        let next = self
+            .grouping
+            .then(|| OpenNode::begin(quad, &mut self.record, &self.options));
+        self.write_staged_item().await?;
+        self.open = next;
+        Ok(())
     }
 
     /// Write one shared dataset item, preserving named graph declarations
@@ -143,11 +175,28 @@ impl<W: AsyncWrite + Unpin> JsonLdWriter<W> {
         }
     }
 
+    /// Close the open node object, if any, and write the staged item.
     async fn write_staged_item(&mut self) -> Result<(), EncodeError> {
-        self.state = State::Writing;
         let separator = if self.started { b"," } else { b"[" };
+        let open = self.open.take();
+        self.deliver(Some((
+            open.as_ref().map_or(&[], OpenNode::ending),
+            separator,
+        )))
+        .await?;
+        self.started = true;
+        Ok(())
+    }
+
+    /// Write the staged bytes, after the end of the previous item and a
+    /// separator if they start an item.
+    async fn deliver(&mut self, before: Option<(&[u8], &[u8])>) -> Result<(), EncodeError> {
+        self.state = State::Writing;
         let result = async {
-            self.sink.write_all(separator).await?;
+            if let Some((ending, separator)) = before {
+                self.sink.write_all(ending).await?;
+                self.sink.write_all(separator).await?;
+            }
             self.sink.write_all(&self.record.bytes).await
         }
         .await;
@@ -155,8 +204,6 @@ impl<W: AsyncWrite + Unpin> JsonLdWriter<W> {
             self.state = State::Failed;
             return Err(error.into());
         }
-
-        self.started = true;
         self.state = State::Ready;
         Ok(())
     }
@@ -164,6 +211,9 @@ impl<W: AsyncWrite + Unpin> JsonLdWriter<W> {
     /// Close the JSON array and flush, returning the caller's sink.
     pub async fn finish(mut self) -> Result<W, EncodeError> {
         self.ensure_ready()?;
+        if let Some(open) = self.open.take() {
+            self.sink.write_all(open.ending()).await?;
+        }
         let ending = if self.started { b"]".as_slice() } else { b"[]" };
         self.sink.write_all(ending).await?;
         self.sink.flush().await?;
