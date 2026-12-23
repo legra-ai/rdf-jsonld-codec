@@ -12,8 +12,6 @@ pub enum ResourceLimit {
     ItemBytes { limit: usize },
     #[error("an active context exceeds {limit} term definitions")]
     ContextTerms { limit: usize },
-    #[error("the document labels more than {limit} blank nodes")]
-    BlankNodes { limit: usize },
 }
 
 /// Failure to produce the next complete RDF quad.

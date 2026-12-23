@@ -5,7 +5,6 @@ mod triple;
 
 use std::collections::VecDeque;
 
-use super::blank::BlankTableFull;
 use super::identities::Identities;
 use super::literal::{Constants, LiteralPolicy};
 use super::{Node, NodeOrdinal, Statement};
@@ -26,20 +25,6 @@ pub(super) enum GraphRef {
 
 /// A reference that may fail to be a well-formed node.
 pub(super) type Reference = Option<Node>;
-
-/// Why a walk stopped.
-#[derive(Debug)]
-pub(crate) enum WalkHalt {
-    BlankTableFull,
-    /// A statement would be left out, which the caller refuses.
-    Lost(LostData),
-}
-
-impl From<BlankTableFull> for WalkHalt {
-    fn from(_: BlankTableFull) -> Self {
-        Self::BlankTableFull
-    }
-}
 
 /// The entries of a node object still to walk, in walking order: regular
 /// properties from the last, then `@included`, `@graph`, `@reverse`
@@ -173,7 +158,7 @@ impl RdfWalker {
     }
 
     /// The next statement of this item, or `None` once it is exhausted.
-    pub(crate) fn next(&mut self, ids: &mut Identities) -> Result<Option<Statement>, WalkHalt> {
+    pub(crate) fn next(&mut self, ids: &mut Identities) -> Result<Option<Statement>, LostData> {
         loop {
             if let Some(statement) = self.ready.pop_front() {
                 return Ok(Some(statement));
@@ -181,16 +166,16 @@ impl RdfWalker {
             if self.tasks.is_empty() {
                 return Ok(None);
             }
-            self.step(ids)?;
+            self.step(ids);
             if self.data_loss == DataLoss::Refuse
                 && let Some(lost) = ids.take_lost()
             {
-                return Err(WalkHalt::Lost(lost));
+                return Err(lost);
             }
         }
     }
 
-    fn step(&mut self, ids: &mut Identities) -> Result<(), BlankTableFull> {
+    fn step(&mut self, ids: &mut Identities) {
         let top = self.tasks.len() - 1;
         match &mut self.tasks[top] {
             Task::Member(..) => {
@@ -201,14 +186,14 @@ impl RdfWalker {
                     self.ordinal.advance();
                 }
                 if let JsonValue::Object(object) = member {
-                    let frame = NodeFrame::new(object, graph, ids)?;
+                    let frame = NodeFrame::new(object, graph, ids);
                     self.open(frame);
                 }
             }
             Task::Node => {
                 let index = self.frames.len() - 1;
                 match self.frames[index].next_part(index) {
-                    Some(part) => self.part(part, index, ids)?,
+                    Some(part) => self.part(part, index, ids),
                     None => {
                         self.tasks.pop();
                         if self.frames.pop().is_some_and(|frame| frame.unlabelled) {
@@ -218,19 +203,18 @@ impl RdfWalker {
                 }
             }
             Task::Edges { values, .. } => match values.next() {
-                Some(value) => self.edge(top, value, ids)?,
+                Some(value) => self.edge(top, value, ids),
                 None => {
                     self.tasks.pop();
                 }
             },
             Task::List(_, items, _) => match items.next() {
-                Some(item) => self.list_item(item, ids)?,
+                Some(item) => self.list_item(item, ids),
                 None => {
                     self.tasks.pop();
                 }
             },
         }
-        Ok(())
     }
 
     /// Walk the node of `frame` next.
@@ -243,12 +227,7 @@ impl RdfWalker {
     }
 
     /// Act on one part of the node frame at `owner`.
-    fn part(
-        &mut self,
-        part: Part,
-        owner: usize,
-        ids: &mut Identities,
-    ) -> Result<(), BlankTableFull> {
+    fn part(&mut self, part: Part, owner: usize, ids: &mut Identities) {
         match part {
             Part::Members(members, graph) => self.tasks.extend(
                 members
@@ -258,7 +237,7 @@ impl RdfWalker {
                     .map(|member| Task::Member(member, graph)),
             ),
             Part::Edges(key, values, reverse) => {
-                let predicate = ids.predicate(&key)?;
+                let predicate = ids.predicate(&key);
                 self.edges(owner, predicate, values, reverse);
             }
             Part::Types(types) => {
@@ -266,7 +245,6 @@ impl RdfWalker {
                 self.edges(owner, predicate, types, false);
             }
         }
-        Ok(())
     }
 
     fn edges(&mut self, owner: usize, predicate: Reference, values: JsonValue, reverse: bool) {
@@ -290,11 +268,7 @@ impl NodeFrame {
     /// The frame of a node object, identified by its `@id` or a fresh
     /// blank node. Keywords sort before IRIs and blank node identifiers,
     /// so they are read from the front without searching.
-    pub(super) fn new(
-        object: JsonObject,
-        graph: GraphRef,
-        ids: &mut Identities,
-    ) -> Result<Self, BlankTableFull> {
+    pub(super) fn new(object: JsonObject, graph: GraphRef, ids: &mut Identities) -> Self {
         let mut properties = object.into_iter();
         let (mut id, mut types, mut rare, mut first) = (None, None, None::<Box<RareParts>>, None);
         for (key, value) in properties.by_ref() {
@@ -315,15 +289,15 @@ impl NodeFrame {
                 _ => {}
             }
         }
-        Ok(Self {
+        Self {
             unlabelled: id.is_none(),
-            subject: RdfWalker::identify(id, ids)?,
+            subject: RdfWalker::identify(id, ids),
             graph,
             properties,
             first,
             types,
             rare,
-        })
+        }
     }
 
     /// The next part of this frame, which sits at `index` among the frames.

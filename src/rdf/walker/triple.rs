@@ -3,7 +3,6 @@
 use super::RdfWalker;
 use crate::expand::iri::TRIPLE;
 use crate::json::JsonValue;
-use crate::rdf::blank::BlankTableFull;
 use crate::rdf::identities::Identities;
 use crate::rdf::literal::Converted;
 use crate::rdf::{Node, ObjectTerm, TripleTerm};
@@ -18,9 +17,9 @@ impl RdfWalker {
         &mut self,
         node: JsonValue,
         ids: &mut Identities,
-    ) -> Result<Option<ObjectTerm>, BlankTableFull> {
+    ) -> Option<ObjectTerm> {
         let JsonValue::Object(node) = node else {
-            return Ok(None);
+            return None;
         };
         let (mut id, mut edge) = (None, None);
         for (key, value) in node {
@@ -30,43 +29,37 @@ impl RdfWalker {
                     edge = Some((Some(self.policy.constants.vocabulary.kind.clone()), value))
                 }
                 keyword if keyword.starts_with('@') => {}
-                _ => edge = Some((ids.predicate(&key)?, value)),
+                _ => edge = Some((ids.predicate(&key), value)),
             }
         }
-        let subject = Self::identify(id, ids)?;
-        let Some((predicate, values)) = edge else {
-            return Ok(None);
-        };
+        let subject = Self::identify(id, ids);
+        let (predicate, values) = edge?;
         let object = match values.into_array().into_iter().next() {
-            Some(value) => self.triple_object(value, ids)?,
+            Some(value) => self.triple_object(value, ids),
             None => None,
         };
         let (Some(subject), Some(predicate), Some(object)) = (subject, predicate, object) else {
-            return Ok(None);
+            return None;
         };
-        Ok(Some(ObjectTerm::Triple(Box::new(TripleTerm {
+        Some(ObjectTerm::Triple(Box::new(TripleTerm {
             subject,
             predicate,
             object,
-        }))))
+        })))
     }
 
-    fn triple_object(
-        &mut self,
-        value: JsonValue,
-        ids: &mut Identities,
-    ) -> Result<Option<ObjectTerm>, BlankTableFull> {
+    fn triple_object(&mut self, value: JsonValue, ids: &mut Identities) -> Option<ObjectTerm> {
         let mut object = match value {
             JsonValue::Object(object) => object,
             // A type value: an IRI or blank node reference.
-            JsonValue::String(text) => return Ok(ids.owned_node(text)?.map(ObjectTerm::Node)),
-            _ => return Ok(None),
+            JsonValue::String(text) => return ids.owned_node(text).map(ObjectTerm::Node),
+            _ => return None,
         };
         if let Some(node) = object.remove(TRIPLE) {
             return self.triple_term(node, ids);
         }
         if object.contains_key("@value") {
-            return Ok(match self.policy.convert(object) {
+            return match self.policy.convert(object) {
                 Converted::Literal(literal) => Some(ObjectTerm::Literal(literal)),
                 // Expansion refuses a compound literal here.
                 Converted::Compound { .. } => None,
@@ -74,12 +67,12 @@ impl RdfWalker {
                     ids.lose(lost);
                     None
                 }
-            });
+            };
         }
         if object.contains_key("@list") {
             let nil: Node = self.policy.constants.vocabulary.nil.clone();
-            return Ok(Some(ObjectTerm::Node(nil)));
+            return Some(ObjectTerm::Node(nil));
         }
-        Ok(Self::identify(object.remove("@id"), ids)?.map(ObjectTerm::Node))
+        Self::identify(object.remove("@id"), ids).map(ObjectTerm::Node)
     }
 }

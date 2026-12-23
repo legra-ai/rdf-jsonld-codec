@@ -1,50 +1,19 @@
 //! Document-scoped blank node identifier issuance.
 
-use std::collections::HashMap;
-use std::hash::BuildHasherDefault;
-
 use iri_rfc3987::Iri;
 use rdf_structural_model::{BlankNodeId, BlankNodeOrigin};
 
-use crate::budget::Retained;
-use crate::json::FxHasher;
-
-/// The document's blank node table reached its configured size.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct BlankTableFull;
-
-/// Identifiers by document label.
-pub(super) type BlankLabels = HashMap<String, BlankNodeId, BuildHasherDefault<FxHasher>>;
-
-/// Maps document labels to issued identifiers for the whole document.
+/// Issues the identifiers of one document. A label follows from the document's
+/// label or from a counter, so nothing is kept per node.
 #[derive(Debug)]
-pub(crate) struct BlankNodeTable {
+pub(crate) struct BlankNodes {
     scope: Iri<String>,
-    // bounded: at most `max_entries` labelled blank nodes per document.
-    labels: BlankLabels,
-    max_entries: usize,
     counter: u64,
 }
 
-impl BlankNodeTable {
-    /// An empty table in the room of `labels`, which is empty.
-    pub(super) fn new(scope: Iri<String>, max_entries: usize, labels: BlankLabels) -> Self {
-        Self {
-            scope,
-            labels,
-            max_entries,
-            counter: 0,
-        }
-    }
-
-    /// The room of the table; every label is forgotten.
-    pub(super) fn into_labels(self) -> BlankLabels {
-        if !Retained::allows(self.labels.capacity(), 0) {
-            return BlankLabels::default();
-        }
-        let mut labels = self.labels;
-        labels.clear();
-        labels
+impl BlankNodes {
+    pub(super) const fn new(scope: Iri<String>) -> Self {
+        Self { scope, counter: 0 }
     }
 
     /// A new identifier not tied to any document label.
@@ -114,16 +83,8 @@ impl BlankNodeTable {
         label
     }
 
-    /// The identifier issued for a document label such as `_:x`.
-    pub(crate) fn labelled(&mut self, label: &str) -> Result<BlankNodeId, BlankTableFull> {
-        if let Some(id) = self.labels.get(label) {
-            return Ok(id.clone());
-        }
-        if self.labels.len() == self.max_entries {
-            return Err(BlankTableFull);
-        }
-        let id = self.issue(Self::of_document(label));
-        self.labels.insert(label.to_owned(), id.clone());
-        Ok(id)
+    /// The identifier of the document label `_:x`.
+    pub(crate) fn labelled(&self, label: &str) -> BlankNodeId {
+        self.issue(Self::of_document(label))
     }
 }
