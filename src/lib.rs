@@ -8,6 +8,7 @@ mod jcs;
 mod json;
 mod limit;
 mod limits;
+mod loss;
 mod rdf;
 mod reader;
 
@@ -19,7 +20,9 @@ pub use error::{JsonLdError, JsonLdErrorCode};
 pub use jcs::JsonLiteralForm;
 pub use json::{JsonSyntaxError, JsonSyntaxReason};
 pub use limits::ReadLimits;
+pub use loss::{DataLoss, LossKind, LostData};
 pub use memory_budget::reader::{MemoryBudget, MemoryBudgetError};
+pub use rdf::NodeOrdinal;
 pub use rdf_structural_model::{BlankNodeOrigin, DocumentPosition};
 pub use reader::{
     DecodeError, ExpandContext, InputForm, JsonLdReader, ProcessingMode, ReadOptions,

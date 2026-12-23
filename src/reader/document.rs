@@ -1,5 +1,7 @@
 //! The top-level document driver: decides what to buffer and what to stream.
 
+mod whole;
+
 use std::sync::Arc;
 
 use iri_rfc3987::Iri;
@@ -12,6 +14,8 @@ use crate::expand::context::{ActiveContext, ContextMemo, ContextProcessor, NameM
 use crate::expand::{Expander, Halt, LimitKind};
 use crate::json::{JsonEvent, Key, KeyOrder, TreeBuilder, TreeError, TreeLimits, TreeScratch};
 use crate::limits::ReadLimits;
+use crate::loss::{LossKind, LostData};
+use whole::Backlog;
 
 /// Where the driver is in the top-level structure.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -43,6 +47,9 @@ pub(super) struct Document {
     memo: ContextMemo,
     names: NameMemo,
     builder: TreeBuilder,
+    /// Units of a top-level object that began to stream, before the next
+    /// read.
+    backlog: Backlog,
 }
 
 /// A unit ready to expand, or the end of the document.
@@ -62,6 +69,7 @@ impl Document {
         names: NameMemo,
         scratch: TreeScratch,
     ) -> Self {
+        let repeats = active.data_loss;
         Self {
             phase: Phase::Start,
             form,
@@ -76,6 +84,7 @@ impl Document {
             builder: TreeBuilder::with_scratch(
                 TreeLimits {
                     max_bytes: limits.max_item_bytes,
+                    repeats,
                 },
                 match form {
                     InputForm::General => KeyOrder::Any,
@@ -83,6 +92,7 @@ impl Document {
                 },
                 scratch,
             ),
+            backlog: Backlog::default(),
         }
     }
 
@@ -125,6 +135,9 @@ impl Document {
         &mut self,
         source: &mut EventSource<R>,
     ) -> Result<Next, DecodeError> {
+        if let Some(unit) = self.backlog.next() {
+            return Ok(Next::Unit(unit));
+        }
         loop {
             let Some(event) = source.next().await? else {
                 self.phase = Phase::End;
@@ -134,15 +147,18 @@ impl Document {
                 (Phase::Start, JsonEvent::StartArray) => self.phase = Phase::Array,
                 (Phase::Start, JsonEvent::StartObject) => {
                     if self.form == InputForm::General {
-                        let tree = self.tree(source, JsonEvent::StartObject, None).await?;
-                        self.phase = Phase::End;
-                        return Ok(Next::Unit(Unit::Document(tree)));
+                        return self.top_level_object(source).await.map(Next::Unit);
                     }
                     self.phase = Phase::Object {
                         context_seen: false,
                     };
                 }
-                (Phase::Start, _) => self.phase = Phase::End,
+                (Phase::Start, scalar) => {
+                    self.phase = Phase::End;
+                    return Ok(Next::Unit(Unit::Document(
+                        self.tree(source, scalar, None).await?,
+                    )));
+                }
                 (Phase::Array | Phase::Graph, JsonEvent::EndArray) => {
                     self.phase = if self.phase == Phase::Graph {
                         Phase::AfterGraph
@@ -250,6 +266,9 @@ fn tree_error(error: TreeError) -> DecodeError {
             DecodeError::ResourceLimit(ResourceLimit::ItemBytes { limit })
         }
         TreeError::StreamingOrder { key } => DecodeError::StreamingOrder { key },
+        TreeError::Repeated { key } => {
+            DecodeError::DataLoss(LostData::new(LossKind::RepeatedMember, key))
+        }
     }
 }
 

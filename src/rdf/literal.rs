@@ -1,12 +1,13 @@
 //! Conversion of expanded value objects to RDF literals.
 
 use iri_rfc3987::Iri;
-use rdf_structural_model::{LanguageTag, Literal};
+use rdf_structural_model::{BaseDirection, LanguageTag, Literal};
 
 use super::Node;
 use super::number::{canonical_double, canonical_integer, is_double};
 use crate::jcs::JsonLiteralForm;
 use crate::json::{JsonObject, JsonValue, MemberOrder};
+use crate::loss::{DataLoss, LossKind, LostData};
 use crate::writer::RdfDirection;
 
 const XSD: &str = "http://www.w3.org/2001/XMLSchema#";
@@ -18,6 +19,7 @@ const I18N: &str = "https://www.w3.org/ns/i18n#";
 #[derive(Debug, Clone)]
 pub(crate) struct LiteralPolicy {
     rdf_direction: Option<RdfDirection>,
+    data_loss: DataLoss,
     json: JsonLiteralForm,
     pub(super) constants: Constants,
     recent: Recent,
@@ -155,18 +157,35 @@ pub(crate) enum Converted {
         direction: String,
     },
     /// The value object has no RDF representation.
-    Skip,
+    Lost(LostData),
+}
+
+impl Converted {
+    /// A literal of a datatype that needs no more than a lexical form. The
+    /// datatypes of language-tagged strings do need more.
+    fn typed(lexical: String, datatype: Iri<String>) -> Self {
+        match Literal::typed(lexical, datatype.clone()) {
+            Ok(literal) => Self::Literal(literal),
+            Err(_) => Self::Lost(LostData::new(LossKind::InvalidLanguage, datatype.as_str())),
+        }
+    }
+
+    fn language(text: &str) -> Self {
+        Self::Lost(LostData::new(LossKind::InvalidLanguage, text))
+    }
 }
 
 impl LiteralPolicy {
     /// A policy using the constant terms of an earlier one, if any.
     pub(super) fn new(
         rdf_direction: Option<RdfDirection>,
+        data_loss: DataLoss,
         json: JsonLiteralForm,
         constants: Option<Constants>,
     ) -> Self {
         Self {
             rdf_direction,
+            data_loss,
             json,
             constants: constants.unwrap_or_else(Constants::new),
             recent: Recent::default(),
@@ -180,7 +199,7 @@ impl LiteralPolicy {
 
     pub(crate) fn convert(&mut self, mut value: JsonObject) -> Converted {
         let Some(raw) = value.remove("@value") else {
-            return Converted::Skip;
+            return Converted::Lost(LostData::new(LossKind::FreeFloating, "@value"));
         };
         let datatype = value.get("@type").and_then(JsonValue::as_str);
         if datatype == Some("@json") {
@@ -199,7 +218,7 @@ impl LiteralPolicy {
             }
             JsonValue::Number(number) => (canonical_integer(number), NativeType::Integer),
             JsonValue::String(text) => (text, NativeType::String),
-            _ => return Converted::Skip,
+            _ => return Converted::Lost(LostData::new(LossKind::FreeFloating, "@value")),
         };
         if let Some(datatype) = datatype {
             return self.typed(lexical, datatype);
@@ -217,28 +236,43 @@ impl LiteralPolicy {
                         direction: direction.to_owned(),
                     };
                 }
-                None => {}
+                Some(RdfDirection::DirLangString) if let Some(language) = language => {
+                    return match (self.recent.tag(language), base_direction(direction)) {
+                        (Some(tag), Some(direction)) => {
+                            Converted::Literal(Literal::directional(lexical, tag, direction))
+                        }
+                        _ => Converted::language(language),
+                    };
+                }
+                Some(RdfDirection::DirLangString) | None => {
+                    if self.data_loss == DataLoss::Refuse {
+                        return Converted::Lost(LostData::new(LossKind::Direction, direction));
+                    }
+                }
             }
         }
         if let Some(language) = language {
             return match self.recent.tag(language) {
                 Some(tag) => Converted::Literal(Literal::language_tagged(lexical, tag)),
-                None => Converted::Skip,
+                None => Converted::language(language),
             };
         }
-        match Literal::typed(lexical, self.constants.datatypes.of(default_type).clone()) {
-            Ok(literal) => Converted::Literal(literal),
-            Err(_) => Converted::Skip,
-        }
+        let datatype = self.constants.datatypes.of(default_type).clone();
+        Converted::typed(lexical, datatype)
     }
 
     fn typed(&mut self, lexical: String, datatype: &str) -> Converted {
-        let Some(datatype) = self.recent.datatype(datatype) else {
-            return Converted::Skip;
-        };
-        match Literal::typed(lexical, datatype) {
-            Ok(literal) => Converted::Literal(literal),
-            Err(_) => Converted::Skip,
+        match self.recent.datatype(datatype) {
+            Some(datatype) => Converted::typed(lexical, datatype),
+            None => Converted::Lost(LostData::reference(datatype)),
         }
+    }
+}
+
+fn base_direction(text: &str) -> Option<BaseDirection> {
+    match text {
+        "ltr" => Some(BaseDirection::Ltr),
+        "rtl" => Some(BaseDirection::Rtl),
+        _ => None,
     }
 }

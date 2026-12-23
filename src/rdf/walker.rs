@@ -8,10 +8,11 @@ use std::collections::VecDeque;
 use super::blank::BlankTableFull;
 use super::identities::Identities;
 use super::literal::{Constants, LiteralPolicy};
-use super::{Node, Statement};
+use super::{Node, NodeOrdinal, Statement};
 use crate::budget::Retained;
 use crate::jcs::JsonLiteralForm;
 use crate::json::{JsonObject, JsonValue, Key, ObjectIntoIter};
+use crate::loss::{DataLoss, LostData};
 use crate::writer::RdfDirection;
 
 /// The graph of a statement: the default graph, the subject of the node
@@ -26,11 +27,27 @@ pub(super) enum GraphRef {
 /// A reference that may fail to be a well-formed node.
 pub(super) type Reference = Option<Node>;
 
+/// Why a walk stopped.
+#[derive(Debug)]
+pub(crate) enum WalkHalt {
+    BlankTableFull,
+    /// A statement would be left out, which the caller refuses.
+    Lost(LostData),
+}
+
+impl From<BlankTableFull> for WalkHalt {
+    fn from(_: BlankTableFull) -> Self {
+        Self::BlankTableFull
+    }
+}
+
 /// The entries of a node object still to walk, in walking order: regular
 /// properties from the last, then `@included`, `@graph`, `@reverse`
 /// properties from the last, and `@type`.
 pub(super) struct NodeFrame {
     pub(super) subject: Reference,
+    /// Whether the subject is a blank node without an identifier.
+    unlabelled: bool,
     graph: GraphRef,
     properties: ObjectIntoIter,
     /// The first regular property, read while looking past the keywords.
@@ -87,6 +104,12 @@ pub(crate) struct RdfWalker {
     pub(super) policy: LiteralPolicy,
     /// Whether expanded items may hold triple terms.
     pub(super) triple_terms: bool,
+    data_loss: DataLoss,
+    ordinal: NodeOrdinal,
+    /// Node frames without an identifier and unfinished lists on the
+    /// stacks: while there is one, implied blank nodes can still be
+    /// mentioned.
+    pub(super) unlabelled: usize,
 }
 
 impl RdfWalker {
@@ -94,6 +117,7 @@ impl RdfWalker {
         rdf_direction: Option<RdfDirection>,
         json: JsonLiteralForm,
         triple_terms: bool,
+        data_loss: DataLoss,
         mut buffers: WalkerBuffers,
     ) -> Self {
         buffers.ready.reserve_exact(1);
@@ -101,8 +125,11 @@ impl RdfWalker {
             tasks: buffers.tasks,
             frames: buffers.frames,
             ready: buffers.ready,
-            policy: LiteralPolicy::new(rdf_direction, json, buffers.constants),
+            policy: LiteralPolicy::new(rdf_direction, data_loss, json, buffers.constants),
             triple_terms,
+            data_loss,
+            ordinal: NodeOrdinal::default(),
+            unlabelled: 0,
         }
     }
 
@@ -123,6 +150,12 @@ impl RdfWalker {
         self.tasks.clear();
         self.frames.clear();
         self.ready.clear();
+        self.unlabelled = 0;
+    }
+
+    /// The ordinal of the last statement returned.
+    pub(crate) const fn ordinal(&self) -> NodeOrdinal {
+        self.ordinal
     }
 
     /// Start walking `item`; the walker keeps its buffers between items.
@@ -140,10 +173,7 @@ impl RdfWalker {
     }
 
     /// The next statement of this item, or `None` once it is exhausted.
-    pub(crate) fn next(
-        &mut self,
-        ids: &mut Identities,
-    ) -> Result<Option<Statement>, BlankTableFull> {
+    pub(crate) fn next(&mut self, ids: &mut Identities) -> Result<Option<Statement>, WalkHalt> {
         loop {
             if let Some(statement) = self.ready.pop_front() {
                 return Ok(Some(statement));
@@ -152,6 +182,11 @@ impl RdfWalker {
                 return Ok(None);
             }
             self.step(ids)?;
+            if self.data_loss == DataLoss::Refuse
+                && let Some(lost) = ids.take_lost()
+            {
+                return Err(WalkHalt::Lost(lost));
+            }
         }
     }
 
@@ -162,6 +197,9 @@ impl RdfWalker {
                 let Some(Task::Member(member, graph)) = self.tasks.pop() else {
                     unreachable!("the top task is a member");
                 };
+                if self.unlabelled == 0 {
+                    self.ordinal.advance();
+                }
                 if let JsonValue::Object(object) = member {
                     let frame = NodeFrame::new(object, graph, ids)?;
                     self.open(frame);
@@ -173,7 +211,9 @@ impl RdfWalker {
                     Some(part) => self.part(part, index, ids)?,
                     None => {
                         self.tasks.pop();
-                        self.frames.pop();
+                        if self.frames.pop().is_some_and(|frame| frame.unlabelled) {
+                            self.unlabelled -= 1;
+                        }
                     }
                 }
             }
@@ -196,6 +236,7 @@ impl RdfWalker {
     /// Walk the node of `frame` next.
     pub(super) fn open(&mut self, frame: NodeFrame) {
         // Frames are few and large: grow one at a time, kept across items.
+        self.unlabelled += usize::from(frame.unlabelled);
         self.frames.reserve_exact(1);
         self.frames.push(frame);
         self.tasks.push(Task::Node);
@@ -275,6 +316,7 @@ impl NodeFrame {
             }
         }
         Ok(Self {
+            unlabelled: id.is_none(),
             subject: RdfWalker::identify(id, ids)?,
             graph,
             properties,

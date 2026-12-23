@@ -10,6 +10,7 @@ use super::blank::{BlankLabels, BlankNodeTable, BlankTableFull};
 use crate::budget::Retained;
 use crate::expand::iri::is_blank;
 use crate::json::{FxHasher, Key};
+use crate::loss::LostData;
 
 /// Most cached predicate IRIs; beyond it the cache restarts empty.
 const MAX_PREDICATES: usize = 1024;
@@ -23,6 +24,8 @@ pub(crate) struct Identities {
     predicates: Predicates,
     /// Bytes of the remembered predicates.
     text: usize,
+    /// The first reference that was not a node since the last look.
+    lost: Option<LostData>,
 }
 
 type Predicates = HashMap<Key, Option<Iri<String>>, BuildHasherDefault<FxHasher>>;
@@ -42,7 +45,24 @@ impl Identities {
             blanks: BlankNodeTable::new(scope, max_blank_nodes, tables.labels),
             predicates: tables.predicates,
             text: tables.text,
+            lost: None,
         }
+    }
+
+    /// Note a part of the document that no statement will have.
+    pub(crate) fn lose(&mut self, lost: LostData) {
+        self.lost.get_or_insert(lost);
+    }
+
+    /// What was noted since the last call.
+    pub(crate) fn take_lost(&mut self) -> Option<LostData> {
+        self.lost.take()
+    }
+
+    fn iri(&mut self, text: String) -> Option<Iri<String>> {
+        Iri::parse_owned(text)
+            .map_err(|(_, text)| self.lose(LostData::reference(&text)))
+            .ok()
     }
 
     /// The tables for another document, without this one's blank nodes.
@@ -68,7 +88,7 @@ impl Identities {
         if is_blank(text) {
             return Ok(Some(Node::Blank(self.blanks.labelled(text)?)));
         }
-        Ok(Iri::parse_owned(text.to_owned()).ok().map(Node::Iri))
+        Ok(self.iri(text.to_owned()).map(Node::Iri))
     }
 
     /// Like [`Self::node`], taking ownership to avoid a copy.
@@ -76,7 +96,7 @@ impl Identities {
         if is_blank(&text) {
             return Ok(Some(Node::Blank(self.blanks.labelled(&text)?)));
         }
-        Ok(Iri::parse_owned(text).ok().map(Node::Iri))
+        Ok(self.iri(text).map(Node::Iri))
     }
 
     /// Like [`Self::node`], memoized for property keys.
@@ -85,9 +105,13 @@ impl Identities {
             return self.node(text);
         }
         if let Some(iri) = self.predicates.get(text.as_str()) {
-            return Ok(iri.clone().map(Node::Iri));
+            let iri = iri.clone();
+            if iri.is_none() {
+                self.lose(LostData::reference(text));
+            }
+            return Ok(iri.map(Node::Iri));
         }
-        let iri = Iri::parse_owned(text.as_str().to_owned()).ok();
+        let iri = self.iri(text.as_str().to_owned());
         if self.predicates.len() == MAX_PREDICATES {
             self.predicates.clear();
             self.text = 0;

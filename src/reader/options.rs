@@ -2,6 +2,7 @@ use iri_rfc3987::Iri;
 
 use crate::jcs::JsonLiteralForm;
 use crate::limits::ReadLimits;
+use crate::loss::DataLoss;
 use crate::writer::RdfDirection;
 
 /// Whether incoming objects follow the streaming profile's ordering rules.
@@ -47,7 +48,8 @@ pub struct ReadOptions {
     pub max_quads: usize,
     /// Lexical form of RDF JSON literals. `Jcs` implements `useJCS`.
     pub json_literals: JsonLiteralForm,
-    /// The `rdfDirection` option. `None` drops the base direction.
+    /// The `rdfDirection` option, or RDF 1.2 literals. `None` drops the base
+    /// direction.
     pub rdf_direction: Option<RdfDirection>,
     /// The `expandContext` option.
     pub expand_context: Option<ExpandContext>,
@@ -66,6 +68,11 @@ pub struct ReadOptions {
     /// the default, `@triple` is ignored like any unknown keyword, which is
     /// what JSON-LD 1.1 prescribes.
     pub triple_terms: bool,
+    /// Whether to refuse a document whose statements would not say all that
+    /// it says, such as one with a relative IRI and no base, or with a
+    /// keyword of a later draft. The default follows JSON-LD 1.1, which
+    /// leaves such parts out.
+    pub data_loss: DataLoss,
     /// Bounds on retained state.
     pub limits: ReadLimits,
 }
@@ -87,6 +94,7 @@ impl ReadOptions {
             expand_context: None,
             produce_generalized_rdf: false,
             triple_terms: false,
+            data_loss: DataLoss::Allow,
             limits: ReadLimits::default(),
         }
     }

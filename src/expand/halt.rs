@@ -1,6 +1,7 @@
 use iri_rfc3987::Iri;
 
 use crate::error::{JsonLdError, JsonLdErrorCode};
+use crate::loss::LostData;
 
 /// Why expansion of one unit stopped before producing a result.
 #[derive(Debug)]
@@ -11,6 +12,8 @@ pub(crate) enum Halt {
     Load(Iri<String>),
     /// A configured resource bound was reached.
     Limit(LimitKind),
+    /// Part of the document would be left out, which the caller refuses.
+    Lost(LostData),
 }
 
 /// The bound a unit exceeded.

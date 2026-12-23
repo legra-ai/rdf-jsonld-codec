@@ -1,0 +1,154 @@
+//! A top-level object in the general form.
+//!
+//! Members may come in any order, so the object is retained until its end:
+//! an `@id` after `@graph` would name the graph, and a late `@context` would
+//! change every member. Only when the `@graph` array makes the object
+//! larger than an item may be does the reader settle for the order that
+//! nearly every document has, `@context` before `@graph` and nothing after
+//! it, and streams the rest of the array.
+
+use tokio::io::AsyncRead;
+
+use super::super::input::EventSource;
+use super::super::unit::Unit;
+use super::super::{DecodeError, ResourceLimit};
+use super::{Document, Phase};
+use crate::json::{JsonEvent, JsonObject, JsonValue, Key};
+use crate::loss::{DataLoss, LossKind, LostData};
+
+/// What was retained of an object when it began to stream.
+#[derive(Default)]
+pub(super) struct Backlog {
+    context: Option<JsonValue>,
+    // bounded: by the item limit and one more item.
+    members: std::vec::IntoIter<JsonValue>,
+}
+
+impl Iterator for Backlog {
+    type Item = Unit;
+
+    fn next(&mut self) -> Option<Unit> {
+        match self.context.take() {
+            Some(context) => Some(Unit::Context(context)),
+            None => self.members.next().map(Unit::GraphMember),
+        }
+    }
+}
+
+/// The members of a top-level object read so far.
+#[derive(Default)]
+struct Members {
+    // bounded: by the item limit, which `bytes` counts towards.
+    list: Vec<(Key, JsonValue)>,
+    bytes: usize,
+}
+
+impl Members {
+    /// Whether a `@graph` that comes next may stream: it is the default
+    /// graph so far, and its context, if any, is known.
+    fn allow_streaming(&self) -> bool {
+        match self.list.as_slice() {
+            [] => true,
+            [(key, _)] => key.as_str() == "@context",
+            _ => false,
+        }
+    }
+}
+
+/// The items of a `@graph` array.
+enum Graph {
+    Whole(JsonValue),
+    /// The array is longer than an item may be; its read items are in the
+    /// backlog.
+    Streams,
+}
+
+impl Document {
+    /// Read the object whose start was the last event: all of it, or up to
+    /// where it begins to stream.
+    pub(super) async fn top_level_object<R: AsyncRead + Unpin>(
+        &mut self,
+        source: &mut EventSource<R>,
+    ) -> Result<Unit, DecodeError> {
+        let mut members = Members::default();
+        loop {
+            match Self::event(source).await? {
+                JsonEvent::Key(key) => {
+                    let first = Self::event(source).await?;
+                    let value = if key.as_str() == "@graph" && first == JsonEvent::StartArray {
+                        match self.graph_array(source, &mut members).await? {
+                            Graph::Whole(items) => items,
+                            Graph::Streams => {
+                                self.phase = Phase::Graph;
+                                return self.backlog.next().ok_or(DecodeError::Stopped);
+                            }
+                        }
+                    } else {
+                        self.builder.count_first(members.bytes);
+                        let value = self.tree(source, first, None).await?;
+                        members.bytes = self.builder.last_bytes();
+                        value
+                    };
+                    members.list.push((key, value));
+                }
+                // Only a member name or the end can follow here.
+                _ => {
+                    self.phase = Phase::End;
+                    return self.whole_object(members).map(Unit::Document);
+                }
+            }
+        }
+    }
+
+    fn whole_object(&self, members: Members) -> Result<JsonValue, DecodeError> {
+        if self.active.data_loss == DataLoss::Refuse
+            && let Some(key) = JsonObject::repeated(&members.list)
+        {
+            return Err(DecodeError::DataLoss(LostData::new(
+                LossKind::RepeatedMember,
+                key.as_str(),
+            )));
+        }
+        Ok(JsonValue::Object(JsonObject::from_members(members.list)))
+    }
+
+    async fn graph_array<R: AsyncRead + Unpin>(
+        &mut self,
+        source: &mut EventSource<R>,
+        members: &mut Members,
+    ) -> Result<Graph, DecodeError> {
+        let limit = self.limits.max_item_bytes;
+        let streams = members.allow_streaming();
+        // bounded: by the item limit and one more item.
+        let mut items = Vec::new();
+        loop {
+            let first = Self::event(source).await?;
+            if first == JsonEvent::EndArray {
+                return Ok(Graph::Whole(JsonValue::Array(items)));
+            }
+            // An item of an array that may stream has the whole limit to
+            // itself, as it will have once the array streams.
+            self.builder
+                .count_first(if streams { 0 } else { members.bytes });
+            items.push(self.tree(source, first, None).await?);
+            let counted = self.builder.last_bytes();
+            members.bytes = if streams {
+                members.bytes + counted
+            } else {
+                counted
+            };
+            if members.bytes > limit {
+                if !streams {
+                    return Err(DecodeError::ResourceLimit(ResourceLimit::ItemBytes {
+                        limit,
+                    }));
+                }
+                self.backlog = Backlog {
+                    context: members.list.pop().map(|(_, context)| context),
+                    members: items.into_iter(),
+                };
+                return Ok(Graph::Streams);
+            }
+        }
+    }
+}

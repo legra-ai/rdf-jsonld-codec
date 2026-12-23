@@ -150,6 +150,16 @@ impl Record {
                 self.string(tag.as_str())?;
                 self.raw(b",")?;
             }
+            LiteralFacets::Directional {
+                language,
+                direction,
+            } if options.rdf_direction == Some(RdfDirection::DirLangString) => {
+                self.raw(br#""@language":"#)?;
+                self.string(language.as_str())?;
+                self.raw(br#","@direction":"#)?;
+                self.string(direction.as_str())?;
+                self.raw(b",")?;
+            }
             LiteralFacets::Directional { .. } => return Err(EncodeError::UnsupportedTerm),
             LiteralFacets::None => {
                 let datatype = literal.metadata().datatype().as_str();

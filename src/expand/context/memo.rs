@@ -163,6 +163,7 @@ impl ActiveContext {
             && self.direction == other.direction
             && self.mode == other.mode
             && self.keywords == other.keywords
+            && self.data_loss == other.data_loss
             && match (&self.previous, &other.previous) {
                 (None, None) => true,
                 (Some(left), Some(right)) => Arc::ptr_eq(left, right),

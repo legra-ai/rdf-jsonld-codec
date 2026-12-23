@@ -6,6 +6,7 @@ use super::error::{JsonSyntaxError, JsonSyntaxReason};
 use super::scan::{self, Literal, Scan, StringToken};
 use super::{JsonEvent, Key, KeyInterner};
 use crate::budget::Retained;
+use crate::loss::{LossKind, LostData};
 
 /// Bounds applied to every token and to container nesting.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -50,6 +51,8 @@ pub(crate) struct JsonLexer {
     expect: Expect,
     limits: LexerLimits,
     names: KeyInterner,
+    /// The first integer that its double does not equal.
+    rounded: Option<LostData>,
 }
 
 impl JsonLexer {
@@ -70,7 +73,14 @@ impl JsonLexer {
             expect: Expect::Value,
             limits,
             names: buffers.names,
+            rounded: None,
         }
+    }
+
+    /// The first integer read so far whose value [`JsonEvent::Number`] does
+    /// not have exactly.
+    pub(crate) fn rounded(&self) -> Option<&LostData> {
+        self.rounded.as_ref()
     }
 
     /// The emptied buffers, with a window of at most `max_window` bytes.
@@ -307,12 +317,33 @@ impl JsonLexer {
         }
     }
 
+    fn number(&mut self) -> Result<Option<f64>, JsonSyntaxError> {
+        /// Up to here every integer is a double.
+        const EXACT: f64 = 9_007_199_254_740_992.0;
+        let start = self.position;
+        let number = self.token(scan::number)?;
+        if let Some(value) = number
+            && value.abs() >= EXACT
+            && self.rounded.is_none()
+        {
+            let text = &self.window[start..self.position];
+            let integer = !text.iter().any(|byte| matches!(byte, b'.' | b'e' | b'E'));
+            if !value.is_finite() || (integer && format!("{value:.0}").as_bytes() != text) {
+                self.rounded = Some(LostData::new(
+                    LossKind::RoundedInteger,
+                    String::from_utf8_lossy(text),
+                ));
+            }
+        }
+        Ok(number)
+    }
+
     fn value(&mut self, byte: u8) -> Result<Step, JsonSyntaxError> {
         let event = match byte {
             b'{' => return self.open(Container::Object),
             b'[' => return self.open(Container::Array),
             b'"' => self.string()?.map(JsonEvent::String),
-            b'-' | b'0'..=b'9' => self.token(scan::number)?.map(JsonEvent::Number),
+            b'-' | b'0'..=b'9' => self.number()?.map(JsonEvent::Number),
             _ => self.token(scan::literal)?.map(|literal| match literal {
                 Literal::True => JsonEvent::Boolean(true),
                 Literal::False => JsonEvent::Boolean(false),
