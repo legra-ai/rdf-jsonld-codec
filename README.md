@@ -100,7 +100,8 @@ the property `rdf:reifies` and a `@triple` value instead.
 - `JsonLdReader::blank_node_origin` tells whether the document labelled a blank
   node (`_:x`) or its syntax implied it: a node object without `@id`, a list
   cell, the node of a compound literal. It also works for blank nodes in triple
-  terms.
+  terms. The label of a node that the document labelled depends on that label only,
+  so `_:x` keeps its label when other parts of the document change.
 - `JsonLdReader::node_ordinal` numbers the parts of the document. A blank node
   that the syntax implied occurs in the statements of one ordinal only, so a
   consumer may forget such nodes when the ordinal changes.

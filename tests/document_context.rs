@@ -191,3 +191,33 @@ async fn a_failed_source_has_no_position() {
     assert!(matches!(error, DecodeError::Io(_)));
     assert_eq!(position, None);
 }
+
+/// What else is in the document does not change the label of `_:x`, and no
+/// two nodes share one.
+#[tokio::test]
+async fn a_labelled_node_keeps_its_label() {
+    async fn subject(before: &str, name: &str) -> String {
+        let json = format!(r#"[{before}{{"@id":"_:{name}","ex:p":"o"}}]"#);
+        let options = ReadOptions::new(Iri::parse_owned("urn:test:document".to_owned()).unwrap());
+        let mut reader = JsonLdReader::new(json.as_bytes(), options).unwrap();
+        let mut last = None;
+        while let Some(quad) = reader.next_quad().await.unwrap() {
+            last = Some(quad);
+        }
+        match last.unwrap().triple().subject() {
+            Subject::BlankNode(id) => {
+                assert!(reader.blank_node_origin(id).is_labelled());
+                id.label().to_owned()
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+    let mut labels = std::collections::HashSet::new();
+    for name in ["x", "g0", "0", "78", "x78", "a.b", "é", "a b"] {
+        let label = subject("", name).await;
+        let after = r#"{"@id":"_:other","ex:p":"o"},{"ex:p":"o"},"#;
+        assert_eq!(label, subject(after, name).await);
+        assert!(label.bytes().all(|byte| byte.is_ascii_alphanumeric()));
+        assert!(labels.insert(label), "{name}");
+    }
+}
