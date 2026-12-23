@@ -38,6 +38,8 @@ literal in [RFC 8785](https://www.rfc-editor.org/rfc/rfc8785) form.
 JSON-LD processing errors carry their specification code as a
 `JsonLdErrorCode`.
 
+`JsonLdReader::prefixes` reports the prefixes of the document's top-level
+context: the terms that may begin a compact IRI, with their IRIs.
 `JsonLdReader::new` refuses remote contexts.
 `JsonLdReader::with_resolver` loads them through a caller's async
 `DocumentLoader` with per-context byte, per-document request, and shared

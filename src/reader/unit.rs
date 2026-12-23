@@ -29,6 +29,28 @@ pub(super) enum Outcome {
 }
 
 impl Unit {
+    /// The context a whole top-level object gives its own members. Expansion
+    /// finds it in the context memo.
+    pub(super) fn document_context(
+        &self,
+        expander: Expander<'_>,
+        active: &ActiveContext,
+        base: Option<&Iri<String>>,
+    ) -> Expanded<Option<ActiveContext>> {
+        let Self::Document(document) = self else {
+            return Ok(None);
+        };
+        document
+            .as_object()
+            .and_then(|object| object.get("@context"))
+            .map(|context| {
+                expander
+                    .contexts
+                    .process(active, context, base, ProcessFlags::DEFAULT)
+            })
+            .transpose()
+    }
+
     pub(super) fn run(
         &self,
         expander: Expander<'_>,
