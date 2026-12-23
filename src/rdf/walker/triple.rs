@@ -69,7 +69,11 @@ impl RdfWalker {
             return Ok(match self.policy.convert(object) {
                 Converted::Literal(literal) => Some(ObjectTerm::Literal(literal)),
                 // Expansion refuses a compound literal here.
-                Converted::Compound { .. } | Converted::Skip => None,
+                Converted::Compound { .. } => None,
+                Converted::Lost(lost) => {
+                    ids.lose(lost);
+                    None
+                }
             });
         }
         if object.contains_key("@list") {

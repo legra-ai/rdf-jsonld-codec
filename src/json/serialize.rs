@@ -6,6 +6,7 @@ use super::JsonValue;
 use super::error::JsonSyntaxError;
 use super::lexer::{JsonLexer, LexerLimits, Step};
 use super::tree::{KeyOrder, TreeBuilder, TreeError, TreeLimits};
+use crate::loss::DataLoss;
 
 /// Order of object members in serialized output.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -23,6 +24,7 @@ impl JsonValue {
         let mut builder = TreeBuilder::new(
             TreeLimits {
                 max_bytes: usize::MAX,
+                repeats: DataLoss::Allow,
             },
             KeyOrder::Any,
         );
@@ -32,7 +34,9 @@ impl JsonValue {
                 {
                     if let Some(value) = builder.push(event).map_err(|error| match error {
                         TreeError::TooLarge { limit } => JsonSyntaxError::ValueLimit { limit },
-                        TreeError::StreamingOrder { .. } => JsonSyntaxError::UnexpectedEof,
+                        TreeError::StreamingOrder { .. } | TreeError::Repeated { .. } => {
+                            JsonSyntaxError::UnexpectedEof
+                        }
                     })? {
                         root = Some(value);
                     }

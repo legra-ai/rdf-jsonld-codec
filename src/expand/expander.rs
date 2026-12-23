@@ -5,7 +5,8 @@ use iri_rfc3987::Iri;
 use super::context::{ActiveContext, Container, ContextProcessor, NameMemo, ProcessFlags};
 use super::halt::{Expanded, Halt};
 use crate::error::JsonLdErrorCode as Code;
-use crate::json::{JsonValue, Key};
+use crate::json::{JsonValue, Key, MemberOrder};
+use crate::loss::{DataLoss, LossKind};
 
 /// Expands elements against active contexts and loaded remote documents.
 #[derive(Clone, Copy)]
@@ -32,6 +33,10 @@ impl Expander<'_> {
             JsonValue::Object(object) => self.object(active, property, object, base_url, from_map),
             scalar => {
                 if property.is_none() || property == Some("@graph") {
+                    if active.data_loss == DataLoss::Refuse {
+                        let text = scalar.canonical(MemberOrder::Utf8);
+                        active.lose(LossKind::FreeFloating, &text)?;
+                    }
                     return Ok(JsonValue::Null);
                 }
                 let scoped;

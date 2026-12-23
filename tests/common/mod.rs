@@ -301,6 +301,7 @@ pub async fn jsonld_dataset(bytes: &[u8]) -> Dataset {
         expand_context: None,
         produce_generalized_rdf: false,
         triple_terms: false,
+        data_loss: rdf_jsonld_codec::DataLoss::Allow,
         limits: rdf_jsonld_codec::ReadLimits::default(),
     };
     let mut reader = rdf_jsonld_codec::JsonLdReader::new(bytes, options).unwrap();

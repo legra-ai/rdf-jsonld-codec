@@ -3,6 +3,7 @@ use std::io;
 use crate::context::ContextLoadError;
 use crate::error::JsonLdError;
 use crate::json::JsonSyntaxError;
+use crate::loss::LostData;
 
 /// A configured bound of [`crate::ReadLimits`] that the document exceeded.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -30,6 +31,9 @@ pub enum DecodeError {
     Json(#[source] JsonSyntaxError),
     #[error("JSON-LD processing failed: {0}")]
     Syntax(#[source] JsonLdError),
+    /// Only with [`crate::DataLoss::Refuse`].
+    #[error("the document would lose data: {0}")]
+    DataLoss(LostData),
     #[error("{key:?} breaks the streaming document member order")]
     StreamingOrder { key: String },
     #[error("remote context loading is disabled: {0}")]

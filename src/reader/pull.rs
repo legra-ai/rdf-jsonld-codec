@@ -17,7 +17,8 @@ use crate::expand::context::{ActiveContext, RemoteDocumentBody};
 use crate::expand::iri::KeywordSet;
 use crate::json::{JsonValue, LexerLimits};
 use crate::limit::LimitedInput;
-use crate::rdf::{BlankNodeTable, Identities, RdfWalker, Statement};
+use crate::loss::{DataLoss, LossKind, LostData};
+use crate::rdf::{BlankNodeTable, Identities, NodeOrdinal, RdfWalker, Statement, WalkHalt};
 use crate::writer::RdfDirection;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -95,6 +96,15 @@ impl<R: AsyncRead + Unpin, L> JsonLdReader<R, L> {
         BlankNodeTable::origin(blank.label())
     }
 
+    /// Which node object of the document the last statement came from.
+    ///
+    /// A blank node without a label is mentioned only in statements of one
+    /// ordinal, so once the ordinal changes, everything about the unlabelled
+    /// nodes before it has been read.
+    pub const fn node_ordinal(&self) -> NodeOrdinal {
+        self.walker.ordinal()
+    }
+
     /// Where the document could not be read further, as a byte offset and a
     /// line.
     ///
@@ -166,6 +176,7 @@ impl<R: AsyncRead + Unpin, L: DocumentLoader> JsonLdReader<R, L> {
             } else {
                 KeywordSet::JsonLd1_1
             },
+            options.data_loss,
         );
         let pending = match &options.expand_context {
             None => None,
@@ -189,6 +200,7 @@ impl<R: AsyncRead + Unpin, L: DocumentLoader> JsonLdReader<R, L> {
                 LimitedInput::new(input, options.max_bytes),
                 lexer,
                 options.limits.memory,
+                options.data_loss,
                 buffers.lexer,
             ),
             document: Document::new(
@@ -210,6 +222,7 @@ impl<R: AsyncRead + Unpin, L: DocumentLoader> JsonLdReader<R, L> {
                 options.rdf_direction,
                 options.json_literals,
                 options.triple_terms,
+                options.data_loss,
                 buffers.walker,
             ),
             walking: false,
@@ -288,14 +301,28 @@ impl<R: AsyncRead + Unpin, L: DocumentLoader> JsonLdReader<R, L> {
     /// limit, or `None` when the walker needs another item.
     fn ready(&mut self) -> Result<Option<Statement>, DecodeError> {
         while self.walking {
-            let next = self.walker.next(&mut self.identities).map_err(|_| {
-                DecodeError::ResourceLimit(ResourceLimit::BlankNodes {
-                    limit: self.options.limits.max_blank_nodes,
-                })
-            })?;
+            let next = self
+                .walker
+                .next(&mut self.identities)
+                .map_err(|halt| match halt {
+                    WalkHalt::BlankTableFull => {
+                        DecodeError::ResourceLimit(ResourceLimit::BlankNodes {
+                            limit: self.options.limits.max_blank_nodes,
+                        })
+                    }
+                    WalkHalt::Lost(lost) => DecodeError::DataLoss(lost),
+                })?;
             match next {
                 Some(statement)
-                    if statement.is_generalized() && !self.options.produce_generalized_rdf => {}
+                    if statement.is_generalized() && !self.options.produce_generalized_rdf =>
+                {
+                    if self.options.data_loss == DataLoss::Refuse {
+                        return Err(DecodeError::DataLoss(LostData::new(
+                            LossKind::BlankPredicate,
+                            "_:",
+                        )));
+                    }
+                }
                 Some(statement) => {
                     if self.emitted == self.options.max_quads {
                         return Err(DecodeError::QuadLimit {
@@ -327,6 +354,7 @@ impl<R: AsyncRead + Unpin, L: DocumentLoader> JsonLdReader<R, L> {
                 self.walking = true;
             }
             Err(Halt::Error(error)) => return Err(DecodeError::Syntax(error)),
+            Err(Halt::Lost(lost)) => return Err(DecodeError::DataLoss(lost)),
             Err(Halt::Limit(kind)) => return Err(limit_error(kind, &self.options.limits)),
             Err(Halt::Load(url)) => {
                 self.load(url).await?;

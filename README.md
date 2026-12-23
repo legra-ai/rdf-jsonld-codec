@@ -16,7 +16,10 @@ and the number of labelled blank nodes. JSON-LD cannot always expand a
 member before later members of its object are known, for example when
 `@context` follows data, so the reader retains one item at a time: one
 top-level array element, or one member of a top-level `@graph` in
-streaming form, or a whole top-level object that is itself a node. Its
+streaming form, or a whole top-level object. A top-level object larger than
+the item limit still streams in either form when it holds only an optional
+`@context` followed by `@graph`; a member after such a `@graph` is then a
+`DecodeError::StreamingOrder`. An item's
 statements are then produced one per call from that item rather than
 collected.
 
@@ -29,7 +32,8 @@ after such a `@graph` is an order error, because it would turn the
 default graph into a named graph after statements were delivered.
 
 The reader supports the JSON-LD API options `rdfDirection` (i18n datatype
-and compound literal), `expandContext`, `processingMode` with the JSON-LD
+and compound literal, and as an extension the directional language-tagged
+strings of RDF 1.2), `expandContext`, `processingMode` with the JSON-LD
 1.0 error semantics, and `produceGeneralizedRdf`. Generalized statements
 with blank-node predicates are read with `next_generalized_quad`; `next_quad`
 reports `DecodeError::UnsupportedTerm` for them. Set `json_literals` to
@@ -40,6 +44,29 @@ JSON-LD processing errors carry their specification code as a
 
 `JsonLdReader::prefixes` reports the prefixes of the document's top-level
 context: the terms that may begin a compact IRI, with their IRIs.
+
+## Losses
+
+The JSON-LD algorithms leave out what they cannot express: a node with a
+relative IRI but no base, a value with an ill-formed language tag, an unknown
+keyword. A document can so lose statements without a message. Set
+`ReadOptions::data_loss` to `DataLoss::Refuse` to get `DecodeError::DataLoss`
+instead, which holds the kind and the text of what would be lost:
+
+| `LossKind` | The document has |
+| --- | --- |
+| `Keyword` | a term in the form of a keyword that JSON-LD 1.1 does not define, such as `@annotation` |
+| `RelativeIri` | an IRI that stays relative after expansion |
+| `InvalidIri` | an IRI outside the grammar of RFC 3987 |
+| `InvalidLanguage` | an ill-formed language tag |
+| `Direction` | a base direction that `rdf_direction` cannot write |
+| `BlankPredicate` | a blank node as a property |
+| `FreeFloating` | a value or list that belongs to no node |
+| `RoundedInteger` | an integer that a double cannot hold exactly |
+| `RepeatedMember` | the same member twice in one JSON object |
+
+A property that the context maps to nothing is not a loss: JSON-LD uses that to
+let ordinary JSON carry members that are not data.
 
 ## Triple terms
 
@@ -64,7 +91,8 @@ commit [`6142c6f`](https://github.com/json-ld/json-ld-star/tree/6142c6ff5cefbcf6
 of 19 May 2025, whose test cases for `@triple`
 [run here](tests/w3c/SOURCE.md#triple-terms). It is not a W3C Recommendation and
 can still change. Its other two keywords, `@reifies` and `@annotation`, are not
-supported: they are ignored, with or without this option. State a reifier with
+supported: they are ignored, with or without this option, unless
+[losses are refused](#losses). State a reifier with
 the property `rdf:reifies` and a `@triple` value instead.
 
 ## Beside the quads
@@ -73,6 +101,9 @@ the property `rdf:reifies` and a `@triple` value instead.
   node (`_:x`) or its syntax implied it: a node object without `@id`, a list
   cell, the node of a compound literal. It also works for blank nodes in triple
   terms.
+- `JsonLdReader::node_ordinal` numbers the parts of the document. A blank node
+  that the syntax implied occurs in the statements of one ordinal only, so a
+  consumer may forget such nodes when the ordinal changes.
 - `JsonLdReader::error_position` is the byte offset and line at which reading
   failed: the offending byte or token of text that is not JSON, and the end of
   the item (a top-level object or a member of a top-level array) for an error in

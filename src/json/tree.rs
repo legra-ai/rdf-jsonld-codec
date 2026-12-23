@@ -2,11 +2,14 @@
 
 use super::{JsonEvent, JsonObject, JsonValue, Key};
 use crate::budget::Retained;
+use crate::loss::DataLoss;
 
 /// Retained-size bound for one assembled tree.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct TreeLimits {
     pub(crate) max_bytes: usize,
+    /// Whether a repeated member name is an error.
+    pub(crate) repeats: DataLoss,
 }
 
 /// Member-order policy applied while assembling objects.
@@ -25,6 +28,8 @@ pub(crate) enum TreeError {
     TooLarge { limit: usize },
     /// A keyword appears after a member it must precede.
     StreamingOrder { key: String },
+    /// An object repeats this member name.
+    Repeated { key: String },
 }
 
 /// An open container; its finished children sit in the builder's scratch
@@ -97,6 +102,8 @@ impl TreeScratch {
 pub(crate) struct TreeBuilder {
     scratch: TreeScratch,
     bytes: usize,
+    /// What `bytes` was when the last tree was complete.
+    last_bytes: usize,
     limits: TreeLimits,
     order: KeyOrder,
 }
@@ -111,6 +118,7 @@ impl TreeBuilder {
         Self {
             scratch,
             bytes: 0,
+            last_bytes: 0,
             limits,
             order,
         }
@@ -125,6 +133,16 @@ impl TreeBuilder {
         scratch.members.clear();
         scratch.shrink();
         scratch
+    }
+
+    /// Count `bytes` retained elsewhere against the limit of the next tree.
+    pub(crate) fn count_first(&mut self, bytes: usize) {
+        self.bytes = bytes;
+    }
+
+    /// What the last finished tree counted, with what was counted first.
+    pub(crate) const fn last_bytes(&self) -> usize {
+        self.last_bytes
     }
 
     /// Feed one event. Returns the finished tree at its closing event.
@@ -165,9 +183,18 @@ impl TreeBuilder {
                 return Ok(None);
             }
             JsonEvent::EndObject => match self.scratch.stack.pop() {
-                Some(Frame::Object { start, .. }) => JsonValue::Object(JsonObject::from_members(
-                    self.scratch.members.drain(start..).collect(),
-                )),
+                Some(Frame::Object { start, .. }) => {
+                    if self.limits.repeats == DataLoss::Refuse
+                        && let Some(key) = JsonObject::repeated(&self.scratch.members[start..])
+                    {
+                        return Err(TreeError::Repeated {
+                            key: key.as_str().to_owned(),
+                        });
+                    }
+                    JsonValue::Object(JsonObject::from_members(
+                        self.scratch.members.drain(start..).collect(),
+                    ))
+                }
                 _ => JsonValue::Null,
             },
             JsonEvent::EndArray => match self.scratch.stack.pop() {
@@ -187,7 +214,7 @@ impl TreeBuilder {
     fn attach(&mut self, value: JsonValue) -> Option<JsonValue> {
         match self.scratch.stack.last_mut() {
             None => {
-                self.bytes = 0;
+                self.last_bytes = std::mem::take(&mut self.bytes);
                 self.scratch.shrink();
                 Some(value)
             }

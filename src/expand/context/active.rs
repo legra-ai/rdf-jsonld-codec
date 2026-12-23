@@ -6,7 +6,9 @@ use std::sync::Arc;
 use iri_rfc3987::Iri;
 
 use super::term::{Direction, TermDefinition};
+use crate::expand::halt::{Expanded, Halt};
 use crate::expand::iri::{KeywordSet, is_blank};
+use crate::loss::{DataLoss, LossKind, LostData};
 use crate::reader::ProcessingMode;
 
 /// Mapping state for expansion of one document.
@@ -24,6 +26,7 @@ pub(crate) struct ActiveContext {
     pub(crate) previous: Option<Arc<ActiveContext>>,
     pub(crate) mode: ProcessingMode,
     pub(crate) keywords: KeywordSet,
+    pub(crate) data_loss: DataLoss,
 }
 
 impl ActiveContext {
@@ -31,6 +34,7 @@ impl ActiveContext {
         base: Option<Iri<String>>,
         mode: ProcessingMode,
         keywords: KeywordSet,
+        data_loss: DataLoss,
     ) -> Self {
         Self {
             original_base: base.clone(),
@@ -42,6 +46,7 @@ impl ActiveContext {
             previous: None,
             mode,
             keywords,
+            data_loss,
         }
     }
 
@@ -64,6 +69,14 @@ impl ActiveContext {
         self.keywords.contains(value)
     }
 
+    /// Stop because `text` would be left out, unless that is allowed.
+    pub(crate) fn lose(&self, kind: LossKind, text: &str) -> Expanded<()> {
+        match self.data_loss {
+            DataLoss::Allow => Ok(()),
+            DataLoss::Refuse => Err(Halt::Lost(LostData::new(kind, text))),
+        }
+    }
+
     pub(crate) fn is_1_0(&self) -> bool {
         self.mode == ProcessingMode::JsonLd1_0
     }
@@ -74,6 +87,11 @@ impl ActiveContext {
 
     /// A fresh context that keeps only the original base.
     pub(crate) fn reset(&self) -> Self {
-        Self::new(self.original_base.clone(), self.mode, self.keywords)
+        Self::new(
+            self.original_base.clone(),
+            self.mode,
+            self.keywords,
+            self.data_loss,
+        )
     }
 }

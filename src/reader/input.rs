@@ -9,6 +9,7 @@ use super::DecodeError;
 use crate::budget::MemoryPlan;
 use crate::json::{JsonEvent, JsonLexer, LexerBuffers, LexerLimits, Step};
 use crate::limit::{LimitReached, LimitedInput};
+use crate::loss::DataLoss;
 
 /// Reads bytes only when the lexer needs them, straight into its window.
 pub(super) struct EventSource<R> {
@@ -18,6 +19,7 @@ pub(super) struct EventSource<R> {
     window: usize,
     /// The planned size up to which full reads double `window`.
     max_window: usize,
+    data_loss: DataLoss,
 }
 
 impl<R: AsyncRead + Unpin> EventSource<R> {
@@ -25,6 +27,7 @@ impl<R: AsyncRead + Unpin> EventSource<R> {
         input: LimitedInput<R>,
         limits: LexerLimits,
         memory: MemoryPlan,
+        data_loss: DataLoss,
         mut buffers: LexerBuffers,
     ) -> Self {
         buffers.limit_window(memory.max_window);
@@ -33,6 +36,7 @@ impl<R: AsyncRead + Unpin> EventSource<R> {
             // A larger window left by an earlier document is used in full.
             window: memory.first_window.max(buffers.window_size()),
             max_window: memory.max_window,
+            data_loss,
             lexer: JsonLexer::with_buffers(limits, buffers),
         }
     }
@@ -56,18 +60,29 @@ impl<R: AsyncRead + Unpin> EventSource<R> {
     pub(super) async fn next(&mut self) -> Result<Option<JsonEvent>, DecodeError> {
         loop {
             match self.lexer.next().map_err(DecodeError::Json)? {
-                Step::Event(event) => return Ok(Some(event)),
+                Step::Event(event) => return self.exact(event).map(Some),
                 Step::End => return Ok(None),
                 Step::NeedInput => self.fill().await?,
             }
         }
     }
 
+    /// `event`, unless it is an integer that was rounded.
+    fn exact(&self, event: JsonEvent) -> Result<JsonEvent, DecodeError> {
+        if self.data_loss == DataLoss::Refuse
+            && matches!(event, JsonEvent::Number(_))
+            && let Some(lost) = self.lexer.rounded()
+        {
+            return Err(DecodeError::DataLoss(lost.clone()));
+        }
+        Ok(event)
+    }
+
     /// The next event already in the window, without reading: `None` when
     /// more input is needed, and an error at the end of the document.
     pub(super) fn buffered(&mut self) -> Result<Option<JsonEvent>, DecodeError> {
         match self.lexer.next().map_err(DecodeError::Json)? {
-            Step::Event(event) => Ok(Some(event)),
+            Step::Event(event) => self.exact(event).map(Some),
             Step::NeedInput => Ok(None),
             Step::End => Err(DecodeError::Json(
                 crate::json::JsonSyntaxError::UnexpectedEof,

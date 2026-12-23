@@ -179,3 +179,79 @@ async fn generalized_statements_need_the_generalized_api() {
         GeneralizedTerm::BlankNode(_)
     ));
 }
+
+const LARGE: usize = 200;
+
+fn large_graph(before: &str, after: &str) -> String {
+    let members: Vec<String> = (0..LARGE)
+        .map(|index| format!(r#"{{"p":"{index}","@id":"urn:s:{index}"}}"#))
+        .collect();
+    format!(r#"{{{before}"@graph":[{}]{after}}}"#, members.join(","))
+}
+
+async fn count(input: &str, options: ReadOptions) -> Result<usize, DecodeError> {
+    let mut reader = JsonLdReader::new(input.as_bytes(), options).unwrap();
+    let mut quads = 0;
+    while reader.next_quad().await?.is_some() {
+        quads += 1;
+    }
+    Ok(quads)
+}
+
+const VOCAB: &str = r#""@context":{"@vocab":"urn:"},"#;
+
+#[tokio::test]
+async fn a_general_graph_larger_than_an_item_streams() {
+    for limit in [256, 1024, 4096] {
+        let mut settings = options();
+        settings.limits = ReadLimits::default().with_max_item_bytes(size(limit));
+        let quads = count(&large_graph(VOCAB, ""), settings).await.unwrap();
+        assert_eq!(quads, LARGE, "limit {limit}");
+    }
+}
+
+#[tokio::test]
+async fn a_general_graph_streams_with_the_quads_of_a_whole_one() {
+    let input = large_graph(VOCAB, "");
+    let mut small = options();
+    small.limits = ReadLimits::default().with_max_item_bytes(size(512));
+    let mut whole = JsonLdReader::new(input.as_bytes(), options()).unwrap();
+    let mut streamed = JsonLdReader::new(input.as_bytes(), small).unwrap();
+    loop {
+        let expected = whole.next_quad().await.unwrap();
+        assert_eq!(streamed.next_quad().await.unwrap(), expected);
+        assert_eq!(streamed.node_ordinal(), whole.node_ordinal());
+        if expected.is_none() {
+            break;
+        }
+    }
+}
+
+/// Up to the item limit a member after `@graph` still counts; beyond it, it
+/// is an error and never ignored.
+#[tokio::test]
+async fn a_member_after_a_large_general_graph_fails() {
+    for after in [r#","@id":"urn:g""#, r#","@context":{"p":"urn:p"}"#] {
+        let input = large_graph(VOCAB, after);
+        assert!(count(&input, options()).await.is_ok());
+        let mut settings = options();
+        settings.limits = ReadLimits::default().with_max_item_bytes(size(1024));
+        assert!(matches!(
+            count(&input, settings).await,
+            Err(DecodeError::StreamingOrder { .. })
+        ));
+    }
+}
+
+#[tokio::test]
+async fn a_large_named_graph_exceeds_the_item_limit() {
+    let input = large_graph(r#""@id":"urn:g","#, "");
+    let mut settings = options();
+    settings.limits = ReadLimits::default().with_max_item_bytes(size(1024));
+    assert!(matches!(
+        count(&input, settings).await,
+        Err(DecodeError::ResourceLimit(ResourceLimit::ItemBytes {
+            limit: 1024
+        }))
+    ));
+}

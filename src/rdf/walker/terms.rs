@@ -3,6 +3,7 @@
 use super::{GraphRef, NodeFrame, RdfWalker, Reference, Task};
 use crate::expand::iri::TRIPLE;
 use crate::json::JsonValue;
+use crate::loss::{LossKind, LostData};
 use crate::rdf::blank::BlankTableFull;
 use crate::rdf::identities::Identities;
 use crate::rdf::literal::Converted;
@@ -61,6 +62,7 @@ impl RdfWalker {
         let Some(Task::List(cell, items, graph)) = self.tasks.pop() else {
             unreachable!("the top task is a list");
         };
+        self.unlabelled -= 1;
         let first = self.object_term(item, graph, ids)?;
         let more = items.len() > 0;
         let rest = if more {
@@ -78,9 +80,14 @@ impl RdfWalker {
             graph,
         );
         if more {
-            self.tasks.push(Task::List(rest, items, graph));
+            self.push_list(rest, items, graph);
         }
         Ok(())
+    }
+
+    fn push_list(&mut self, cell: Node, items: std::vec::IntoIter<JsonValue>, graph: GraphRef) {
+        self.unlabelled += 1;
+        self.tasks.push(Task::List(cell, items, graph));
     }
 
     fn object_term(
@@ -100,7 +107,10 @@ impl RdfWalker {
         if object.contains_key("@value") {
             return Ok(match self.policy.convert(object) {
                 Converted::Literal(literal) => Some(ObjectTerm::Literal(literal)),
-                Converted::Skip => None,
+                Converted::Lost(lost) => {
+                    ids.lose(lost);
+                    None
+                }
                 Converted::Compound {
                     lexical,
                     language,
@@ -116,8 +126,7 @@ impl RdfWalker {
                 )));
             }
             let head = Node::Blank(ids.blanks.fresh());
-            self.tasks
-                .push(Task::List(head.clone(), items.into_iter(), graph));
+            self.push_list(head.clone(), items.into_iter(), graph);
             return Ok(Some(ObjectTerm::Node(head)));
         }
         if self.triple_terms
@@ -174,7 +183,11 @@ impl RdfWalker {
     ) -> Result<Reference, BlankTableFull> {
         match id {
             Some(JsonValue::String(text)) => ids.owned_node(text),
-            Some(_) => Ok(None),
+            // Expansion made it null: its text had the form of a keyword.
+            Some(_) => {
+                ids.lose(LostData::new(LossKind::Keyword, "@id"));
+                Ok(None)
+            }
             None => Ok(Some(Node::Blank(ids.blanks.fresh()))),
         }
     }

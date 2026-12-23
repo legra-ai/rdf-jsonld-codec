@@ -11,6 +11,7 @@ use super::halt::{Expanded, Halt};
 use crate::error::JsonLdErrorCode as Code;
 use crate::expand::iri::{KeywordSet, TRIPLE, is_absolute};
 use crate::json::{JsonObject, JsonValue};
+use crate::loss::LossKind;
 
 /// The contexts and accumulators shared by the entries of one map.
 pub(super) struct Entries<'c> {
@@ -184,6 +185,12 @@ impl Expander<'_> {
                 || result.contains_key(TRIPLE)
                 || (result.len() == 1 && result.contains_key("@id"));
             if floating {
+                if result
+                    .keys()
+                    .any(|key| matches!(key.as_str(), "@value" | "@list") || *key == TRIPLE)
+                {
+                    active.lose(LossKind::FreeFloating, property.unwrap_or("@value"))?;
+                }
                 return Ok(JsonValue::Null);
             }
         }

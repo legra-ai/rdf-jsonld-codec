@@ -11,6 +11,7 @@ use crate::error::JsonLdErrorCode as Code;
 use crate::expand::halt::{Expanded, Halt};
 use crate::expand::iri::{ends_with_gen_delim, has_keyword_form, is_absolute, is_blank};
 use crate::json::{JsonObject, JsonValue};
+use crate::loss::LossKind;
 
 /// The local context being defined and the per-term progress markers.
 pub(crate) struct DefineScope<'a> {
@@ -115,6 +116,7 @@ impl ContextProcessor<'_> {
                 return Err(Halt::code(Code::KeywordRedefinition, term));
             }
         } else if has_keyword_form(term) {
+            active.lose(LossKind::Keyword, term)?;
             scope.defined.insert(term.to_owned(), true);
             return Ok(());
         }
@@ -275,6 +277,7 @@ impl ContextProcessor<'_> {
             return Err(Halt::code(Code::InvalidIriMapping, term));
         };
         if has_keyword_form(reverse) {
+            active.lose(LossKind::Keyword, reverse)?;
             return Ok(false);
         }
         match self.expand_defining(active, scope, reverse, true)? {
@@ -312,6 +315,7 @@ impl ContextProcessor<'_> {
                     return Err(Halt::code(Code::InvalidIriMapping, term));
                 };
                 if !active.is_keyword(id) && has_keyword_form(id) {
+                    active.lose(LossKind::Keyword, id)?;
                     return Ok(false);
                 }
                 let iri = self

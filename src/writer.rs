@@ -45,7 +45,7 @@ pub struct WriteOptions {
     pub rdf_direction: Option<RdfDirection>,
 }
 
-/// Direction encodings recognized by the streaming RDF-to-JSON-LD writer.
+/// How RDF expresses the base direction of a string.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RdfDirection {
     /// Decode language and direction from the W3C i18n datatype IRI.
@@ -54,6 +54,12 @@ pub enum RdfDirection {
     /// `rdf:value`, `rdf:language` and `rdf:direction`. The reader produces
     /// it; the streaming writer keeps such nodes as ordinary statements.
     CompoundLiteral,
+    /// Keep a string with a language and a base direction as one
+    /// `rdf:dirLangString` literal of RDF 1.2, in both directions. JSON-LD 1.1
+    /// has no name for this. RDF has no literal with a base direction and no
+    /// language, so there the reader drops the direction, or refuses the
+    /// document when [`crate::ReadOptions::data_loss`] says so.
+    DirLangString,
 }
 
 /// Failure to encode or deliver JSON-LD output.

@@ -1,0 +1,117 @@
+//! What a document says that its RDF statements would leave out.
+
+use std::fmt;
+
+/// What reading does with a part of the document that JSON-LD 1.1 tells a
+/// processor to leave out of the RDF dataset without a word.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum DataLoss {
+    /// Leave it out, as the JSON-LD 1.1 algorithms prescribe.
+    #[default]
+    Allow,
+    /// Stop with [`crate::DecodeError::DataLoss`].
+    ///
+    /// Members that the context does not map to an IRI, or maps to `null`,
+    /// are not a loss: that is how a document marks what is not RDF.
+    Refuse,
+}
+
+/// The kind of thing a statement could not be made of.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum LossKind {
+    /// A name in the form of a keyword that JSON-LD 1.1 does not define, such
+    /// as `@triple`, `@reifies` or `@annotation`, or a keyword that has no
+    /// meaning in its place.
+    Keyword,
+    /// An IRI reference that is still relative: there is no base IRI.
+    RelativeIri,
+    /// Text that is not an IRI.
+    InvalidIri,
+    /// Text that is not a language tag.
+    InvalidLanguage,
+    /// A base direction that [`crate::ReadOptions::rdf_direction`] cannot
+    /// express for this value.
+    Direction,
+    /// A blank node in the place of a predicate.
+    BlankPredicate,
+    /// A value or list that is not the value of a property.
+    FreeFloating,
+    /// An integer that JSON-LD's number conversion would round.
+    RoundedInteger,
+    /// A member name that its object repeats; only the last would count.
+    RepeatedMember,
+}
+
+impl LossKind {
+    /// What the offending text is, for a message.
+    const fn describe(self) -> &'static str {
+        match self {
+            Self::Keyword => "a keyword that JSON-LD 1.1 does not support here",
+            Self::RelativeIri => "a relative IRI, and there is no base IRI",
+            Self::InvalidIri => "not a valid IRI",
+            Self::InvalidLanguage => "not a valid language tag",
+            Self::Direction => "a base direction that cannot be kept",
+            Self::BlankPredicate => "a blank node used as a predicate",
+            Self::FreeFloating => "not the value of a property",
+            Self::RoundedInteger => "an integer that would be rounded; write it as a string",
+            Self::RepeatedMember => "a member that its object repeats",
+        }
+    }
+}
+
+/// A part of the document that its RDF statements would leave out.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LostData {
+    kind: LossKind,
+    text: String,
+}
+
+impl LostData {
+    /// Most bytes of the document that a message repeats.
+    const MAX_TEXT: usize = 256;
+
+    pub(crate) fn new(kind: LossKind, text: impl Into<String>) -> Self {
+        let mut text = text.into();
+        text.truncate(text.floor_char_boundary(Self::MAX_TEXT));
+        Self { kind, text }
+    }
+
+    /// The loss of a reference that is not an absolute IRI.
+    pub(crate) fn reference(text: &str) -> Self {
+        let kind = if has_scheme(text) {
+            LossKind::InvalidIri
+        } else {
+            LossKind::RelativeIri
+        };
+        Self::new(kind, text)
+    }
+
+    #[must_use]
+    pub const fn kind(&self) -> LossKind {
+        self.kind
+    }
+
+    /// The offending text of the document, or the keyword it belongs to. Long
+    /// text is cut off.
+    #[must_use]
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+}
+
+impl fmt::Display for LostData {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(formatter, "{:?} is {}", self.text, self.kind.describe())
+    }
+}
+
+/// Whether `text` begins with an IRI scheme and a colon.
+fn has_scheme(text: &str) -> bool {
+    text.split_once(':').is_some_and(|(scheme, _)| {
+        scheme.starts_with(|first: char| first.is_ascii_alphabetic())
+            && scheme
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'+' | b'-' | b'.'))
+    })
+}

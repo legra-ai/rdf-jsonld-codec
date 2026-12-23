@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use common::Dataset;
 use iri_rfc3987::Iri;
 use rdf_jsonld_codec::{
-    ContextCacheLimits, ContextLimits, ContextResolver, DecodeError, DocumentLoader,
+    ContextCacheLimits, ContextLimits, ContextResolver, DataLoss, DecodeError, DocumentLoader,
     DocumentRequest, ExpandContext, InputForm, JsonLdReader, JsonLiteralForm, LoadRefusal,
     ProcessingMode, RdfDirection, ReadLimits, ReadOptions, RemoteDocument, RequestProfile,
 };
@@ -214,6 +214,7 @@ async fn decode(
         expand_context: case.expand_context.clone(),
         produce_generalized_rdf: case.generalized,
         triple_terms: false,
+        data_loss: DataLoss::Allow,
         limits: ReadLimits::default(),
     };
     let mut reader = JsonLdReader::with_resolver(bytes, options, resolver.clone())?;

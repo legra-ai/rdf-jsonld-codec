@@ -66,6 +66,17 @@ impl JsonObject {
         Self(Repr::Small(members))
     }
 
+    /// The first name that `members`, in document order, repeat.
+    pub(crate) fn repeated(members: &[(Key, JsonValue)]) -> Option<&Key> {
+        // bounded: the names of one bounded object.
+        let mut names: Vec<&Key> = members.iter().map(|(name, _)| name).collect();
+        names.sort_unstable();
+        names
+            .windows(2)
+            .find(|pair| pair[0] == pair[1])
+            .map(|pair| pair[0])
+    }
+
     /// The insertion position of `key` among sorted `members`.
     fn find(members: &[(Key, JsonValue)], key: &str) -> Result<usize, usize> {
         members.binary_search_by(|(name, _)| name.as_str().cmp(key))

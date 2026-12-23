@@ -1,0 +1,257 @@
+//! What a reader says about a document that its statements cannot express.
+
+use std::num::NonZeroUsize;
+
+use iri_rfc3987::Iri;
+use rdf_jsonld_codec::{
+    DataLoss, DecodeError, InputForm, JsonLdReader, JsonLdWriter, LossKind, LostData, RdfDirection,
+    ReadLimits, ReadOptions, WriteOptions,
+};
+use rdf_structural_model::{BaseDirection, LiteralFacets, Quad, Term};
+
+fn iri(text: &str) -> Iri<String> {
+    Iri::parse_owned(text.to_owned()).unwrap()
+}
+
+fn options(data_loss: DataLoss) -> ReadOptions {
+    ReadOptions {
+        data_loss,
+        ..ReadOptions::new(iri("urn:test:document"))
+    }
+}
+
+async fn read(json: &str, options: ReadOptions) -> Result<Vec<Quad>, DecodeError> {
+    let mut reader = JsonLdReader::new(json.as_bytes(), options).unwrap();
+    let mut quads = Vec::new();
+    loop {
+        match reader.next_quad().await {
+            Ok(Some(quad)) => quads.push(quad),
+            Ok(None) => return Ok(quads),
+            Err(error) => {
+                assert!(reader.error_position().is_some(), "{json}: {error}");
+                return Err(error);
+            }
+        }
+    }
+}
+
+async fn lost(json: &str, options: ReadOptions) -> LostData {
+    match read(json, options).await {
+        Err(DecodeError::DataLoss(lost)) => lost,
+        other => panic!("{json}: {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn a_loss_is_refused_only_on_request() {
+    for (json, kind, text) in [
+        (
+            r#"{"@id":"ex:s","ex:p":{"@triple":{"@id":"ex:a","ex:b":"c"}}}"#,
+            LossKind::Keyword,
+            "@triple",
+        ),
+        (
+            r#"{"@id":"ex:s","ex:p":{"@id":"ex:o","@annotation":{"ex:q":"r"}}}"#,
+            LossKind::Keyword,
+            "@annotation",
+        ),
+        (
+            r#"{"@id":"ex:s","@reifies":{"@id":"ex:o"},"ex:p":"o"}"#,
+            LossKind::Keyword,
+            "@reifies",
+        ),
+        (
+            r#"{"@context":{"note":"@annotation"},"@id":"ex:s","note":{"ex:q":"r"}}"#,
+            LossKind::Keyword,
+            "@annotation",
+        ),
+        (
+            r#"{"@id":"ex:s","@type":["ex:T","@unknown"]}"#,
+            LossKind::Keyword,
+            "@unknown",
+        ),
+        (
+            r#"{"@id":"@unknown","ex:p":"o"}"#,
+            LossKind::Keyword,
+            "@unknown",
+        ),
+        (
+            r#"{"@id":"ex:s","@default":"x","ex:p":"o"}"#,
+            LossKind::Keyword,
+            "@default",
+        ),
+        (
+            r#"{"@id":"person/1","ex:p":"o"}"#,
+            LossKind::RelativeIri,
+            "person/1",
+        ),
+        (
+            r#"{"@id":"ex:s","ex:p":{"@id":"other"}}"#,
+            LossKind::RelativeIri,
+            "other",
+        ),
+        (
+            r#"{"@id":"ex:s","@type":"Person"}"#,
+            LossKind::RelativeIri,
+            "Person",
+        ),
+        (
+            r#"{"@context":{"@vocab":"words/"},"@id":"ex:s","p":"o"}"#,
+            LossKind::RelativeIri,
+            "words/p",
+        ),
+        (
+            r#"{"@id":"ex:s t","ex:p":"o"}"#,
+            LossKind::InvalidIri,
+            "ex:s t",
+        ),
+        (
+            r#"{"@id":"ex:s","ex:p q":"o"}"#,
+            LossKind::InvalidIri,
+            "ex:p q",
+        ),
+        (
+            r#"{"@id":"ex:s","ex:p":{"@value":"o","@language":"not a tag"}}"#,
+            LossKind::InvalidLanguage,
+            "not a tag",
+        ),
+        (
+            r#"{"@id":"ex:s","ex:p":{"@value":"o","@language":"en","@direction":"rtl"}}"#,
+            LossKind::Direction,
+            "rtl",
+        ),
+        (
+            r#"{"@id":"ex:s","_:p":"o"}"#,
+            LossKind::BlankPredicate,
+            "_:",
+        ),
+        (r#"["loose"]"#, LossKind::FreeFloating, "\"loose\""),
+        (r#"[{"@value":"loose"}]"#, LossKind::FreeFloating, "@value"),
+        (
+            r#"[{"@list":[{"@id":"ex:s","ex:p":"o"}]}]"#,
+            LossKind::FreeFloating,
+            "@list",
+        ),
+        (
+            r#"{"@id":"ex:s","ex:p":9007199254740993}"#,
+            LossKind::RoundedInteger,
+            "9007199254740993",
+        ),
+        (
+            r#"{"@id":"ex:s","ex:p":"a","ex:p":"b"}"#,
+            LossKind::RepeatedMember,
+            "ex:p",
+        ),
+        (
+            r#"[{"@id":"ex:s","ex:q":{"ex:p":"a","ex:p":"b"}}]"#,
+            LossKind::RepeatedMember,
+            "ex:p",
+        ),
+    ] {
+        read(json, options(DataLoss::Allow)).await.expect(json);
+        let lost = lost(json, options(DataLoss::Refuse)).await;
+        assert_eq!((lost.kind(), lost.text()), (kind, text), "{json}");
+    }
+}
+
+#[tokio::test]
+async fn a_document_without_loss_reads_the_same() {
+    for json in [
+        r#"{"@context":{"@base":"http://e/","@vocab":"words#","skip":null},"@id":"s","p":"o","skip":1}"#,
+        r#"{"@id":"ex:s","unmapped":"note","ex:p":[1,9007199254740992,1.5,true,null]}"#,
+        r#"{"@id":"ex:s","ex:p":{"@list":[{"@list":[]},"a"]},"@reverse":{"ex:q":{"ex:r":"x"}}}"#,
+        r#"[{"@id":"ex:only"},{"@id":"ex:g","@graph":[{"@id":"ex:s","ex:p":"o"}]}]"#,
+        r#"{"@id":"ex:s","ex:p":{"@type":"@json","@value":{"@triple":1}}}"#,
+    ] {
+        let allowed = read(json, options(DataLoss::Allow)).await.unwrap();
+        let refused = read(json, options(DataLoss::Refuse)).await.unwrap();
+        assert_eq!(allowed, refused, "{json}");
+    }
+}
+
+/// A context remembered by a reader that allows losses is not one that a
+/// reader refusing them may use.
+#[tokio::test]
+async fn reused_buffers_do_not_hide_a_loss() {
+    let json = r#"{"@context":{"note":"@annotation"},"@id":"ex:s","ex:p":"o"}"#;
+    let mut reader = JsonLdReader::new(json.as_bytes(), options(DataLoss::Allow)).unwrap();
+    while reader.next_quad().await.unwrap().is_some() {}
+    let buffers = reader.into_buffers();
+    let mut reader =
+        JsonLdReader::with_buffers(json.as_bytes(), options(DataLoss::Refuse), buffers).unwrap();
+    assert!(matches!(
+        reader.next_quad().await,
+        Err(DecodeError::DataLoss(_))
+    ));
+}
+
+#[tokio::test]
+async fn long_text_is_cut_off_in_the_message() {
+    let json = format!(r#"{{"@id":"{}","ex:p":"o"}}"#, "é".repeat(1000));
+    let lost = lost(&json, options(DataLoss::Refuse)).await;
+    assert_eq!(lost.text(), "é".repeat(128));
+}
+
+#[tokio::test]
+async fn a_directional_string_is_one_rdf_1_2_literal() {
+    let json = r#"{"@id":"ex:s","ex:p":{"@value":"o","@language":"ar","@direction":"rtl"}}"#;
+    let mut reading = options(DataLoss::Refuse);
+    reading.rdf_direction = Some(RdfDirection::DirLangString);
+    let quads = read(json, reading.clone()).await.unwrap();
+    let [quad] = quads.as_slice() else {
+        panic!("one statement: {quads:?}");
+    };
+    let Term::Literal(literal) = quad.triple().object() else {
+        panic!("a literal");
+    };
+    let LiteralFacets::Directional {
+        language,
+        direction,
+    } = literal.metadata().facets()
+    else {
+        panic!("a base direction");
+    };
+    assert_eq!(
+        (literal.lexical(), language.as_str(), *direction),
+        ("o", "ar", BaseDirection::Rtl)
+    );
+
+    let mut writer = JsonLdWriter::new(
+        Vec::new(),
+        WriteOptions {
+            scope: iri("urn:test:document"),
+            max_item_bytes: 1024,
+            use_rdf_type: false,
+            use_native_types: false,
+            rdf_direction: Some(RdfDirection::DirLangString),
+        },
+    );
+    writer.write_quad(quad).await.unwrap();
+    let written = String::from_utf8(writer.finish().await.unwrap()).unwrap();
+    assert_eq!(read(&written, reading.clone()).await.unwrap(), quads);
+
+    let no_language = r#"{"@id":"ex:s","ex:p":{"@value":"o","@direction":"rtl"}}"#;
+    let refused = lost(no_language, reading).await;
+    assert_eq!(refused.kind(), LossKind::Direction);
+}
+
+/// A streamed document is refused where the loss is, after what precedes it.
+#[tokio::test]
+async fn a_large_graph_is_refused_at_the_lossy_member() {
+    let node = r#"{"@id":"ex:s","ex:p":"o"},"#;
+    let json = format!(
+        r#"{{"@graph":[{}{{"@id":"relative","ex:p":"o"}}]}}"#,
+        node.repeat(100)
+    );
+    let mut settings = options(DataLoss::Refuse);
+    settings.form = InputForm::General;
+    settings.limits = ReadLimits::default().with_max_item_bytes(NonZeroUsize::new(512).unwrap());
+    let mut reader = JsonLdReader::new(json.as_bytes(), settings).unwrap();
+    for _ in 0..100 {
+        assert!(reader.next_quad().await.unwrap().is_some());
+    }
+    assert!(matches!(
+        reader.next_quad().await,
+        Err(DecodeError::DataLoss(lost)) if lost.kind() == LossKind::RelativeIri
+    ));
+}
