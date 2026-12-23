@@ -4,7 +4,7 @@ use super::expander::Expander;
 use super::halt::{Expanded, Halt};
 use super::object::Entries;
 use crate::error::JsonLdErrorCode as Code;
-use crate::expand::iri::is_keyword;
+use crate::expand::iri::TRIPLE;
 use crate::json::{JsonObject, JsonValue, Key};
 
 impl Expander<'_> {
@@ -16,7 +16,7 @@ impl Expander<'_> {
             let Some(expanded) = entries.active.expand_key(key, true, self.names) else {
                 continue;
             };
-            if is_keyword(&expanded) {
+            if entries.active.is_keyword(&expanded) {
                 self.keyword(entries, key, &expanded, value)?;
             } else if expanded.contains(':') {
                 self.property_entry(entries, key, expanded, value)?;
@@ -118,6 +118,11 @@ impl Expander<'_> {
                 entries.nests.insert(key.to_owned());
                 return Ok(());
             }
+            TRIPLE => {
+                let node = self.triple_node(entries, value)?;
+                entries.result.insert(TRIPLE.into(), node);
+                return Ok(());
+            }
             _ => return Ok(()),
         };
         if expanded != JsonValue::Null {
@@ -217,10 +222,7 @@ impl Expander<'_> {
         };
         for (property, items) in expanded {
             for item in items.items() {
-                if item
-                    .as_object()
-                    .is_some_and(|o| o.contains_key("@value") || o.contains_key("@list"))
-                {
+                if item.as_object().is_some_and(JsonObject::is_only_object) {
                     return Err(Halt::code(
                         Code::InvalidReversePropertyValue,
                         property.as_str(),

@@ -34,6 +34,7 @@ pub(super) struct Document {
     phase: Phase,
     form: InputForm,
     limits: ReadLimits,
+    compound_literals: bool,
     base: Option<Iri<String>>,
     pub(super) active: Arc<ActiveContext>,
     /// The context of a top-level object expanded whole, once processed.
@@ -55,6 +56,7 @@ impl Document {
     pub(super) fn new(
         form: InputForm,
         limits: ReadLimits,
+        compound_literals: bool,
         active: ActiveContext,
         memo: ContextMemo,
         names: NameMemo,
@@ -64,6 +66,7 @@ impl Document {
             phase: Phase::Start,
             form,
             limits,
+            compound_literals,
             base: active.base.clone(),
             active: Arc::new(active),
             whole: None,
@@ -106,6 +109,7 @@ impl Document {
                 limits: &self.limits,
             },
             names: &self.names,
+            compound_literals: self.compound_literals,
         };
         let base = self.base.as_ref();
         if self.whole.is_none() {

@@ -6,6 +6,7 @@ use super::halt::{Expanded, Halt};
 use super::keyword::append;
 use super::object::Entries;
 use crate::error::JsonLdErrorCode as Code;
+use crate::expand::iri::TRIPLE;
 use crate::json::{JsonObject, JsonValue, Key};
 
 impl Expander<'_> {
@@ -65,10 +66,7 @@ impl Expander<'_> {
                 _ => JsonObject::new(),
             };
             for item in expanded.items() {
-                if item
-                    .as_object()
-                    .is_some_and(|o| o.contains_key("@value") || o.contains_key("@list"))
-                {
+                if item.as_object().is_some_and(JsonObject::is_only_object) {
                     return Err(Halt::code(Code::InvalidReversePropertyValue, key));
                 }
             }
@@ -188,6 +186,9 @@ impl Expander<'_> {
             };
             if object.contains_key("@value") {
                 return Err(Halt::code(Code::InvalidValueObject, index_key));
+            }
+            if object.contains_key(TRIPLE) {
+                return Err(Halt::code(Code::InvalidTripleTerm, index_key));
             }
             let mut values = vec![reexpanded];
             if let Some(existing) = object.remove(property.as_str()) {

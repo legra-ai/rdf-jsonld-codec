@@ -40,6 +40,46 @@ JSON-LD processing errors carry their specification code as a
 
 `JsonLdReader::prefixes` reports the prefixes of the document's top-level
 context: the terms that may begin a compact IRI, with their IRIs.
+
+## Triple terms
+
+JSON-LD 1.1 has no syntax for the triple terms of RDF 1.2, and ignores
+keywords it does not know. Set `ReadOptions::triple_terms` to read them:
+
+```json
+{ "@id": "ex:s", "ex:p": { "@triple": { "@id": "ex:a", "ex:b": "c" } } }
+```
+
+gives the one statement `<ex:s> <ex:p> <<( <ex:a> <ex:b> "c" )>>` and does not
+assert the triple in it. The node object under `@triple` must stand for exactly
+one triple: one value of one property, or one `@type`, without a list, `@graph`,
+`@reverse` or further properties on the value. Anything else fails with
+`JsonLdErrorCode::InvalidTripleTerm`, and so do another entry beside `@triple`
+and nesting deeper than the 32 levels of the RDF model. The value of the triple
+can again be a triple term, and a term definition can be an alias of `@triple`.
+
+This follows the most recent proposal of the JSON-LD Community Group,
+[json-ld/json-ld-star#61](https://github.com/json-ld/json-ld-star/pull/61) at
+commit [`6142c6f`](https://github.com/json-ld/json-ld-star/tree/6142c6ff5cefbcf60577dded613a0e48f7075c29/tests)
+of 19 May 2025, whose test cases for `@triple`
+[run here](tests/w3c/SOURCE.md#triple-terms). It is not a W3C Recommendation and
+can still change. Its other two keywords, `@reifies` and `@annotation`, are not
+supported: they are ignored, with or without this option. State a reifier with
+the property `rdf:reifies` and a `@triple` value instead.
+
+## Beside the quads
+
+- `JsonLdReader::blank_node_origin` tells whether the document labelled a blank
+  node (`_:x`) or its syntax implied it: a node object without `@id`, a list
+  cell, the node of a compound literal. It also works for blank nodes in triple
+  terms.
+- `JsonLdReader::error_position` is the byte offset and line at which reading
+  failed: the offending byte or token of text that is not JSON, and the end of
+  the item (a top-level object or a member of a top-level array) for an error in
+  its JSON-LD.
+
+## Remote contexts and the writer
+
 `JsonLdReader::new` refuses remote contexts.
 `JsonLdReader::with_resolver` loads them through a caller's async
 `DocumentLoader` with per-context byte, per-document request, and shared

@@ -8,6 +8,7 @@ mod keyword;
 mod object;
 mod property;
 mod reference;
+mod triple;
 mod value;
 
 pub(crate) use expander::Expander;

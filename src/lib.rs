@@ -20,6 +20,7 @@ pub use jcs::JsonLiteralForm;
 pub use json::{JsonSyntaxError, JsonSyntaxReason};
 pub use limits::ReadLimits;
 pub use memory_budget::reader::{MemoryBudget, MemoryBudgetError};
+pub use rdf_structural_model::{BlankNodeOrigin, DocumentPosition};
 pub use reader::{
     DecodeError, ExpandContext, InputForm, JsonLdReader, ProcessingMode, ReadOptions,
     ReaderBuffers, ResourceLimit,

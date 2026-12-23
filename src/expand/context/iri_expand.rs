@@ -3,7 +3,7 @@
 use std::borrow::Cow;
 
 use super::{ActiveContext, NameMemo};
-use crate::expand::iri::{has_keyword_form, is_absolute, is_keyword, resolve};
+use crate::expand::iri::{has_keyword_form, is_absolute, resolve};
 use crate::json::Key;
 
 /// How a value expands, decided without allocating.
@@ -29,14 +29,18 @@ impl ActiveContext {
         document_relative: bool,
         vocab: bool,
     ) -> Expansion<'a> {
-        if is_keyword(value) {
+        if self.is_keyword(value) {
             return Expansion::Itself;
         }
         if has_keyword_form(value) {
             return Expansion::Ignored;
         }
         if let Some(definition) = self.term(value)
-            && (vocab || definition.iri.as_deref().is_some_and(is_keyword))
+            && (vocab
+                || definition
+                    .iri
+                    .as_deref()
+                    .is_some_and(|iri| self.is_keyword(iri)))
         {
             return match &definition.iri {
                 Some(iri) => Expansion::Term(iri),

@@ -37,8 +37,23 @@ pub(crate) const KEYWORDS: &[&str] = &[
     "@vocab",
 ];
 
-pub(crate) fn is_keyword(value: &str) -> bool {
-    value.starts_with('@') && KEYWORDS.contains(&value)
+/// The keyword of a triple term, which JSON-LD 1.1 does not define.
+pub(crate) const TRIPLE: &str = "@triple";
+
+/// The keywords that expansion of one document recognises.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum KeywordSet {
+    /// Those of JSON-LD 1.1.
+    JsonLd1_1,
+    /// Those of JSON-LD 1.1 and [`TRIPLE`].
+    WithTriple,
+}
+
+impl KeywordSet {
+    pub(crate) fn contains(self, value: &str) -> bool {
+        value.starts_with('@')
+            && (KEYWORDS.contains(&value) || (self == Self::WithTriple && value == TRIPLE))
+    }
 }
 
 /// `@` followed by one or more ASCII letters: reserved for future keywords.

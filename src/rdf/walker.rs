@@ -1,6 +1,7 @@
 //! A pull walker that turns one expanded item into statements on demand.
 
 mod terms;
+mod triple;
 
 use std::collections::VecDeque;
 
@@ -84,12 +85,15 @@ pub(crate) struct RdfWalker {
     // the three of a compound literal.
     pub(super) ready: VecDeque<Statement>,
     pub(super) policy: LiteralPolicy,
+    /// Whether expanded items may hold triple terms.
+    pub(super) triple_terms: bool,
 }
 
 impl RdfWalker {
     pub(crate) fn new(
         rdf_direction: Option<RdfDirection>,
         json: JsonLiteralForm,
+        triple_terms: bool,
         mut buffers: WalkerBuffers,
     ) -> Self {
         buffers.ready.reserve_exact(1);
@@ -98,6 +102,7 @@ impl RdfWalker {
             frames: buffers.frames,
             ready: buffers.ready,
             policy: LiteralPolicy::new(rdf_direction, json, buffers.constants),
+            triple_terms,
         }
     }
 

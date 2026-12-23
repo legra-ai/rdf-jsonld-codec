@@ -152,3 +152,16 @@ renaming. The pinned cycle input `t0012` and typed-cell input `t0016` also
 round-trip with their cycle and type assertions preserved. The typed-cell
 case does not claim the W3C projection that removes those type assertions.
 These checks are separate from the 26 flat projections.
+
+## Triple terms
+
+`triple-terms` holds the cases for `@triple` from `tests/toRdf` of
+[json-ld/json-ld-star#61](https://github.com/json-ld/json-ld-star/pull/61) at
+commit `6142c6ff5cefbcf60577dded613a0e48f7075c29`, with their upstream names and
+bytes. That pull request is a proposal and not part of the W3C JSON-LD 1.1 test
+suite above. The files have the same license as that suite, in `LICENSE.md`.
+
+`tests/triple_terms.rs` reads them with `ReadOptions::triple_terms`. `st04` to
+`st10` and `st36` give the expected statement. `st11` to `st14`, whose node does
+not stand for exactly one triple, fail with `invalid triple term`. The cases
+that need `@reifies` or `@annotation` are not included.

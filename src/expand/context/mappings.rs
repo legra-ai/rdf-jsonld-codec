@@ -4,7 +4,6 @@ use super::term::{Container, Direction, Mapping, TermDefinition};
 use super::{ActiveContext, ContextProcessor};
 use crate::error::JsonLdErrorCode as Code;
 use crate::expand::halt::{Expanded, Halt};
-use crate::expand::iri::is_keyword;
 use crate::json::{JsonObject, JsonValue};
 
 impl ContextProcessor<'_> {
@@ -98,7 +97,7 @@ impl ContextProcessor<'_> {
                 return Err(Halt::code(Code::InvalidTermDefinition, term));
             }
             match nest {
-                JsonValue::String(text) if text == "@nest" || !is_keyword(text) => {
+                JsonValue::String(text) if text == "@nest" || !active.is_keyword(text) => {
                     definition.nest = Some(text.clone());
                 }
                 _ => return Err(Halt::code(Code::InvalidNestValue, term)),
@@ -111,7 +110,12 @@ impl ContextProcessor<'_> {
             let JsonValue::Boolean(prefix) = prefix else {
                 return Err(Halt::code(Code::InvalidPrefixValue, term));
             };
-            if *prefix && definition.iri.as_deref().is_some_and(is_keyword) {
+            if *prefix
+                && definition
+                    .iri
+                    .as_deref()
+                    .is_some_and(|iri| active.is_keyword(iri))
+            {
                 return Err(Halt::code(Code::InvalidTermDefinition, term));
             }
             definition.prefix = *prefix;

@@ -2,6 +2,7 @@
 
 use std::io;
 
+use rdf_structural_model::DocumentPosition;
 use tokio::io::{AsyncRead, AsyncReadExt};
 
 use super::DecodeError;
@@ -39,6 +40,16 @@ impl<R: AsyncRead + Unpin> EventSource<R> {
     /// The lexer's buffers, without the source.
     pub(super) fn into_buffers(self) -> LexerBuffers {
         self.lexer.into_buffers(self.max_window)
+    }
+
+    /// Where `error`, the last one, is in the document. `None` when it says
+    /// nothing about the document.
+    pub(super) fn position_of(&self, error: &DecodeError) -> Option<DocumentPosition> {
+        match error {
+            DecodeError::Io(_) | DecodeError::Interrupted | DecodeError::Stopped => None,
+            DecodeError::Json(error) => Some(self.lexer.position_of(Some(error))),
+            _ => Some(self.lexer.position_of(None)),
+        }
     }
 
     /// The next event, or `None` after the complete top-level value.

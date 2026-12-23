@@ -12,6 +12,8 @@ use crate::json::{JsonValue, Key};
 pub(crate) struct Expander<'a> {
     pub(crate) contexts: ContextProcessor<'a>,
     pub(crate) names: &'a NameMemo,
+    /// Whether a value with a base direction becomes a node of its own.
+    pub(crate) compound_literals: bool,
 }
 
 impl Expander<'_> {
