@@ -176,7 +176,7 @@ async fn a_blocked_graph_declaration_obeys_backpressure_and_cancellation() {
     );
     assert!(matches!(
         writer
-            .write_dataset_item(&DatasetItem::Graph(GraphName::Default))
+            .write_dataset_item(&DatasetItem::Graph(GraphName::<String>::Default))
             .await,
         Err(EncodeError::Interrupted)
     ));

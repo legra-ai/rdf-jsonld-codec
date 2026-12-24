@@ -216,8 +216,11 @@ impl<W: AsyncWrite + Unpin> JsonLdWriter<W> {
                 self.record.raw(br#""@list":["#)?;
                 frames.push(ListFrame::new(nested));
             } else {
-                self.record
-                    .object(RDF_FIRST, cell.first.triple().object(), &self.options)?;
+                self.record.object(
+                    RDF_FIRST,
+                    &cell.first.triple().object().into(),
+                    &self.options,
+                )?;
                 self.record.raw(b"}")?;
             }
         }
@@ -229,9 +232,9 @@ impl<W: AsyncWrite + Unpin> JsonLdWriter<W> {
 impl Record {
     fn begin_list(&mut self, quad: &Quad, options: &WriteOptions) -> Result<bool, EncodeError> {
         self.bytes.clear();
-        let named = self.begin_graph(quad.graph(), &options.scope)?;
+        let named = self.begin_graph(quad.graph().into(), &options.scope)?;
         self.raw(br#"{"@id":"#)?;
-        self.subject(quad.triple().subject(), &options.scope)?;
+        self.subject(quad.triple().subject().into(), &options.scope)?;
         self.raw(b",")?;
         self.string(quad.triple().predicate().as_str())?;
         self.raw(br#":[{"@list":["#)?;

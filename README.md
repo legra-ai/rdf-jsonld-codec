@@ -133,6 +133,9 @@ graph objects with an empty `@graph` array. The default graph is implicit.
 The writer checks the caller's output-item byte limit before touching the
 sink and awaits all writes. Call `grouping_subjects()` to write consecutive
 quads about one subject as one node object, within the same item limit.
+`write_quad` and `write_dataset_item` take a reference to a structural value, or
+a `QuadView` or `DatasetItemView` of text that the caller holds, such as the
+terms of a store, without an owned copy.
 The writer retains no index of earlier subjects, predicates, or
 graphs. The writer uses one caller-selected blank-node scope to prevent
 collisions and encodes labels without including the scope IRI in the output.
