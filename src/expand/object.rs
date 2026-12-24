@@ -35,7 +35,7 @@ impl Expander<'_> {
         from_map: bool,
     ) -> Expanded<JsonValue> {
         let mut current = Cow::Borrowed(active);
-        if let Some(previous) = &active.previous
+        if let Some(previous) = active.previous.get()
             && !from_map
             && !Self::keeps_scope(active, element)
         {

@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use iri_rfc3987::Iri;
 
+use super::previous::Previous;
 use super::term::{Direction, TermDefinition};
 use crate::expand::halt::{Expanded, Halt};
 use crate::expand::iri::{KeywordSet, is_blank};
@@ -23,7 +24,7 @@ pub(crate) struct ActiveContext {
     // Definitions are shared, so a B-tree node holds pointers, not the
     // definitions themselves.
     pub(crate) terms: Arc<BTreeMap<String, Arc<TermDefinition>>>,
-    pub(crate) previous: Option<Arc<ActiveContext>>,
+    pub(crate) previous: Previous,
     pub(crate) mode: ProcessingMode,
     pub(crate) keywords: KeywordSet,
     pub(crate) data_loss: DataLoss,
@@ -43,7 +44,7 @@ impl ActiveContext {
             language: None,
             direction: None,
             terms: Arc::default(),
-            previous: None,
+            previous: Previous::default(),
             mode,
             keywords,
             data_loss,

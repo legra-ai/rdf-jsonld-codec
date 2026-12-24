@@ -6,6 +6,7 @@ mod iri_expand;
 mod mappings;
 mod memo;
 mod name_memo;
+mod previous;
 mod process;
 mod store;
 mod term;

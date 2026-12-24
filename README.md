@@ -12,6 +12,9 @@ processing mode, a byte cap and a maximum number of output quads.
 A bounded incremental tokenizer feeds the reader. `ReadLimits` bounds
 nesting depth, the size of one JSON token, the size of one retained item,
 the term definitions of an active context and the chain of remote contexts.
+Nesting depth is 256 by default and at most 512. Reading takes no more than
+2 MiB of a thread's stack; where contexts and nodes nest deeper than fits, the
+stack grows on the heap.
 Blank nodes take no memory. JSON-LD cannot always expand a
 member before later members of its object are known, for example when
 `@context` follows data, so the reader retains one item at a time: one

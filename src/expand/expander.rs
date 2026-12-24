@@ -7,6 +7,7 @@ use super::halt::{Expanded, Halt};
 use crate::error::JsonLdErrorCode as Code;
 use crate::json::{JsonValue, Key, MemberOrder};
 use crate::loss::{DataLoss, LossKind};
+use crate::stack::Stack;
 
 /// Expands elements against active contexts and loaded remote documents.
 #[derive(Clone, Copy)]
@@ -29,8 +30,12 @@ impl Expander<'_> {
     ) -> Expanded<JsonValue> {
         match element {
             JsonValue::Null => Ok(JsonValue::Null),
-            JsonValue::Array(items) => self.array(active, property, items, base_url, from_map),
-            JsonValue::Object(object) => self.object(active, property, object, base_url, from_map),
+            JsonValue::Array(items) => {
+                Stack::with_room(|| self.array(active, property, items, base_url, from_map))
+            }
+            JsonValue::Object(object) => {
+                Stack::with_room(|| self.object(active, property, object, base_url, from_map))
+            }
             scalar => {
                 if property.is_none() || property == Some("@graph") {
                     if active.data_loss == DataLoss::Refuse {

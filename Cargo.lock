@@ -1953,6 +1953,7 @@ dependencies = [
  "serde_json",
  "sophia_api",
  "sophia_jsonld",
+ "stacker",
  "thiserror 2.0.21",
  "tokio",
  "xsd-datatypes",

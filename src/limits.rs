@@ -59,10 +59,15 @@ impl ReadLimits {
         Ok(self)
     }
 
-    /// Deepest nesting of JSON arrays and objects.
+    /// The highest [`Self::with_max_depth`]: values nested this deep are
+    /// copied and dropped within a 2 MiB stack.
+    pub const MAX_DEPTH: usize = 512;
+
+    /// Deepest nesting of JSON arrays and objects; the default is 256. A
+    /// value above [`Self::MAX_DEPTH`] counts as that.
     #[must_use]
     pub fn with_max_depth(mut self, value: NonZeroUsize) -> Self {
-        self.max_depth = value.get();
+        self.max_depth = value.get().min(Self::MAX_DEPTH);
         self
     }
 
