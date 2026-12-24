@@ -135,7 +135,7 @@ impl Expander<'_> {
         for (index, values) in map {
             let mut map_context = active.clone();
             if (container.has(Container::ID) || container.has(Container::TYPE))
-                && let Some(previous) = &active.previous
+                && let Some(previous) = active.previous.get()
             {
                 map_context = (**previous).clone();
             }

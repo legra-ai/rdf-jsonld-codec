@@ -52,7 +52,7 @@ impl Entry {
     fn outlives_document(&self) -> bool {
         self.inherited
             || (self.input.terms.is_empty()
-                && self.input.previous.is_none()
+                && self.input.previous.get().is_none()
                 && self.local.items().iter().all(JsonValue::is_self_contained)
                 && self.local.text_within(Retained::TEXT).is_some())
     }
@@ -164,7 +164,7 @@ impl ActiveContext {
             && self.mode == other.mode
             && self.keywords == other.keywords
             && self.data_loss == other.data_loss
-            && match (&self.previous, &other.previous) {
+            && match (self.previous.get(), other.previous.get()) {
                 (None, None) => true,
                 (Some(left), Some(right)) => Arc::ptr_eq(left, right),
                 _ => false,

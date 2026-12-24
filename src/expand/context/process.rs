@@ -5,12 +5,14 @@ use std::sync::Arc;
 use iri_rfc3987::Iri;
 
 use super::define::DefineScope;
+use super::previous::Previous;
 use super::{ActiveContext, ContextMemo, Direction, RemoteStore};
 use crate::error::JsonLdErrorCode as Code;
 use crate::expand::halt::{Expanded, Halt, LimitKind};
 use crate::expand::iri::{is_absolute, is_blank, resolve, resolve_absolute};
 use crate::json::{JsonObject, JsonValue};
 use crate::limits::ReadLimits;
+use crate::stack::Stack;
 
 /// Flags of one context processing invocation.
 #[derive(Debug, Clone, Copy)]
@@ -65,7 +67,20 @@ impl ContextProcessor<'_> {
         Ok(output)
     }
 
+    /// Process `local` as part of a definition or of another context.
     pub(crate) fn process_with(
+        &self,
+        active: &ActiveContext,
+        local: &JsonValue,
+        base_url: Option<&Iri<String>>,
+        remote: &mut Vec<String>,
+        flags: ProcessFlags,
+    ) -> Expanded<ActiveContext> {
+        Stack::with_room(|| self.each(active, local, base_url, remote, flags))
+    }
+
+    /// Process the contexts of `local` in order.
+    fn each(
         &self,
         active: &ActiveContext,
         local: &JsonValue,
@@ -82,8 +97,8 @@ impl ContextProcessor<'_> {
             };
             flags.propagate = *propagate;
         }
-        if !flags.propagate && result.previous.is_none() {
-            result.previous = Some(Arc::new(active.clone()));
+        if !flags.propagate && result.previous.get().is_none() {
+            result.previous = Previous::new(active.clone());
         }
         for context in local.items() {
             match context {
@@ -94,7 +109,7 @@ impl ContextProcessor<'_> {
                     let previous = result.clone();
                     result = active.reset();
                     if !flags.propagate {
-                        result.previous = Some(Arc::new(previous));
+                        result.previous = Previous::new(previous);
                     }
                 }
                 JsonValue::String(reference) => {
