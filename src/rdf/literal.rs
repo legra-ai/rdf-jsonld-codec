@@ -1,5 +1,7 @@
 //! Conversion of expanded value objects to RDF literals.
 
+use std::sync::OnceLock;
+
 use iri_rfc3987::Iri;
 use rdf_structural_model::{
     BaseDirection, LanguageTag, Literal, LiteralFacets, LiteralMetadata, RDF_DIR_LANG_STRING,
@@ -13,8 +15,7 @@ use crate::json::{JsonObject, JsonValue, MemberOrder};
 use crate::loss::{DataLoss, LossKind, LostData};
 use crate::writer::RdfDirection;
 
-const XSD: &str = "http://www.w3.org/2001/XMLSchema#";
-const RDF: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#";
+const XSD_DOUBLE: &str = "http://www.w3.org/2001/XMLSchema#double";
 const RDF_JSON: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#JSON";
 const I18N: &str = "https://www.w3.org/ns/i18n#";
 
@@ -68,20 +69,12 @@ impl Recent {
     }
 }
 
-/// The terms every document uses, which depend on no document.
-#[derive(Debug, Clone)]
+/// The terms every document uses, which depend on no document. Each is made
+/// when a document first needs it: a small one needs few.
+#[derive(Debug, Clone, Default)]
 pub(super) struct Constants {
     datatypes: Datatypes,
     pub(super) vocabulary: Vocabulary,
-}
-
-impl Constants {
-    fn new() -> Self {
-        Self {
-            datatypes: Datatypes::new(),
-            vocabulary: Vocabulary::new(),
-        }
-    }
 }
 
 /// A name of the RDF vocabulary.
@@ -96,69 +89,29 @@ pub(super) enum Word {
     Direction,
 }
 
-/// RDF vocabulary nodes used by types, lists and compound literals.
-#[derive(Debug, Clone)]
-pub(super) struct Vocabulary {
-    kind: Node,
-    first: Node,
-    rest: Node,
-    nil: Node,
-    value: Node,
-    language: Node,
-    direction: Node,
+impl Word {
+    const COUNT: usize = Self::Direction as usize + 1;
+
+    const fn iri(self) -> &'static str {
+        match self {
+            Self::Type => "http://www.w3.org/1999/02/22-rdf-syntax-ns#type",
+            Self::First => "http://www.w3.org/1999/02/22-rdf-syntax-ns#first",
+            Self::Rest => "http://www.w3.org/1999/02/22-rdf-syntax-ns#rest",
+            Self::Nil => "http://www.w3.org/1999/02/22-rdf-syntax-ns#nil",
+            Self::Value => "http://www.w3.org/1999/02/22-rdf-syntax-ns#value",
+            Self::Language => "http://www.w3.org/1999/02/22-rdf-syntax-ns#language",
+            Self::Direction => "http://www.w3.org/1999/02/22-rdf-syntax-ns#direction",
+        }
+    }
 }
+
+/// RDF vocabulary nodes used by types, lists and compound literals.
+#[derive(Debug, Clone, Default)]
+pub(super) struct Vocabulary([OnceLock<Node>; Word::COUNT]);
 
 impl Vocabulary {
-    fn new() -> Self {
-        let rdf = |local: &str| {
-            Node::Iri(
-                Iri::parse_owned(format!("{RDF}{local}")).expect("RDF vocabulary IRIs are valid"),
-            )
-        };
-        Self {
-            kind: rdf("type"),
-            first: rdf("first"),
-            rest: rdf("rest"),
-            nil: rdf("nil"),
-            value: rdf("value"),
-            language: rdf("language"),
-            direction: rdf("direction"),
-        }
-    }
-
-    pub(super) const fn node(&self, word: Word) -> &Node {
-        match word {
-            Word::Type => &self.kind,
-            Word::First => &self.first,
-            Word::Rest => &self.rest,
-            Word::Nil => &self.nil,
-            Word::Value => &self.value,
-            Word::Language => &self.language,
-            Word::Direction => &self.direction,
-        }
-    }
-}
-
-/// Datatype IRIs that ToRDF assigns by default, validated once per reader.
-#[derive(Debug, Clone)]
-struct Datatypes {
-    boolean: Iri<String>,
-    double: Iri<String>,
-    integer: Iri<String>,
-    string: Iri<String>,
-}
-
-impl Datatypes {
-    fn new() -> Self {
-        let xsd = |local: &str| {
-            Iri::parse_owned(format!("{XSD}{local}")).expect("XSD datatype IRIs are valid")
-        };
-        Self {
-            boolean: xsd("boolean"),
-            double: xsd("double"),
-            integer: xsd("integer"),
-            string: xsd("string"),
-        }
+    pub(super) fn node(&self, word: Word) -> &Node {
+        self.0[word as usize].get_or_init(|| Node::Iri(Iri::known(word.iri())))
     }
 }
 
@@ -171,14 +124,26 @@ enum NativeType {
     String,
 }
 
-impl Datatypes {
-    fn of(&self, kind: NativeType) -> &Iri<String> {
-        match kind {
-            NativeType::Boolean => &self.boolean,
-            NativeType::Double => &self.double,
-            NativeType::Integer => &self.integer,
-            NativeType::String => &self.string,
+impl NativeType {
+    const COUNT: usize = Self::String as usize + 1;
+
+    const fn iri(self) -> &'static str {
+        match self {
+            Self::Boolean => "http://www.w3.org/2001/XMLSchema#boolean",
+            Self::Double => XSD_DOUBLE,
+            Self::Integer => "http://www.w3.org/2001/XMLSchema#integer",
+            Self::String => "http://www.w3.org/2001/XMLSchema#string",
         }
+    }
+}
+
+/// Datatype IRIs that ToRDF assigns by default.
+#[derive(Debug, Clone, Default)]
+struct Datatypes([OnceLock<Iri<String>>; NativeType::COUNT]);
+
+impl Datatypes {
+    fn of(&self, native: NativeType) -> &Iri<String> {
+        self.0[native as usize].get_or_init(|| Iri::known(native.iri()))
     }
 }
 
@@ -242,7 +207,7 @@ impl LiteralPolicy {
             rdf_direction,
             data_loss,
             json,
-            constants: constants.unwrap_or_else(Constants::new),
+            constants: constants.unwrap_or_default(),
             recent: Recent::default(),
         }
     }
@@ -271,16 +236,11 @@ impl LiteralPolicy {
         let language = value.get("@language").and_then(JsonValue::as_str);
         let (lexical, default_type) = match raw {
             JsonValue::Boolean(flag) => (flag.to_string(), NativeType::Boolean),
-            JsonValue::Number(number)
-                if is_double(number)
-                    || datatype == Some(self.constants.datatypes.double.as_str()) =>
-            {
+            JsonValue::Number(number) if is_double(number) || datatype == Some(XSD_DOUBLE) => {
                 (canonical_double(number), NativeType::Double)
             }
             JsonValue::Number(number) => (canonical_integer(number), NativeType::Integer),
-            JsonValue::Integer(digits)
-                if datatype == Some(self.constants.datatypes.double.as_str()) =>
-            {
+            JsonValue::Integer(digits) if datatype == Some(XSD_DOUBLE) => {
                 if self.data_loss == DataLoss::Refuse && !JsonValue::is_exact(&digits) {
                     return Converted::Lost(LostData::new(LossKind::RoundedInteger, digits));
                 }
