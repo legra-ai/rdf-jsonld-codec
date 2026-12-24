@@ -203,6 +203,12 @@ impl LiteralPolicy {
         };
         let datatype = value.get("@type").and_then(JsonValue::as_str);
         if datatype == Some("@json") {
+            if self.json == JsonLiteralForm::Jcs
+                && self.data_loss == DataLoss::Refuse
+                && let Some(digits) = raw.inexact_integer()
+            {
+                return Converted::Lost(LostData::new(LossKind::RoundedInteger, digits));
+            }
             let lexical = raw.canonical(MemberOrder::Utf8);
             let lexical = self.json.apply(&lexical).unwrap_or(lexical);
             return self.typed(lexical, RDF_JSON);
@@ -217,6 +223,16 @@ impl LiteralPolicy {
                 (canonical_double(number), NativeType::Double)
             }
             JsonValue::Number(number) => (canonical_integer(number), NativeType::Integer),
+            JsonValue::Integer(digits)
+                if datatype == Some(self.constants.datatypes.double.as_str()) =>
+            {
+                if self.data_loss == DataLoss::Refuse && !JsonValue::is_exact(&digits) {
+                    return Converted::Lost(LostData::new(LossKind::RoundedInteger, digits));
+                }
+                let number = digits.parse().unwrap_or(f64::INFINITY);
+                (canonical_double(number), NativeType::Double)
+            }
+            JsonValue::Integer(digits) => (digits.into_string(), NativeType::Integer),
             JsonValue::String(text) => (text, NativeType::String),
             _ => return Converted::Lost(LostData::new(LossKind::FreeFloating, "@value")),
         };

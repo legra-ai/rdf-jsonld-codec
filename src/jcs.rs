@@ -92,6 +92,8 @@ impl JcsValue {
                 },
                 JsonEvent::String(text) => Self::Scalar(quote(&text)),
                 JsonEvent::Number(value) => Self::Scalar(number(value)?),
+                // RFC 8785 has doubles only.
+                JsonEvent::Integer(digits) => Self::Scalar(number(digits.parse().ok()?)?),
                 JsonEvent::Boolean(true) => Self::Scalar("true".into()),
                 JsonEvent::Boolean(false) => Self::Scalar("false".into()),
                 JsonEvent::Null => Self::Scalar("null".into()),

@@ -53,6 +53,7 @@ pub(crate) struct JsonLexer {
     names: KeyInterner,
     /// The first integer that its double does not equal.
     rounded: Option<LostData>,
+    keeps_integers: bool,
 }
 
 impl JsonLexer {
@@ -74,7 +75,14 @@ impl JsonLexer {
             limits,
             names: buffers.names,
             rounded: None,
+            keeps_integers: false,
         }
+    }
+
+    /// Give integers that a double may not equal as [`JsonEvent::Integer`].
+    pub(crate) fn keeping_integers(mut self) -> Self {
+        self.keeps_integers = true;
+        self
     }
 
     /// The first integer read so far whose value [`JsonEvent::Number`] does
@@ -317,17 +325,20 @@ impl JsonLexer {
         }
     }
 
-    fn number(&mut self) -> Result<Option<f64>, JsonSyntaxError> {
+    fn number(&mut self) -> Result<Option<JsonEvent>, JsonSyntaxError> {
         /// Up to here every integer is a double.
         const EXACT: f64 = 9_007_199_254_740_992.0;
         let start = self.position;
-        let number = self.token(scan::number)?;
-        if let Some(value) = number
-            && value.abs() >= EXACT
-            && self.rounded.is_none()
-        {
+        let Some(value) = self.token(scan::number)? else {
+            return Ok(None);
+        };
+        if value.abs() >= EXACT && (self.keeps_integers || self.rounded.is_none()) {
             let text = &self.window[start..self.position];
             let integer = !text.iter().any(|byte| matches!(byte, b'.' | b'e' | b'E'));
+            if self.keeps_integers && integer {
+                let digits = String::from_utf8_lossy(text).into_owned();
+                return Ok(Some(JsonEvent::Integer(digits.into_boxed_str())));
+            }
             if !value.is_finite() || (integer && format!("{value:.0}").as_bytes() != text) {
                 self.rounded = Some(LostData::new(
                     LossKind::RoundedInteger,
@@ -335,7 +346,7 @@ impl JsonLexer {
                 ));
             }
         }
-        Ok(number)
+        Ok(Some(JsonEvent::Number(value)))
     }
 
     fn value(&mut self, byte: u8) -> Result<Step, JsonSyntaxError> {
@@ -343,7 +354,7 @@ impl JsonLexer {
             b'{' => return self.open(Container::Object),
             b'[' => return self.open(Container::Array),
             b'"' => self.string()?.map(JsonEvent::String),
-            b'-' | b'0'..=b'9' => self.number()?.map(JsonEvent::Number),
+            b'-' | b'0'..=b'9' => self.number()?,
             _ => self.token(scan::literal)?.map(|literal| match literal {
                 Literal::True => JsonEvent::Boolean(true),
                 Literal::False => JsonEvent::Boolean(false),

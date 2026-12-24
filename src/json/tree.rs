@@ -150,6 +150,7 @@ impl TreeBuilder {
         let payload = match &event {
             JsonEvent::Key(text) => text.len(),
             JsonEvent::String(text) => text.len(),
+            JsonEvent::Integer(digits) => digits.len(),
             _ => 0,
         };
         self.bytes += JsonValue::weight(payload);
@@ -205,6 +206,7 @@ impl TreeBuilder {
             },
             JsonEvent::String(text) => JsonValue::String(text),
             JsonEvent::Number(value) => JsonValue::Number(value),
+            JsonEvent::Integer(digits) => JsonValue::Integer(digits),
             JsonEvent::Boolean(value) => JsonValue::Boolean(value),
             JsonEvent::Null => JsonValue::Null,
         };
