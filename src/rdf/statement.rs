@@ -30,7 +30,7 @@ pub(crate) struct TripleTerm {
 }
 
 impl TripleTerm {
-    fn is_generalized(&self) -> bool {
+    pub(super) fn is_generalized(&self) -> bool {
         matches!(self.predicate, Node::Blank(_)) || self.object.is_generalized()
     }
 
@@ -86,7 +86,45 @@ pub(crate) struct Statement {
     pub(crate) graph: Option<Node>,
 }
 
+impl TripleTerm {
+    /// This triple term, which is not generalized, in its own text. It takes
+    /// one allocation per triple.
+    pub(super) fn lent_term(&self) -> Term<&str> {
+        let Node::Iri(predicate) = &self.predicate else {
+            unreachable!("a generalized triple term is not lent");
+        };
+        let object = match &self.object {
+            ObjectTerm::Node(node) => node.lent_term(),
+            ObjectTerm::Literal(literal) => Term::Literal(literal.as_ref()),
+            ObjectTerm::Triple(triple) => triple.lent_term(),
+        };
+        let triple = Triple::new(self.subject.lent_subject(), predicate.borrow(), object);
+        Term::Triple(Box::new(triple))
+    }
+}
+
 impl Node {
+    pub(super) fn lent_subject(&self) -> Subject<&str> {
+        match self {
+            Self::Iri(iri) => Subject::Iri(iri.borrow()),
+            Self::Blank(id) => Subject::BlankNode(id.as_ref()),
+        }
+    }
+
+    pub(super) fn lent_term(&self) -> Term<&str> {
+        match self {
+            Self::Iri(iri) => Term::Iri(iri.borrow()),
+            Self::Blank(id) => Term::BlankNode(id.as_ref()),
+        }
+    }
+
+    pub(super) fn lent_graph(&self) -> GraphName<&str> {
+        match self {
+            Self::Iri(iri) => GraphName::Iri(iri.borrow()),
+            Self::Blank(id) => GraphName::BlankNode(id.as_ref()),
+        }
+    }
+
     fn into_subject(self) -> Subject {
         match self {
             Self::Iri(iri) => Subject::Iri(iri),
@@ -103,12 +141,6 @@ impl Node {
 }
 
 impl Statement {
-    /// Whether a predicate, the statement's or that of a triple term in it,
-    /// is a blank node (generalized RDF only).
-    pub(crate) fn is_generalized(&self) -> bool {
-        matches!(self.predicate, Node::Blank(_)) || self.object.is_generalized()
-    }
-
     /// The standard RDF quad, or `None` for a blank-node predicate.
     pub(crate) fn into_quad(self) -> Option<Quad> {
         let Node::Iri(predicate) = self.predicate else {

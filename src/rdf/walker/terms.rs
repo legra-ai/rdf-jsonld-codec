@@ -1,12 +1,13 @@
 //! Statements of edges and list cells, and object terms of values.
 
+use super::draft::{Draft, NodeDraft, ObjectDraft};
 use super::{GraphRef, NodeFrame, RdfWalker, Reference, Task};
 use crate::expand::iri::TRIPLE;
 use crate::json::JsonValue;
 use crate::loss::{LossKind, LostData};
+use crate::rdf::Node;
 use crate::rdf::identities::Identities;
-use crate::rdf::literal::Converted;
-use crate::rdf::{Node, ObjectTerm, Statement};
+use crate::rdf::literal::{Converted, LiteralDraft, Word};
 
 impl RdfWalker {
     /// The node frame at `index`.
@@ -19,30 +20,32 @@ impl RdfWalker {
         let Task::Edges {
             owner,
             predicate,
-            values,
             reverse,
-        } = &mut self.tasks[index]
+            ..
+        } = &self.tasks[index]
         else {
             unreachable!("the task is an edges task");
         };
-        // The last value takes the predicate; earlier ones copy it.
-        let predicate = match values.len() {
-            0 => predicate.take(),
-            _ => predicate.clone(),
-        };
+        let predicate = predicate.as_ref().map(|_| NodeDraft::Predicate(index));
         let (owner, reverse) = (*owner, *reverse);
         let graph = self.frame(owner).graph();
         let object = self.object_term(value, graph, ids);
-        let subject = self.frame(owner).subject.clone();
+        let subject = self.subject_of(owner);
         if reverse {
             let source = match object {
-                Some(ObjectTerm::Node(node)) => Some(node),
+                Some(ObjectDraft::Node(node)) => Some(node),
                 _ => None,
             };
-            self.emit(source, predicate, subject.map(ObjectTerm::Node), graph);
+            self.emit(source, predicate, subject.map(ObjectDraft::Node), graph);
         } else {
             self.emit(subject, predicate, object, graph);
         }
+    }
+
+    /// The subject of the node frame at `index`, if it is well formed.
+    fn subject_of(&self, index: usize) -> Option<NodeDraft> {
+        let subject = self.frame(index).subject.as_ref();
+        subject.map(|_| NodeDraft::Subject(index))
     }
 
     /// The first item of the list task on top; the rest follows in a new
@@ -54,22 +57,23 @@ impl RdfWalker {
         self.unlabelled -= 1;
         let first = self.object_term(item, graph, ids);
         let more = items.len() > 0;
-        let rest = if more {
-            Node::Blank(ids.blanks.fresh())
-        } else {
-            self.policy.constants.vocabulary.nil.clone()
+        let next = more.then(|| Node::Blank(ids.blanks.fresh()));
+        if first.is_some() {
+            let cell = Some(NodeDraft::Own(cell.clone()));
+            self.emit(cell, Some(NodeDraft::Word(Word::First)), first, graph);
+        }
+        let rest = match &next {
+            Some(next) => NodeDraft::Own(next.clone()),
+            None => NodeDraft::Word(Word::Nil),
         };
-        let vocabulary = &self.policy.constants.vocabulary;
-        let (first_predicate, rest_predicate) = (vocabulary.first.clone(), vocabulary.rest.clone());
-        self.emit(Some(cell.clone()), Some(first_predicate), first, graph);
         self.emit(
-            Some(cell),
-            Some(rest_predicate),
-            Some(ObjectTerm::Node(rest.clone())),
+            Some(NodeDraft::Own(cell)),
+            Some(NodeDraft::Word(Word::Rest)),
+            Some(ObjectDraft::Node(rest)),
             graph,
         );
-        if more {
-            self.push_list(rest, items, graph);
+        if let Some(next) = next {
+            self.push_list(next, items, graph);
         }
     }
 
@@ -83,18 +87,20 @@ impl RdfWalker {
         value: JsonValue,
         graph: GraphRef,
         ids: &mut Identities,
-    ) -> Option<ObjectTerm> {
+    ) -> Option<ObjectDraft> {
         let mut object = match value {
             JsonValue::Object(object) => object,
             // A type value: an IRI or blank node reference.
             JsonValue::String(text) => {
-                return ids.owned_node(text).map(ObjectTerm::Node);
+                return ids
+                    .owned_node(text)
+                    .map(|node| ObjectDraft::Node(NodeDraft::Own(node)));
             }
             _ => return None,
         };
         if object.contains_key("@value") {
             return match self.policy.convert(object) {
-                Converted::Literal(literal) => Some(ObjectTerm::Literal(literal)),
+                Converted::Literal(literal) => Some(ObjectDraft::Literal(literal)),
                 Converted::Lost(lost) => {
                     ids.lose(lost);
                     None
@@ -109,23 +115,21 @@ impl RdfWalker {
         if let Some(list) = object.remove("@list") {
             let items = list.into_array();
             if items.is_empty() {
-                return Some(ObjectTerm::Node(
-                    self.policy.constants.vocabulary.nil.clone(),
-                ));
+                return Some(ObjectDraft::Node(NodeDraft::Word(Word::Nil)));
             }
             let head = Node::Blank(ids.blanks.fresh());
             self.push_list(head.clone(), items.into_iter(), graph);
-            return Some(ObjectTerm::Node(head));
+            return Some(ObjectDraft::Node(NodeDraft::Own(head)));
         }
         if self.triple_terms
             && let Some(node) = object.remove(TRIPLE)
         {
-            return self.triple_term(node, ids);
+            return self.triple_term(node, ids).map(ObjectDraft::Triple);
         }
         let frame = NodeFrame::new(object, graph, ids);
-        let term = frame.subject.clone().map(ObjectTerm::Node);
         self.open(frame);
-        term
+        self.subject_of(self.frames.len() - 1)
+            .map(ObjectDraft::Node)
     }
 
     /// A compound literal node: its value, language and direction.
@@ -136,33 +140,22 @@ impl RdfWalker {
         direction: String,
         graph: GraphRef,
         ids: &mut Identities,
-    ) -> ObjectTerm {
+    ) -> ObjectDraft {
         let node = Node::Blank(ids.blanks.fresh());
-        let string =
-            |text: String| ObjectTerm::Literal(rdf_structural_model::Literal::string(text));
-        let vocabulary = &self.policy.constants.vocabulary;
-        let (value, language_predicate, direction_predicate) = (
-            vocabulary.value.clone(),
-            vocabulary.language.clone(),
-            vocabulary.direction.clone(),
-        );
-        let subject = Some(node.clone());
-        self.emit(subject.clone(), Some(value), Some(string(lexical)), graph);
-        if let Some(language) = language {
+        let parts = [
+            (Word::Value, Some(lexical)),
+            (Word::Language, language),
+            (Word::Direction, Some(direction)),
+        ];
+        for (word, text) in parts {
             self.emit(
-                subject.clone(),
-                Some(language_predicate),
-                Some(string(language)),
+                Some(NodeDraft::Own(node.clone())),
+                Some(NodeDraft::Word(word)),
+                text.map(|text| ObjectDraft::Literal(LiteralDraft::string(text))),
                 graph,
             );
         }
-        self.emit(
-            subject,
-            Some(direction_predicate),
-            Some(string(direction)),
-            graph,
-        );
-        ObjectTerm::Node(node)
+        ObjectDraft::Node(NodeDraft::Own(node))
     }
 
     pub(super) fn identify(id: Option<JsonValue>, ids: &mut Identities) -> Reference {
@@ -179,20 +172,18 @@ impl RdfWalker {
 
     fn emit(
         &mut self,
-        subject: Reference,
-        predicate: Reference,
-        object: Option<ObjectTerm>,
+        subject: Option<NodeDraft>,
+        predicate: Option<NodeDraft>,
+        object: Option<ObjectDraft>,
         graph: GraphRef,
     ) {
         let (Some(subject), Some(predicate), Some(object)) = (subject, predicate, object) else {
             return;
         };
-        let graph = match graph {
-            GraphRef::Default => None,
-            GraphRef::Frame(index) => self.frame(index).subject.clone(),
-            GraphRef::Invalid => return,
-        };
-        self.ready.push_back(Statement {
+        if matches!(graph, GraphRef::Invalid) {
+            return;
+        }
+        self.ready.push_back(Draft {
             subject,
             predicate,
             object,

@@ -1,7 +1,10 @@
 //! Conversion of expanded value objects to RDF literals.
 
 use iri_rfc3987::Iri;
-use rdf_structural_model::{BaseDirection, LanguageTag, Literal};
+use rdf_structural_model::{
+    BaseDirection, LanguageTag, Literal, LiteralFacets, LiteralMetadata, RDF_DIR_LANG_STRING,
+    RDF_LANG_STRING,
+};
 
 use super::Node;
 use super::number::{canonical_double, canonical_integer, is_double};
@@ -30,30 +33,38 @@ pub(crate) struct LiteralPolicy {
 #[derive(Debug, Clone, Default)]
 struct Recent {
     tag: Option<(String, LanguageTag)>,
-    datatype: Option<(String, Iri<String>)>,
+    datatype: Option<Iri<String>>,
 }
 
 impl Recent {
-    fn tag(&mut self, text: &str) -> Option<LanguageTag> {
-        if let Some((seen, tag)) = &self.tag
-            && seen == text
-        {
-            return Some(tag.clone());
+    /// Make the language tag `text` the most recent one, if it is well formed.
+    fn tag(&mut self, text: &str) -> bool {
+        if !matches!(&self.tag, Some((seen, _)) if seen == text) {
+            let Ok(tag) = LanguageTag::try_new(text.to_owned()) else {
+                return false;
+            };
+            self.tag = Some((text.to_owned(), tag));
         }
-        let tag = LanguageTag::try_new(text.to_owned()).ok()?;
-        self.tag = Some((text.to_owned(), tag.clone()));
-        Some(tag)
+        true
     }
 
-    fn datatype(&mut self, text: &str) -> Option<Iri<String>> {
-        if let Some((seen, iri)) = &self.datatype
-            && seen == text
-        {
-            return Some(iri.clone());
+    /// Make the datatype `text` the most recent one, if it is an IRI.
+    fn datatype(&mut self, text: &str) -> bool {
+        if !matches!(&self.datatype, Some(seen) if seen.as_str() == text) {
+            let Ok(iri) = Iri::parse_owned(text.to_owned()) else {
+                return false;
+            };
+            self.datatype = Some(iri);
         }
-        let iri = Iri::parse_owned(text.to_owned()).ok()?;
-        self.datatype = Some((text.to_owned(), iri.clone()));
-        Some(iri)
+        true
+    }
+
+    fn last_tag(&self) -> &LanguageTag {
+        &self.tag.as_ref().expect("a recent language").1
+    }
+
+    fn last_datatype(&self) -> &Iri<String> {
+        self.datatype.as_ref().expect("a recent datatype")
     }
 }
 
@@ -73,16 +84,28 @@ impl Constants {
     }
 }
 
-/// RDF vocabulary nodes used by list and compound literal conversion.
+/// A name of the RDF vocabulary.
+#[derive(Debug, Clone, Copy)]
+pub(super) enum Word {
+    Type,
+    First,
+    Rest,
+    Nil,
+    Value,
+    Language,
+    Direction,
+}
+
+/// RDF vocabulary nodes used by types, lists and compound literals.
 #[derive(Debug, Clone)]
-pub(crate) struct Vocabulary {
-    pub(crate) kind: Node,
-    pub(crate) first: Node,
-    pub(crate) rest: Node,
-    pub(crate) nil: Node,
-    pub(crate) value: Node,
-    pub(crate) language: Node,
-    pub(crate) direction: Node,
+pub(super) struct Vocabulary {
+    kind: Node,
+    first: Node,
+    rest: Node,
+    nil: Node,
+    value: Node,
+    language: Node,
+    direction: Node,
 }
 
 impl Vocabulary {
@@ -100,6 +123,18 @@ impl Vocabulary {
             value: rdf("value"),
             language: rdf("language"),
             direction: rdf("direction"),
+        }
+    }
+
+    pub(super) const fn node(&self, word: Word) -> &Node {
+        match word {
+            Word::Type => &self.kind,
+            Word::First => &self.first,
+            Word::Rest => &self.rest,
+            Word::Nil => &self.nil,
+            Word::Value => &self.value,
+            Word::Language => &self.language,
+            Word::Direction => &self.direction,
         }
     }
 }
@@ -128,7 +163,7 @@ impl Datatypes {
 }
 
 /// The datatype ToRDF assigns to a native value without `@type`.
-#[derive(Clone, Copy)]
+#[derive(Debug, Clone, Copy)]
 enum NativeType {
     Boolean,
     Double,
@@ -147,9 +182,34 @@ impl Datatypes {
     }
 }
 
+/// A literal whose datatype and language are still in the policy, until it
+/// converts another value.
+pub(super) struct LiteralDraft {
+    lexical: String,
+    kind: DraftKind,
+}
+
+enum DraftKind {
+    Native(NativeType),
+    /// Of the most recent datatype.
+    Typed,
+    /// In the most recent language.
+    Tagged(Option<BaseDirection>),
+}
+
+impl LiteralDraft {
+    /// An `xsd:string`.
+    pub(super) const fn string(lexical: String) -> Self {
+        Self {
+            lexical,
+            kind: DraftKind::Native(NativeType::String),
+        }
+    }
+}
+
 /// The RDF shape of one value object.
-pub(crate) enum Converted {
-    Literal(Literal),
+pub(super) enum Converted {
+    Literal(LiteralDraft),
     /// A compound literal node: value, optional language and direction.
     Compound {
         lexical: String,
@@ -161,13 +221,8 @@ pub(crate) enum Converted {
 }
 
 impl Converted {
-    /// A literal of a datatype that needs no more than a lexical form. The
-    /// datatypes of language-tagged strings do need more.
-    fn typed(lexical: String, datatype: Iri<String>) -> Self {
-        match Literal::typed(lexical, datatype.clone()) {
-            Ok(literal) => Self::Literal(literal),
-            Err(_) => Self::Lost(LostData::new(LossKind::InvalidLanguage, datatype.as_str())),
-        }
+    const fn literal(lexical: String, kind: DraftKind) -> Self {
+        Self::Literal(LiteralDraft { lexical, kind })
     }
 
     fn language(text: &str) -> Self {
@@ -254,8 +309,8 @@ impl LiteralPolicy {
                 }
                 Some(RdfDirection::DirLangString) if let Some(language) = language => {
                     return match (self.recent.tag(language), base_direction(direction)) {
-                        (Some(tag), Some(direction)) => {
-                            Converted::Literal(Literal::directional(lexical, tag, direction))
+                        (true, Some(direction)) => {
+                            Converted::literal(lexical, DraftKind::Tagged(Some(direction)))
                         }
                         _ => Converted::language(language),
                     };
@@ -269,19 +324,68 @@ impl LiteralPolicy {
         }
         if let Some(language) = language {
             return match self.recent.tag(language) {
-                Some(tag) => Converted::Literal(Literal::language_tagged(lexical, tag)),
-                None => Converted::language(language),
+                true => Converted::literal(lexical, DraftKind::Tagged(None)),
+                false => Converted::language(language),
             };
         }
-        let datatype = self.constants.datatypes.of(default_type).clone();
-        Converted::typed(lexical, datatype)
+        Converted::literal(lexical, DraftKind::Native(default_type))
     }
 
     fn typed(&mut self, lexical: String, datatype: &str) -> Converted {
-        match self.recent.datatype(datatype) {
-            Some(datatype) => Converted::typed(lexical, datatype),
-            None => Converted::Lost(LostData::reference(datatype)),
+        // The datatypes of language-tagged strings need a language.
+        if matches!(datatype, RDF_LANG_STRING | RDF_DIR_LANG_STRING) {
+            return Converted::Lost(LostData::new(LossKind::InvalidLanguage, datatype));
         }
+        if self.recent.datatype(datatype) {
+            Converted::literal(lexical, DraftKind::Typed)
+        } else {
+            Converted::Lost(LostData::reference(datatype))
+        }
+    }
+
+    /// The literal of `draft`, the last that this policy converted.
+    pub(super) fn own(&self, draft: LiteralDraft) -> Literal {
+        let LiteralDraft { lexical, kind } = draft;
+        let typed = |lexical, datatype: &Iri<String>| {
+            Literal::typed(lexical, datatype.clone()).expect("a datatype checked before")
+        };
+        match kind {
+            DraftKind::Native(native) => typed(lexical, self.constants.datatypes.of(native)),
+            DraftKind::Typed => typed(lexical, self.recent.last_datatype()),
+            DraftKind::Tagged(None) => {
+                Literal::language_tagged(lexical, self.recent.last_tag().clone())
+            }
+            DraftKind::Tagged(Some(direction)) => {
+                Literal::directional(lexical, self.recent.last_tag().clone(), direction)
+            }
+        }
+    }
+
+    /// As [`Self::own`], in the text of the draft and this policy.
+    pub(super) fn lent<'a>(&'a self, draft: &'a LiteralDraft) -> Literal<&'a str> {
+        let known = |datatype| Iri::parse(datatype).expect("a vocabulary IRI");
+        let metadata = match draft.kind {
+            DraftKind::Native(native) => LiteralMetadata::new(
+                self.constants.datatypes.of(native).borrow(),
+                LiteralFacets::None,
+            ),
+            DraftKind::Typed => {
+                LiteralMetadata::new(self.recent.last_datatype().borrow(), LiteralFacets::None)
+            }
+            DraftKind::Tagged(None) => LiteralMetadata::new(
+                known(RDF_LANG_STRING),
+                LiteralFacets::Language(self.recent.last_tag().as_ref()),
+            ),
+            DraftKind::Tagged(Some(direction)) => LiteralMetadata::new(
+                known(RDF_DIR_LANG_STRING),
+                LiteralFacets::Directional {
+                    language: self.recent.last_tag().as_ref(),
+                    direction,
+                },
+            ),
+        };
+        Literal::try_new(draft.lexical.as_str(), metadata)
+            .expect("facets that match their datatype")
     }
 }
 
