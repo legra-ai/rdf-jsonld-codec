@@ -1,41 +1,31 @@
 //! Document-wide node identity: blank labels and validated predicates.
 
-use std::collections::HashMap;
-use std::hash::BuildHasherDefault;
-
 use iri_rfc3987::Iri;
 
 use super::Node;
 use super::blank::BlankNodes;
-use crate::budget::Retained;
 use crate::expand::iri::is_blank;
-use crate::json::{FxHasher, Key};
+use crate::json::{Key, NameTable};
 use crate::loss::LostData;
-
-/// Most cached predicate IRIs; beyond it the cache restarts empty.
-const MAX_PREDICATES: usize = 1024;
 
 /// Issues blank nodes and remembers validated predicate IRIs, which repeat
 /// across the nodes of a document.
 #[derive(Debug)]
 pub(crate) struct Identities {
     pub(crate) blanks: BlankNodes,
-    // bounded: at most MAX_PREDICATES entries.
+    // bounded: by the table.
     predicates: Predicates,
-    /// Bytes of the remembered predicates.
-    text: usize,
     /// The first reference that was not a node since the last look.
     lost: Option<LostData>,
 }
 
-type Predicates = HashMap<Key, Option<Iri<String>>, BuildHasherDefault<FxHasher>>;
+type Predicates = NameTable<Option<Iri<String>>>;
 
 /// The tables between two documents: predicates, whose validation
 /// depends on their text alone.
 #[derive(Debug, Default)]
 pub(crate) struct IdentityTables {
     predicates: Predicates,
-    text: usize,
 }
 
 impl Identities {
@@ -43,7 +33,6 @@ impl Identities {
         Self {
             blanks: BlankNodes::new(scope),
             predicates: tables.predicates,
-            text: tables.text,
             lost: None,
         }
     }
@@ -66,13 +55,8 @@ impl Identities {
 
     /// The tables for another document, if they are small enough to keep.
     pub(crate) fn into_tables(self) -> IdentityTables {
-        if Retained::allows(self.predicates.capacity(), self.text) {
-            IdentityTables {
-                predicates: self.predicates,
-                text: self.text,
-            }
-        } else {
-            IdentityTables::default()
+        IdentityTables {
+            predicates: self.predicates.recycled(),
         }
     }
 
@@ -98,7 +82,7 @@ impl Identities {
         if is_blank(text) {
             return self.node(text);
         }
-        if let Some(iri) = self.predicates.get(text.as_str()) {
+        if let Some((_, iri)) = self.predicates.get(text.as_str()) {
             let iri = iri.clone();
             if iri.is_none() {
                 self.lose(LostData::reference(text));
@@ -106,12 +90,8 @@ impl Identities {
             return iri.map(Node::Iri);
         }
         let iri = self.iri(text.as_str().to_owned());
-        if self.predicates.len() == MAX_PREDICATES {
-            self.predicates.clear();
-            self.text = 0;
-        }
-        self.text += text.len();
-        self.predicates.insert(text.clone(), iri.clone());
+        self.predicates
+            .insert(text.clone(), iri.clone(), text.len());
         iri.map(Node::Iri)
     }
 }
