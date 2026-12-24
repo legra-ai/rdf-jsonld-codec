@@ -3,10 +3,7 @@
 use std::io::{self, Write};
 
 use iri_rfc3987::Iri;
-use rdf_structural_model::{
-    BlankNodeId, GraphName, LanguageTag, Literal, LiteralFacets, Quad, Subject, Term, XSD_STRING,
-};
-
+use rdf_structural_model::LanguageTag;
 use rdf_winnow::is_blank_node_label;
 use xsd_datatypes::XsdNumericDatatype;
 
@@ -15,6 +12,9 @@ use super::{
     XSD_BOOLEAN, XSD_DOUBLE, XSD_INTEGER,
 };
 use crate::json::{JsonLexer, LexerLimits, Step};
+use crate::view::{
+    BlankNodeView, GraphView, LiteralAnnotation, LiteralView, ObjectView, QuadView, SubjectView,
+};
 
 pub(super) struct Record {
     pub(super) bytes: Vec<u8>,
@@ -35,16 +35,20 @@ pub(super) enum BlankNodeLabels {
 }
 
 impl Record {
-    pub(super) fn quad(&mut self, quad: &Quad, options: &WriteOptions) -> Result<(), EncodeError> {
+    pub(super) fn quad(
+        &mut self,
+        quad: &QuadView<'_>,
+        options: &WriteOptions,
+    ) -> Result<(), EncodeError> {
         let scope = &options.scope;
-        let named = self.begin_graph(quad.graph(), scope)?;
-        let triple = quad.triple();
-        let predicate = triple.predicate().as_str();
-        let object = triple.object();
+        let named = self.begin_graph(quad.graph, scope)?;
+        let triple = &quad.triple;
+        let predicate = triple.predicate.as_str();
+        let object = &triple.object;
         self.raw(b"{")?;
         // Streaming JSON-LD requires @type to precede @id.
         let keyword_type = match (options.use_rdf_type, predicate, object) {
-            (false, RDF_TYPE, Term::Iri(_) | Term::BlankNode(_)) => {
+            (false, RDF_TYPE, ObjectView::Iri(_) | ObjectView::BlankNode(_)) => {
                 self.raw(br#""@type":["#)?;
                 self.type_object(object, scope)?;
                 self.first_object_end = self.bytes.len();
@@ -54,7 +58,7 @@ impl Record {
             _ => false,
         };
         self.raw(br#""@id":"#)?;
-        self.subject(triple.subject(), scope)?;
+        self.subject(triple.subject, scope)?;
         if !keyword_type {
             self.property(predicate, object, options)?;
             self.first_object_end = self.bytes.len() - 1;
@@ -69,44 +73,42 @@ impl Record {
     /// The value of `@type` for a type statement's object.
     pub(super) fn type_object(
         &mut self,
-        object: &Term,
+        object: &ObjectView<'_>,
         scope: &Iri<String>,
     ) -> Result<(), EncodeError> {
         match object {
-            Term::Iri(iri) => self.string(iri.as_str()),
-            Term::BlankNode(id) => self.blank(id, scope),
+            ObjectView::Iri(iri) => self.string(iri.as_str()),
+            ObjectView::BlankNode(id) => self.blank(*id, scope),
             _ => Err(EncodeError::UnsupportedTerm),
         }
     }
 
     pub(super) fn subject(
         &mut self,
-        subject: &Subject,
+        subject: SubjectView<'_>,
         scope: &Iri<String>,
     ) -> Result<(), EncodeError> {
         match subject {
-            Subject::Iri(iri) => self.string(iri.as_str()),
-            Subject::BlankNode(id) => self.blank(id, scope),
-            Subject::Extension(never) => match *never {},
+            SubjectView::Iri(iri) => self.string(iri.as_str()),
+            SubjectView::BlankNode(id) => self.blank(id, scope),
         }
     }
 
     pub(super) fn begin_graph(
         &mut self,
-        graph: &GraphName,
+        graph: GraphView<'_>,
         scope: &Iri<String>,
     ) -> Result<bool, EncodeError> {
         match graph {
-            GraphName::Default => return Ok(false),
-            GraphName::Iri(iri) => {
+            GraphView::Default => return Ok(false),
+            GraphView::Iri(iri) => {
                 self.raw(br#"{"@id":"#)?;
                 self.string(iri.as_str())?;
             }
-            GraphName::BlankNode(id) => {
+            GraphView::BlankNode(id) => {
                 self.raw(br#"{"@id":"#)?;
                 self.blank(id, scope)?;
             }
-            GraphName::Extension(never) => match *never {},
         }
         self.raw(br#","@graph":["#)?;
         Ok(true)
@@ -115,7 +117,7 @@ impl Record {
     pub(super) fn property(
         &mut self,
         predicate: &str,
-        object: &Term,
+        object: &ObjectView<'_>,
         options: &WriteOptions,
     ) -> Result<(), EncodeError> {
         self.raw(b",")?;
@@ -128,52 +130,51 @@ impl Record {
     pub(super) fn object(
         &mut self,
         predicate: &str,
-        object: &Term,
+        object: &ObjectView<'_>,
         options: &WriteOptions,
     ) -> Result<(), EncodeError> {
         match object {
-            Term::Iri(iri) if iri.as_str() == RDF_NIL && predicate != RDF_REST => {
+            ObjectView::Iri(iri) if iri.as_str() == RDF_NIL && predicate != RDF_REST => {
                 self.raw(br#""@list":[]"#)?;
             }
-            Term::Iri(iri) => {
+            ObjectView::Iri(iri) => {
                 self.raw(br#""@id":"#)?;
                 self.string(iri.as_str())?;
             }
-            Term::BlankNode(id) => {
+            ObjectView::BlankNode(id) => {
                 self.raw(br#""@id":"#)?;
-                self.blank(id, &options.scope)?;
+                self.blank(*id, &options.scope)?;
             }
-            Term::Literal(literal) => self.literal(literal, options)?,
-            Term::Triple(_) => return Err(EncodeError::UnsupportedTerm),
-            Term::Extension(never) => match *never {},
+            ObjectView::Literal(literal) => self.literal(literal, options)?,
+            ObjectView::Triple(_) => return Err(EncodeError::UnsupportedTerm),
         }
         Ok(())
     }
 
     pub(super) fn literal(
         &mut self,
-        literal: &Literal,
+        literal: &LiteralView<'_>,
         options: &WriteOptions,
     ) -> Result<(), EncodeError> {
-        match literal.metadata().facets() {
-            LiteralFacets::Language(tag) => {
+        match literal.annotation() {
+            LiteralAnnotation::Language(tag) => {
                 self.raw(br#""@language":"#)?;
                 self.string(tag.as_str())?;
                 self.raw(b",")?;
             }
-            LiteralFacets::Directional {
-                language,
-                direction,
-            } if options.rdf_direction == Some(RdfDirection::DirLangString) => {
+            LiteralAnnotation::Directional(language, direction)
+                if options.rdf_direction == Some(RdfDirection::DirLangString) =>
+            {
                 self.raw(br#""@language":"#)?;
                 self.string(language.as_str())?;
                 self.raw(br#","@direction":"#)?;
                 self.string(direction.as_str())?;
                 self.raw(b",")?;
             }
-            LiteralFacets::Directional { .. } => return Err(EncodeError::UnsupportedTerm),
-            LiteralFacets::None => {
-                let datatype = literal.metadata().datatype().as_str();
+            LiteralAnnotation::Directional(..) => return Err(EncodeError::UnsupportedTerm),
+            LiteralAnnotation::String => {}
+            LiteralAnnotation::Datatype(datatype) => {
+                let datatype = datatype.as_str();
                 if options.use_native_types && self.native_literal(datatype, literal.lexical())? {
                     return Ok(());
                 }
@@ -195,7 +196,7 @@ impl Record {
                     && let Some(fragment) = datatype.strip_prefix(I18N_DATATYPE)
                 {
                     self.i18n_direction(fragment)?;
-                } else if datatype != XSD_STRING {
+                } else {
                     self.raw(br#""@type":"#)?;
                     self.string(datatype)?;
                     self.raw(b",")?;
@@ -271,14 +272,18 @@ impl Record {
 
     pub(super) fn blank(
         &mut self,
-        id: &BlankNodeId,
+        id: BlankNodeView<'_>,
         scope: &Iri<String>,
     ) -> Result<(), EncodeError> {
-        if id.scope() != scope {
+        if id.scope().as_str() != scope.as_str() {
             return Err(EncodeError::ForeignBlankScope);
         }
+        self.label(id.label())
+    }
+
+    /// The identifier of the document's blank node with this label.
+    pub(super) fn label(&mut self, label: &str) -> Result<(), EncodeError> {
         if matches!(self.labels, BlankNodeLabels::Preserved) {
-            let label = id.label();
             if !is_blank_node_label(label) {
                 return Err(EncodeError::BlankNodeLabel);
             }
@@ -289,7 +294,7 @@ impl Record {
         }
         self.raw(br#""_:b"#)?;
         const HEX: &[u8; 16] = b"0123456789abcdef";
-        for &byte in id.label().as_bytes() {
+        for &byte in label.as_bytes() {
             self.raw(&[HEX[usize::from(byte >> 4)], HEX[usize::from(byte & 15)]])?;
         }
         self.raw(b"\"")

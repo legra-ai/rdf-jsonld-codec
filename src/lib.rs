@@ -11,6 +11,7 @@ mod limits;
 mod loss;
 mod rdf;
 mod reader;
+mod view;
 
 pub use context::{
     ContextCacheLimits, ContextLimits, ContextLoadError, ContextResolver, DocumentLoader,
@@ -27,6 +28,11 @@ pub use rdf_structural_model::{BlankNodeOrigin, DocumentPosition};
 pub use reader::{
     DecodeError, ExpandContext, InputForm, IntegerForm, JsonLdReader, ProcessingMode, ReadOptions,
     ReaderBuffers, ResourceLimit,
+};
+
+pub use view::{
+    BlankNodeView, DatasetItemView, GraphView, IriView, LanguageView, LiteralView, NestedView,
+    ObjectView, QuadView, SubjectView, TripleView,
 };
 
 mod writer;

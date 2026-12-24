@@ -1,11 +1,11 @@
 use std::io;
 
 use iri_rfc3987::Iri;
-use rdf_structural_model::{DatasetItem, Quad};
 use tokio::io::{AsyncWrite, AsyncWriteExt};
 use xsd_datatypes::XsdNumericDatatype;
 
 use crate::json::JsonSyntaxError;
+use crate::view::{DatasetItemView, QuadView};
 
 mod indexed;
 mod node;
@@ -112,6 +112,8 @@ pub struct JsonLdWriter<W> {
     options: WriteOptions,
     grouping: bool,
     open: Option<OpenNode>,
+    /// The node object of the staged item, open once that is written.
+    next: Option<OpenNode>,
     started: bool,
     state: State,
 }
@@ -129,6 +131,7 @@ impl<W: AsyncWrite + Unpin> JsonLdWriter<W> {
             options,
             grouping: false,
             open: None,
+            next: None,
             started: false,
             state: State::Ready,
         }
@@ -167,31 +170,49 @@ impl<W: AsyncWrite + Unpin> JsonLdWriter<W> {
     /// Validate and stage one item before writing to the sink. A validation
     /// failure leaves the output unchanged. I/O failures and cancellation can
     /// leave partial bytes and make the writer unusable.
-    pub async fn write_quad(&mut self, quad: &Quad) -> Result<(), EncodeError> {
+    ///
+    /// Takes a [`QuadView`] of the caller's own text, or a reference to a
+    /// structural quad.
+    pub async fn write_quad<'a>(
+        &mut self,
+        quad: impl Into<QuadView<'a>>,
+    ) -> Result<(), EncodeError> {
         self.ensure_ready()?;
+        if self.stage_quad(&quad.into())? {
+            self.write_staged_item().await?;
+            self.open = self.next.take();
+            return Ok(());
+        }
+        self.deliver(None).await
+    }
+
+    /// Stage a quad: as an item of its own, or, if false, as part of the
+    /// open node object.
+    fn stage_quad(&mut self, quad: &QuadView<'_>) -> Result<bool, EncodeError> {
         if let Some(open) = &mut self.open
             && open.extend(quad, &mut self.record, &self.options)?
         {
-            return self.deliver(None).await;
+            return Ok(false);
         }
         self.record.bytes.clear();
         self.record.quad(quad, &self.options)?;
-        let next = self
+        self.next = self
             .grouping
             .then(|| OpenNode::begin(quad, &mut self.record, &self.options));
-        self.write_staged_item().await?;
-        self.open = next;
-        Ok(())
+        Ok(true)
     }
 
     /// Write one shared dataset item, preserving named graph declarations
     /// even when a graph contains no statements. The default graph is
     /// implicit and consumes no output item. Graph declarations use the
     /// same item limit, blank scope and delivery contract as quads.
-    pub async fn write_dataset_item(&mut self, item: &DatasetItem) -> Result<(), EncodeError> {
-        match item {
-            DatasetItem::Quad(quad) => self.write_quad(quad).await,
-            DatasetItem::Graph(graph) => {
+    pub async fn write_dataset_item<'a>(
+        &mut self,
+        item: impl Into<DatasetItemView<'a>>,
+    ) -> Result<(), EncodeError> {
+        match item.into() {
+            DatasetItemView::Quad(quad) => self.write_quad(quad).await,
+            DatasetItemView::Graph(graph) => {
                 self.ensure_ready()?;
                 self.record.bytes.clear();
                 if !self.record.begin_graph(graph, &self.options.scope)? {
