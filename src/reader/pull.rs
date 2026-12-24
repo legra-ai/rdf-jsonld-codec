@@ -3,7 +3,9 @@
 use std::borrow::Cow;
 
 use borrow_or_share::Bos;
-use rdf_structural_model::{BlankNodeId, BlankNodeOrigin, DocumentPosition, GeneralizedQuad, Quad};
+use rdf_structural_model::{
+    BlankNodeId, BlankNodeOrigin, DatatypeOrigin, DocumentPosition, GeneralizedQuad, Quad,
+};
 use tokio::io::AsyncRead;
 
 use super::document::{Document, Next, limit_error};
@@ -118,6 +120,25 @@ impl<R: AsyncRead + Unpin, L> JsonLdReader<R, L> {
         T: Bos<str> + AsRef<str>,
     {
         BlankNodes::document_label(blank.label())
+    }
+
+    /// Whether the document gave the datatype of the literal in the quad
+    /// returned last, or its syntax implied it. `None` without a literal.
+    ///
+    /// A `@type` is [`DatatypeOrigin::Written`], also `@json`, also with a
+    /// native number or Boolean, and no matter whether it stands in the value
+    /// object or in the context, as the type of the term. Everything else is
+    /// [`DatatypeOrigin::Implied`]: a string, number or Boolean without
+    /// `@type`, a language, a base direction in any form, and the parts of a
+    /// compound literal. RDF counts a plain string and one of type
+    /// `xsd:string` as one term, so the quad itself cannot tell.
+    ///
+    /// The literal is the object, or the object of the innermost triple term.
+    /// A quad has no other: also in generalized RDF, where JSON-LD adds only
+    /// predicates that are blank nodes.
+    #[must_use]
+    pub fn datatype_origin(&self) -> Option<DatatypeOrigin> {
+        self.walker.datatype_origin()
     }
 
     /// Which node object of the document the last statement came from.

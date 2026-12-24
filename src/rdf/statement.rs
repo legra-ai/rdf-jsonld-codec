@@ -2,8 +2,8 @@
 
 use iri_rfc3987::Iri;
 use rdf_structural_model::{
-    BlankNodeId, GeneralizedGraphName, GeneralizedQuad, GeneralizedTerm, GeneralizedTriple,
-    GraphName, Literal, Quad, Subject, Term, Triple,
+    BlankNodeId, DatatypeOrigin, GeneralizedGraphName, GeneralizedQuad, GeneralizedTerm,
+    GeneralizedTriple, GraphName, Literal, Quad, Subject, Term, Triple,
 };
 
 /// An IRI or scoped blank node in a subject, predicate or graph position.
@@ -17,7 +17,8 @@ pub(crate) enum Node {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum ObjectTerm {
     Node(Node),
-    Literal(Literal),
+    /// A literal, and whether the document gave its datatype.
+    Literal(Literal, DatatypeOrigin),
     Triple(Box<TripleTerm>),
 }
 
@@ -55,6 +56,18 @@ impl TripleTerm {
 }
 
 impl ObjectTerm {
+    /// How the literal, this one or the innermost object of the triple term,
+    /// got its datatype.
+    ///
+    /// Recursion is bounded: expansion limits how deep triple terms nest.
+    pub(super) fn datatype_origin(&self) -> Option<DatatypeOrigin> {
+        match self {
+            Self::Node(_) => None,
+            Self::Literal(_, origin) => Some(*origin),
+            Self::Triple(triple) => triple.object.datatype_origin(),
+        }
+    }
+
     fn is_generalized(&self) -> bool {
         matches!(self, Self::Triple(triple) if triple.is_generalized())
     }
@@ -63,7 +76,7 @@ impl ObjectTerm {
         Some(match self {
             Self::Node(Node::Iri(iri)) => Term::Iri(iri),
             Self::Node(Node::Blank(id)) => Term::BlankNode(id),
-            Self::Literal(literal) => Term::Literal(literal),
+            Self::Literal(literal, _) => Term::Literal(literal),
             Self::Triple(triple) => Term::Triple(Box::new(triple.into_triple()?)),
         })
     }
@@ -71,7 +84,7 @@ impl ObjectTerm {
     fn into_generalized(self) -> GeneralizedTerm {
         match self {
             Self::Node(node) => node.generalized(),
-            Self::Literal(literal) => GeneralizedTerm::Literal(literal),
+            Self::Literal(literal, _) => GeneralizedTerm::Literal(literal),
             Self::Triple(triple) => GeneralizedTerm::Triple(Box::new(triple.into_generalized())),
         }
     }
@@ -95,7 +108,7 @@ impl TripleTerm {
         };
         let object = match &self.object {
             ObjectTerm::Node(node) => node.lent_term(),
-            ObjectTerm::Literal(literal) => Term::Literal(literal.as_ref()),
+            ObjectTerm::Literal(literal, _) => Term::Literal(literal.as_ref()),
             ObjectTerm::Triple(triple) => triple.lent_term(),
         };
         let triple = Triple::new(self.subject.lent_subject(), predicate.borrow(), object);

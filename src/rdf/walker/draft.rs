@@ -1,6 +1,6 @@
 //! Statements whose parts are still in the walker.
 
-use rdf_structural_model::{GraphName, Quad, Triple};
+use rdf_structural_model::{DatatypeOrigin, GraphName, Quad, Triple};
 
 use super::{GraphRef, RdfWalker, Task};
 use crate::rdf::literal::{LiteralDraft, Word};
@@ -41,9 +41,13 @@ impl RdfWalker {
         let predicate = self.own(draft.predicate);
         let object = match draft.object {
             ObjectDraft::Node(node) => ObjectTerm::Node(self.own(node)),
-            ObjectDraft::Literal(literal) => ObjectTerm::Literal(self.policy.own(literal)),
+            ObjectDraft::Literal(literal) => {
+                let origin = literal.datatype_origin();
+                ObjectTerm::Literal(self.policy.own(literal), origin)
+            }
             ObjectDraft::Triple(triple) => ObjectTerm::Triple(triple),
         };
+        self.taken = object.datatype_origin();
         let graph = match draft.graph {
             GraphRef::Frame(index) => Some(self.subject(index).clone()),
             GraphRef::Default | GraphRef::Invalid => None,
@@ -67,8 +71,21 @@ impl RdfWalker {
         self.lent = true;
     }
 
-    /// Drop the statement that was lent, if any.
+    /// How the literal of the statement taken or lent last got its datatype.
+    pub(crate) fn datatype_origin(&self) -> Option<DatatypeOrigin> {
+        if !self.lent {
+            return self.taken;
+        }
+        match &self.waiting().object {
+            ObjectDraft::Node(_) => None,
+            ObjectDraft::Literal(literal) => Some(literal.datatype_origin()),
+            ObjectDraft::Triple(triple) => triple.object.datatype_origin(),
+        }
+    }
+
+    /// Forget the last statement, and drop it if it was lent.
     pub(crate) fn release(&mut self) {
+        self.taken = None;
         if std::mem::take(&mut self.lent) {
             self.skip();
         }

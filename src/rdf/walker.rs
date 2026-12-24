@@ -6,6 +6,8 @@ mod triple;
 
 use std::collections::VecDeque;
 
+use rdf_structural_model::DatatypeOrigin;
+
 use self::draft::Draft;
 use super::identities::Identities;
 use super::literal::{Constants, LiteralPolicy, Word};
@@ -90,6 +92,8 @@ pub(crate) struct RdfWalker {
     ready: VecDeque<Draft>,
     /// Whether the first waiting statement was lent.
     lent: bool,
+    /// The datatype origin of the statement taken last.
+    taken: Option<DatatypeOrigin>,
     pub(super) policy: LiteralPolicy,
     /// Whether expanded items may hold triple terms.
     pub(super) triple_terms: bool,
@@ -115,6 +119,7 @@ impl RdfWalker {
             frames: buffers.frames,
             ready: buffers.ready,
             lent: false,
+            taken: None,
             policy: LiteralPolicy::new(rdf_direction, data_loss, json, buffers.constants),
             triple_terms,
             data_loss,
