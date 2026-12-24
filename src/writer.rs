@@ -15,7 +15,7 @@ pub use indexed::{
     IndexedCursor, IndexedDataset, IndexedWriteError, IndexedWriteOptions, ListCellTypes, Scan,
 };
 use node::OpenNode;
-use record::Record;
+use record::{BlankNodeLabels, Record};
 
 const RDF_FIRST: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#first";
 const RDF_LIST: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#List";
@@ -69,6 +69,11 @@ pub enum EncodeError {
     ItemLimit { limit: usize },
     #[error("a blank node belongs to a different document scope")]
     ForeignBlankScope,
+    /// Only a writer that
+    /// [preserves labels](JsonLdWriter::preserving_blank_node_labels) refuses
+    /// a label.
+    #[error("the blank node label is not a BLANK_NODE_LABEL")]
+    BlankNodeLabel,
     #[error("the term requires RDF 1.2 output")]
     UnsupportedTerm,
     #[error("invalid rdf:JSON literal: {0}")]
@@ -99,7 +104,8 @@ enum State {
 /// A named graph declaration becomes a wrapper with an empty graph array.
 /// The writer retains one bounded item and no registry of earlier statements.
 /// Blank labels are mapped injectively within the selected document scope
-/// without writing the scope IRI.
+/// without writing the scope IRI, or
+/// [kept](Self::preserving_blank_node_labels).
 pub struct JsonLdWriter<W> {
     sink: W,
     record: Record,
@@ -118,6 +124,7 @@ impl<W: AsyncWrite + Unpin> JsonLdWriter<W> {
                 bytes: Vec::new(),
                 max: options.max_item_bytes,
                 first_object_end: 0,
+                labels: BlankNodeLabels::Encoded,
             },
             options,
             grouping: false,
@@ -139,6 +146,21 @@ impl<W: AsyncWrite + Unpin> JsonLdWriter<W> {
     #[must_use]
     pub fn grouping_subjects(mut self) -> Self {
         self.grouping = true;
+        self
+    }
+
+    /// Write blank node labels as they are: the node `x` becomes `_:x`.
+    ///
+    /// Labels are the caller's here, and equal labels are one node. All nodes
+    /// must belong to [`WriteOptions::scope`], as they must without this. A
+    /// label that is not a `BLANK_NODE_LABEL` of Turtle and N-Triples is
+    /// refused with [`EncodeError::BlankNodeLabel`], so another syntax can
+    /// write the document that this one gives.
+    ///
+    /// Without this, labels are encoded, and any label can be written.
+    #[must_use]
+    pub fn preserving_blank_node_labels(mut self) -> Self {
+        self.record.labels = BlankNodeLabels::Preserved;
         self
     }
 

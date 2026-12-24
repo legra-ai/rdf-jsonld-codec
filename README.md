@@ -136,6 +136,8 @@ quads about one subject as one node object, within the same item limit.
 The writer retains no index of earlier subjects, predicates, or
 graphs. The writer uses one caller-selected blank-node scope to prevent
 collisions and encodes labels without including the scope IRI in the output.
+Call `preserving_blank_node_labels()` to write the labels as they are instead,
+if they are valid ones.
 A different scope or RDF 1.2 term is an explicit error. Set `use_rdf_type`
 to false for the JSON-LD 1.1 default, which emits an RDF type statement as
 `@type` when the object is an IRI or blank node. Set it to true to keep the

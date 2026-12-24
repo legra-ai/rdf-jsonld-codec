@@ -1948,6 +1948,7 @@ dependencies = [
  "oxrdf",
  "rdf-line-codec",
  "rdf-structural-model",
+ "rdf-winnow",
  "ryu-js 1.0.4",
  "serde_json",
  "sophia_api",
