@@ -102,6 +102,10 @@ the property `rdf:reifies` and a `@triple` value instead.
   cell, the node of a compound literal. It also works for blank nodes in triple
   terms. The label of a node that the document labelled depends on that label only,
   so `_:x` keeps its label when other parts of the document change.
+- `JsonLdReader::document_label` gives the label `x` that the document wrote as
+  `_:x`, for every occurrence of the node, or `None` for a node that the syntax
+  implied. The label of the node itself is another one, so that it never equals
+  that of an implied node.
 - `JsonLdReader::node_ordinal` numbers the parts of the document. A blank node
   that the syntax implied occurs in the statements of one ordinal only, so a
   consumer may forget such nodes when the ordinal changes.
