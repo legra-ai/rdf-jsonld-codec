@@ -1,5 +1,7 @@
 //! Document-scoped blank node identifier issuance.
 
+use std::borrow::Cow;
+
 use iri_rfc3987::Iri;
 use rdf_structural_model::{BlankNodeId, BlankNodeOrigin};
 
@@ -81,6 +83,24 @@ impl BlankNodes {
             }
         }
         label
+    }
+
+    /// The label `x` of the document's `_:x` that [`Self::of_document`] made
+    /// `label` of, or `None` for the label of an anonymous node.
+    pub(crate) fn document_label(label: &str) -> Option<Cow<'_, str>> {
+        if let Some(name) = label.strip_prefix('b') {
+            return Some(Cow::Borrowed(name));
+        }
+        let (pairs, rest) = label.strip_prefix('x')?.as_bytes().as_chunks::<2>();
+        if !rest.is_empty() {
+            return None;
+        }
+        let digit = |byte: u8| char::from(byte).to_digit(16);
+        let name: Option<Vec<u8>> = pairs
+            .iter()
+            .map(|&[high, low]| u8::try_from(digit(high)? << 4 | digit(low)?).ok())
+            .collect();
+        String::from_utf8(name?).ok().map(Cow::Owned)
     }
 
     /// The identifier of the document label `_:x`.
