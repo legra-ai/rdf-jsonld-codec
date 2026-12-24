@@ -2,6 +2,9 @@
 
 /// The canonical `xsd:double` form, such as `1.1E0` or `1.0E21`.
 pub(crate) fn canonical_double(value: f64) -> String {
+    if value.is_infinite() {
+        return if value > 0.0 { "INF" } else { "-INF" }.into();
+    }
     let text = format!("{value:E}");
     let (mantissa, exponent) = text.split_once('E').unwrap_or((&text, "0"));
     if mantissa.contains('.') {

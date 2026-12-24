@@ -25,7 +25,7 @@ pub use memory_budget::reader::{MemoryBudget, MemoryBudgetError};
 pub use rdf::NodeOrdinal;
 pub use rdf_structural_model::{BlankNodeOrigin, DocumentPosition};
 pub use reader::{
-    DecodeError, ExpandContext, InputForm, JsonLdReader, ProcessingMode, ReadOptions,
+    DecodeError, ExpandContext, InputForm, IntegerForm, JsonLdReader, ProcessingMode, ReadOptions,
     ReaderBuffers, ResourceLimit,
 };
 

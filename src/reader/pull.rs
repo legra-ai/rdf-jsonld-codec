@@ -232,6 +232,7 @@ impl<R: AsyncRead + Unpin, L: DocumentLoader> JsonLdReader<R, L> {
                 lexer,
                 options.limits.memory,
                 options.data_loss,
+                options.integers,
                 buffers.lexer,
             ),
             document: Document::new(

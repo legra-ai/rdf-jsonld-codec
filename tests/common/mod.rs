@@ -297,6 +297,7 @@ pub async fn jsonld_dataset(bytes: &[u8]) -> Dataset {
         max_bytes: 1 << 24,
         max_quads: 1 << 24,
         json_literals: rdf_jsonld_codec::JsonLiteralForm::Engine,
+        integers: rdf_jsonld_codec::IntegerForm::Double,
         rdf_direction: None,
         expand_context: None,
         produce_generalized_rdf: false,

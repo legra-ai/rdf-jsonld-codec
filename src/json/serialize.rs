@@ -59,6 +59,7 @@ impl JsonValue {
             Self::Boolean(true) => output.push_str("true"),
             Self::Boolean(false) => output.push_str("false"),
             Self::Number(value) => output.push_str(ryu_js::Buffer::new().format(*value)),
+            Self::Integer(digits) => output.push_str(digits),
             Self::String(text) => write_string(text, output),
             Self::Array(items) => {
                 output.push('[');

@@ -10,8 +10,9 @@ use common::Dataset;
 use iri_rfc3987::Iri;
 use rdf_jsonld_codec::{
     ContextCacheLimits, ContextLimits, ContextResolver, DataLoss, DecodeError, DocumentLoader,
-    DocumentRequest, ExpandContext, InputForm, JsonLdReader, JsonLiteralForm, LoadRefusal,
-    ProcessingMode, RdfDirection, ReadLimits, ReadOptions, RemoteDocument, RequestProfile,
+    DocumentRequest, ExpandContext, InputForm, IntegerForm, JsonLdReader, JsonLiteralForm,
+    LoadRefusal, ProcessingMode, RdfDirection, ReadLimits, ReadOptions, RemoteDocument,
+    RequestProfile,
 };
 use serde_json::Value;
 
@@ -210,6 +211,7 @@ async fn decode(
         max_bytes: LIMIT,
         max_quads: LIMIT,
         json_literals: case.json_literals,
+        integers: IntegerForm::Double,
         rdf_direction: case.rdf_direction,
         expand_context: case.expand_context.clone(),
         produce_generalized_rdf: case.generalized,

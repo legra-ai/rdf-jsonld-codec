@@ -23,6 +23,22 @@ pub enum ProcessingMode {
     JsonLd1_1,
 }
 
+/// What becomes of an integer that is too large for a double to have every
+/// digit of: one of 2^53 or more, or of -2^53 or less.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum IntegerForm {
+    /// Round it to a double, as the JSON-LD algorithms do. From 1e21 it is an
+    /// `xsd:double`.
+    #[default]
+    Double,
+    /// Keep its digits, as an `xsd:integer` unless the document gives a type.
+    ///
+    /// This is for a number of digits alone: JSON text with a fraction or an
+    /// exponent, such as `1.5` or `1e30`, is a double as before. A number with
+    /// the type `xsd:double` also stays one.
+    Digits,
+}
+
 /// The JSON-LD API `expandContext` option: an initial context.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ExpandContext {
@@ -48,6 +64,11 @@ pub struct ReadOptions {
     pub max_quads: usize,
     /// Lexical form of RDF JSON literals. `Jcs` implements `useJCS`.
     pub json_literals: JsonLiteralForm,
+    /// Whether integers beyond the precision of a double keep their digits.
+    /// The default follows the JSON-LD algorithms. In an RDF JSON literal the
+    /// digits are kept with [`JsonLiteralForm::Engine`]; RFC 8785 has doubles
+    /// only.
+    pub integers: IntegerForm,
     /// The `rdfDirection` option, or RDF 1.2 literals. `None` drops the base
     /// direction.
     pub rdf_direction: Option<RdfDirection>,
@@ -90,6 +111,7 @@ impl ReadOptions {
             max_bytes: usize::MAX,
             max_quads: usize::MAX,
             json_literals: JsonLiteralForm::Engine,
+            integers: IntegerForm::Double,
             rdf_direction: None,
             expand_context: None,
             produce_generalized_rdf: false,

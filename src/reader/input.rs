@@ -5,7 +5,7 @@ use std::io;
 use rdf_structural_model::DocumentPosition;
 use tokio::io::{AsyncRead, AsyncReadExt};
 
-use super::DecodeError;
+use super::{DecodeError, IntegerForm};
 use crate::budget::MemoryPlan;
 use crate::json::{JsonEvent, JsonLexer, LexerBuffers, LexerLimits, Step};
 use crate::limit::{LimitReached, LimitedInput};
@@ -28,16 +28,22 @@ impl<R: AsyncRead + Unpin> EventSource<R> {
         limits: LexerLimits,
         memory: MemoryPlan,
         data_loss: DataLoss,
+        integers: IntegerForm,
         mut buffers: LexerBuffers,
     ) -> Self {
         buffers.limit_window(memory.max_window);
+        // A larger window left by an earlier document is used in full.
+        let window = memory.first_window.max(buffers.window_size());
+        let lexer = JsonLexer::with_buffers(limits, buffers);
         Self {
             input,
-            // A larger window left by an earlier document is used in full.
-            window: memory.first_window.max(buffers.window_size()),
+            window,
             max_window: memory.max_window,
             data_loss,
-            lexer: JsonLexer::with_buffers(limits, buffers),
+            lexer: match integers {
+                IntegerForm::Double => lexer,
+                IntegerForm::Digits => lexer.keeping_integers(),
+            },
         }
     }
 

@@ -62,7 +62,7 @@ instead, which holds the kind and the text of what would be lost:
 | `Direction` | a base direction that `rdf_direction` cannot write |
 | `BlankPredicate` | a blank node as a property |
 | `FreeFloating` | a value or list that belongs to no node |
-| `RoundedInteger` | an integer that a double cannot hold exactly |
+| `RoundedInteger` | an integer that a double cannot hold exactly, unless `ReadOptions::integers` keeps it |
 | `RepeatedMember` | the same member twice in one JSON object |
 
 A property that the context maps to nothing is not a loss: JSON-LD uses that to
@@ -106,6 +106,10 @@ the property `rdf:reifies` and a `@triple` value instead.
   `_:x`, for every occurrence of the node, or `None` for a node that the syntax
   implied. The label of the node itself is another one, so that it never equals
   that of an implied node.
+- `ReadOptions::integers` decides about integers of 2^53 and more. JSON-LD's
+  algorithms round them to a double, which is the default. With
+  `IntegerForm::Digits` they keep their digits as `xsd:integer`, also from 1e21,
+  or with the type that the document gives.
 - `JsonLdReader::node_ordinal` numbers the parts of the document. A blank node
   that the syntax implied occurs in the statements of one ordinal only, so a
   consumer may forget such nodes when the ordinal changes.
