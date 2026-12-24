@@ -25,7 +25,7 @@ pub use limits::ReadLimits;
 pub use loss::{DataLoss, LossKind, LostData};
 pub use memory_budget::reader::{MemoryBudget, MemoryBudgetError};
 pub use rdf::NodeOrdinal;
-pub use rdf_structural_model::{BlankNodeOrigin, DocumentPosition};
+pub use rdf_structural_model::{BlankNodeOrigin, DatatypeOrigin, DocumentPosition};
 pub use reader::{
     DecodeError, ExpandContext, InputForm, IntegerForm, JsonLdReader, LentQuad, ProcessingMode,
     ReadOptions, ReaderBuffers, ResourceLimit,

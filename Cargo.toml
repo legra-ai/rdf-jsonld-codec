@@ -15,7 +15,7 @@ include = ["/src", "/tests", "/docs", "/Cargo.toml", "/Cargo.lock", "/README.md"
 borrow-or-share = "0.2"
 iri-rfc3987 = "0.3.22"
 memory-budget = { version = "0.1.35", default-features = false }
-rdf-structural-model = "0.7.37"
+rdf-structural-model = "0.7.39"
 rdf-winnow = "0.1.6"
 ryu-js = "1"
 serde_json = "1"

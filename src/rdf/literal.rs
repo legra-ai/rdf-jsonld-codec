@@ -4,8 +4,8 @@ use std::sync::OnceLock;
 
 use iri_rfc3987::Iri;
 use rdf_structural_model::{
-    BaseDirection, LanguageTag, Literal, LiteralFacets, LiteralMetadata, RDF_DIR_LANG_STRING,
-    RDF_LANG_STRING,
+    BaseDirection, DatatypeOrigin, LanguageTag, Literal, LiteralFacets, LiteralMetadata,
+    RDF_DIR_LANG_STRING, RDF_LANG_STRING,
 };
 
 use super::Node;
@@ -156,8 +156,8 @@ pub(super) struct LiteralDraft {
 
 enum DraftKind {
     Native(NativeType),
-    /// Of the most recent datatype.
-    Typed,
+    /// Of the most recent datatype, which the document wrote or not.
+    Typed(DatatypeOrigin),
     /// In the most recent language.
     Tagged(Option<BaseDirection>),
 }
@@ -168,6 +168,14 @@ impl LiteralDraft {
         Self {
             lexical,
             kind: DraftKind::Native(NativeType::String),
+        }
+    }
+
+    /// Whether the document gave the datatype.
+    pub(super) const fn datatype_origin(&self) -> DatatypeOrigin {
+        match self.kind {
+            DraftKind::Typed(origin) => origin,
+            DraftKind::Native(_) | DraftKind::Tagged(_) => DatatypeOrigin::Implied,
         }
     }
 }
@@ -231,7 +239,7 @@ impl LiteralPolicy {
             }
             let lexical = raw.canonical(MemberOrder::Utf8);
             let lexical = self.json.apply(&lexical).unwrap_or(lexical);
-            return self.typed(lexical, RDF_JSON);
+            return self.typed(lexical, RDF_JSON, DatatypeOrigin::Written);
         }
         let language = value.get("@language").and_then(JsonValue::as_str);
         let (lexical, default_type) = match raw {
@@ -252,13 +260,14 @@ impl LiteralPolicy {
             _ => return Converted::Lost(LostData::new(LossKind::FreeFloating, "@value")),
         };
         if let Some(datatype) = datatype {
-            return self.typed(lexical, datatype);
+            return self.typed(lexical, datatype, DatatypeOrigin::Written);
         }
         if let Some(direction) = value.get("@direction").and_then(JsonValue::as_str) {
             match self.rdf_direction {
                 Some(RdfDirection::I18nDatatype) => {
                     let language = language.unwrap_or_default().to_ascii_lowercase();
-                    return self.typed(lexical, &format!("{I18N}{language}_{direction}"));
+                    let datatype = format!("{I18N}{language}_{direction}");
+                    return self.typed(lexical, &datatype, DatatypeOrigin::Implied);
                 }
                 Some(RdfDirection::CompoundLiteral) => {
                     return Converted::Compound {
@@ -291,13 +300,13 @@ impl LiteralPolicy {
         Converted::literal(lexical, DraftKind::Native(default_type))
     }
 
-    fn typed(&mut self, lexical: String, datatype: &str) -> Converted {
+    fn typed(&mut self, lexical: String, datatype: &str, origin: DatatypeOrigin) -> Converted {
         // The datatypes of language-tagged strings need a language.
         if matches!(datatype, RDF_LANG_STRING | RDF_DIR_LANG_STRING) {
             return Converted::Lost(LostData::new(LossKind::InvalidLanguage, datatype));
         }
         if self.recent.datatype(datatype) {
-            Converted::literal(lexical, DraftKind::Typed)
+            Converted::literal(lexical, DraftKind::Typed(origin))
         } else {
             Converted::Lost(LostData::reference(datatype))
         }
@@ -311,7 +320,7 @@ impl LiteralPolicy {
         };
         match kind {
             DraftKind::Native(native) => typed(lexical, self.constants.datatypes.of(native)),
-            DraftKind::Typed => typed(lexical, self.recent.last_datatype()),
+            DraftKind::Typed(_) => typed(lexical, self.recent.last_datatype()),
             DraftKind::Tagged(None) => {
                 Literal::language_tagged(lexical, self.recent.last_tag().clone())
             }
@@ -329,7 +338,7 @@ impl LiteralPolicy {
                 self.constants.datatypes.of(native).borrow(),
                 LiteralFacets::None,
             ),
-            DraftKind::Typed => {
+            DraftKind::Typed(_) => {
                 LiteralMetadata::new(self.recent.last_datatype().borrow(), LiteralFacets::None)
             }
             DraftKind::Tagged(None) => LiteralMetadata::new(

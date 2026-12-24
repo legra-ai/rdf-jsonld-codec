@@ -112,6 +112,10 @@ the property `rdf:reifies` and a `@triple` value instead.
   `_:x`, for every occurrence of the node, or `None` for a node that the syntax
   implied. The label of the node itself is another one, so that it never equals
   that of an implied node.
+- `JsonLdReader::datatype_origin` tells whether the document gave the datatype of
+  the last quad's literal with `@type`, in the value or in the context, or its
+  syntax implied it. RDF counts a plain string and one of type `xsd:string` as one
+  term, so the quad cannot tell. `LentQuad::datatype_origin` answers the same.
 - `ReadOptions::integers` decides about integers of 2^53 and more. JSON-LD's
   algorithms round them to a double, which is the default. With
   `IntegerForm::Digits` they keep their digits as `xsd:integer`, also from 1e21,

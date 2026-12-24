@@ -63,7 +63,10 @@ impl RdfWalker {
         }
         if object.contains_key("@value") {
             return match self.policy.convert(object) {
-                Converted::Literal(literal) => Some(ObjectTerm::Literal(self.policy.own(literal))),
+                Converted::Literal(literal) => {
+                    let origin = literal.datatype_origin();
+                    Some(ObjectTerm::Literal(self.policy.own(literal), origin))
+                }
                 // Expansion refuses a compound literal here.
                 Converted::Compound { .. } => None,
                 Converted::Lost(lost) => {

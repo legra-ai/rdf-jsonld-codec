@@ -3,7 +3,7 @@
 use std::borrow::Cow;
 
 use borrow_or_share::Bos;
-use rdf_structural_model::{BlankNodeId, BlankNodeOrigin, Quad};
+use rdf_structural_model::{BlankNodeId, BlankNodeOrigin, DatatypeOrigin, Quad};
 
 use crate::rdf::{BlankNodes, NodeOrdinal, RdfWalker};
 
@@ -44,6 +44,13 @@ impl<'a> LentQuad<'a> {
         T: Bos<str> + AsRef<str>,
     {
         BlankNodes::document_label(blank.label())
+    }
+
+    /// Whether the document gave the datatype of the quad's literal, or its
+    /// syntax implied it. See [`super::JsonLdReader::datatype_origin`].
+    #[must_use]
+    pub fn datatype_origin(&self) -> Option<DatatypeOrigin> {
+        self.walker.datatype_origin()
     }
 
     /// Which node object of the document this quad came from. See
