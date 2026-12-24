@@ -337,7 +337,7 @@ impl JsonLexer {
             let integer = !text.iter().any(|byte| matches!(byte, b'.' | b'e' | b'E'));
             if self.keeps_integers && integer {
                 let digits = String::from_utf8_lossy(text).into_owned();
-                return Ok(Some(JsonEvent::Integer(digits.into_boxed_str())));
+                return Ok(Some(JsonEvent::Integer(digits)));
             }
             if !value.is_finite() || (integer && format!("{value:.0}").as_bytes() != text) {
                 self.rounded = Some(LostData::new(

@@ -7,7 +7,7 @@ pub(crate) enum JsonValue {
     Boolean(bool),
     Number(f64),
     /// See [`super::JsonEvent::Integer`].
-    Integer(Box<str>),
+    Integer(String),
     String(String),
     Array(Vec<JsonValue>),
     Object(JsonObject),

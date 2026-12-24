@@ -12,7 +12,7 @@ pub(crate) enum JsonEvent {
     Number(f64),
     /// The digits of an integer that is out of the range in which a double
     /// has every integer. Only a lexer that keeps integers gives it.
-    Integer(Box<str>),
+    Integer(String),
     Boolean(bool),
     Null,
 }

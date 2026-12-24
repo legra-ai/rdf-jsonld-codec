@@ -232,7 +232,7 @@ impl LiteralPolicy {
                 let number = digits.parse().unwrap_or(f64::INFINITY);
                 (canonical_double(number), NativeType::Double)
             }
-            JsonValue::Integer(digits) => (digits.into_string(), NativeType::Integer),
+            JsonValue::Integer(digits) => (digits, NativeType::Integer),
             JsonValue::String(text) => (text, NativeType::String),
             _ => return Converted::Lost(LostData::new(LossKind::FreeFloating, "@value")),
         };
