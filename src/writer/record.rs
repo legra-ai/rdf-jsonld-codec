@@ -7,12 +7,13 @@ use rdf_structural_model::{
     BlankNodeId, GraphName, LanguageTag, Literal, LiteralFacets, Quad, Subject, Term, XSD_STRING,
 };
 
+use rdf_winnow::is_blank_node_label;
+use xsd_datatypes::XsdNumericDatatype;
+
 use super::{
     EncodeError, I18N_DATATYPE, RDF_JSON, RDF_NIL, RDF_REST, RDF_TYPE, RdfDirection, WriteOptions,
     XSD_BOOLEAN, XSD_DOUBLE, XSD_INTEGER,
 };
-use xsd_datatypes::XsdNumericDatatype;
-
 use crate::json::{JsonLexer, LexerLimits, Step};
 
 pub(super) struct Record {
@@ -21,6 +22,16 @@ pub(super) struct Record {
     /// Where the first type or property value of a staged quad ends, and the
     /// item's closing brackets begin.
     pub(super) first_object_end: usize,
+    pub(super) labels: BlankNodeLabels,
+}
+
+/// How the labels of blank nodes are written.
+#[derive(Clone, Copy)]
+pub(super) enum BlankNodeLabels {
+    /// In hexadecimal, so that any label can be.
+    Encoded,
+    /// As they are, if the syntax has them.
+    Preserved,
 }
 
 impl Record {
@@ -265,6 +276,16 @@ impl Record {
     ) -> Result<(), EncodeError> {
         if id.scope() != scope {
             return Err(EncodeError::ForeignBlankScope);
+        }
+        if matches!(self.labels, BlankNodeLabels::Preserved) {
+            let label = id.label();
+            if !is_blank_node_label(label) {
+                return Err(EncodeError::BlankNodeLabel);
+            }
+            // The grammar has no character that JSON escapes.
+            self.raw(br#""_:"#)?;
+            self.raw(label.as_bytes())?;
+            return self.raw(b"\"");
         }
         self.raw(br#""_:b"#)?;
         const HEX: &[u8; 16] = b"0123456789abcdef";
