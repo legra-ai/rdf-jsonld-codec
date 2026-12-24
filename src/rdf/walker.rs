@@ -1,13 +1,15 @@
 //! A pull walker that turns one expanded item into statements on demand.
 
+mod draft;
 mod terms;
 mod triple;
 
 use std::collections::VecDeque;
 
+use self::draft::Draft;
 use super::identities::Identities;
-use super::literal::{Constants, LiteralPolicy};
-use super::{Node, NodeOrdinal, Statement};
+use super::literal::{Constants, LiteralPolicy, Word};
+use super::{Node, NodeOrdinal};
 use crate::budget::Retained;
 use crate::jcs::JsonLiteralForm;
 use crate::json::{JsonObject, JsonValue, Key, ObjectIntoIter};
@@ -73,7 +75,7 @@ pub(super) enum Task {
 pub(crate) struct WalkerBuffers {
     tasks: Vec<Task>,
     frames: Vec<NodeFrame>,
-    ready: VecDeque<Statement>,
+    ready: VecDeque<Draft>,
     constants: Option<Constants>,
 }
 
@@ -85,7 +87,9 @@ pub(crate) struct RdfWalker {
     pub(super) frames: Vec<NodeFrame>,
     // bounded: one task step queues at most four statements: a value and
     // the three of a compound literal.
-    pub(super) ready: VecDeque<Statement>,
+    ready: VecDeque<Draft>,
+    /// Whether the first waiting statement was lent.
+    lent: bool,
     pub(super) policy: LiteralPolicy,
     /// Whether expanded items may hold triple terms.
     pub(super) triple_terms: bool,
@@ -110,6 +114,7 @@ impl RdfWalker {
             tasks: buffers.tasks,
             frames: buffers.frames,
             ready: buffers.ready,
+            lent: false,
             policy: LiteralPolicy::new(rdf_direction, data_loss, json, buffers.constants),
             triple_terms,
             data_loss,
@@ -135,6 +140,7 @@ impl RdfWalker {
         self.tasks.clear();
         self.frames.clear();
         self.ready.clear();
+        self.lent = false;
         self.unlabelled = 0;
     }
 
@@ -157,14 +163,15 @@ impl RdfWalker {
         }
     }
 
-    /// The next statement of this item, or `None` once it is exhausted.
-    pub(crate) fn next(&mut self, ids: &mut Identities) -> Result<Option<Statement>, LostData> {
+    /// Walk on until a statement of this item waits, to be taken, lent or
+    /// skipped; `false` once the item is exhausted.
+    pub(crate) fn advance(&mut self, ids: &mut Identities) -> Result<bool, LostData> {
         loop {
-            if let Some(statement) = self.ready.pop_front() {
-                return Ok(Some(statement));
+            if !self.ready.is_empty() {
+                return Ok(true);
             }
             if self.tasks.is_empty() {
-                return Ok(None);
+                return Ok(false);
             }
             self.step(ids);
             if self.data_loss == DataLoss::Refuse
@@ -241,7 +248,7 @@ impl RdfWalker {
                 self.edges(owner, predicate, values, reverse);
             }
             Part::Types(types) => {
-                let predicate = Some(self.policy.constants.vocabulary.kind.clone());
+                let predicate = Some(self.policy.constants.vocabulary.node(Word::Type).clone());
                 self.edges(owner, predicate, types, false);
             }
         }

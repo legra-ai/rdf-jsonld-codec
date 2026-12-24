@@ -4,7 +4,7 @@ use super::RdfWalker;
 use crate::expand::iri::TRIPLE;
 use crate::json::JsonValue;
 use crate::rdf::identities::Identities;
-use crate::rdf::literal::Converted;
+use crate::rdf::literal::{Converted, Word};
 use crate::rdf::{Node, ObjectTerm, TripleTerm};
 
 impl RdfWalker {
@@ -17,7 +17,7 @@ impl RdfWalker {
         &mut self,
         node: JsonValue,
         ids: &mut Identities,
-    ) -> Option<ObjectTerm> {
+    ) -> Option<Box<TripleTerm>> {
         let JsonValue::Object(node) = node else {
             return None;
         };
@@ -26,7 +26,10 @@ impl RdfWalker {
             match key.as_str() {
                 "@id" => id = Some(value),
                 "@type" => {
-                    edge = Some((Some(self.policy.constants.vocabulary.kind.clone()), value))
+                    edge = {
+                        let kind = self.policy.constants.vocabulary.node(Word::Type);
+                        Some((Some(kind.clone()), value))
+                    }
                 }
                 keyword if keyword.starts_with('@') => {}
                 _ => edge = Some((ids.predicate(&key), value)),
@@ -41,11 +44,11 @@ impl RdfWalker {
         let (Some(subject), Some(predicate), Some(object)) = (subject, predicate, object) else {
             return None;
         };
-        Some(ObjectTerm::Triple(Box::new(TripleTerm {
+        Some(Box::new(TripleTerm {
             subject,
             predicate,
             object,
-        })))
+        }))
     }
 
     fn triple_object(&mut self, value: JsonValue, ids: &mut Identities) -> Option<ObjectTerm> {
@@ -56,11 +59,11 @@ impl RdfWalker {
             _ => return None,
         };
         if let Some(node) = object.remove(TRIPLE) {
-            return self.triple_term(node, ids);
+            return self.triple_term(node, ids).map(ObjectTerm::Triple);
         }
         if object.contains_key("@value") {
             return match self.policy.convert(object) {
-                Converted::Literal(literal) => Some(ObjectTerm::Literal(literal)),
+                Converted::Literal(literal) => Some(ObjectTerm::Literal(self.policy.own(literal))),
                 // Expansion refuses a compound literal here.
                 Converted::Compound { .. } => None,
                 Converted::Lost(lost) => {
@@ -70,7 +73,7 @@ impl RdfWalker {
             };
         }
         if object.contains_key("@list") {
-            let nil: Node = self.policy.constants.vocabulary.nil.clone();
+            let nil: Node = self.policy.constants.vocabulary.node(Word::Nil).clone();
             return Some(ObjectTerm::Node(nil));
         }
         Self::identify(object.remove("@id"), ids).map(ObjectTerm::Node)

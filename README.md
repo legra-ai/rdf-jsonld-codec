@@ -97,6 +97,9 @@ the property `rdf:reifies` and a `@triple` value instead.
 
 ## Beside the quads
 
+- `JsonLdReader::lend_quad` lends the next quad instead of giving it. The terms
+  stay in the reader until the next pull, for a consumer that copies them into its
+  own store, and most quads then take fewer allocations.
 - `JsonLdReader::blank_node_origin` tells whether the document labelled a blank
   node (`_:x`) or its syntax implied it: a node object without `@id`, a list
   cell, the node of a compound literal. It also works for blank nodes in triple

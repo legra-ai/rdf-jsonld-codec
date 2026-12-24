@@ -8,6 +8,7 @@ use tokio::io::AsyncRead;
 
 use super::document::{Document, Next, limit_error};
 use super::input::EventSource;
+use super::lent::LentQuad;
 use super::unit::{Outcome, Unit};
 use super::{DecodeError, ExpandContext, ReadOptions, ReaderBuffers};
 use crate::context::{
@@ -20,7 +21,7 @@ use crate::expand::iri::KeywordSet;
 use crate::json::{JsonValue, LexerLimits};
 use crate::limit::LimitedInput;
 use crate::loss::{DataLoss, LossKind, LostData};
-use crate::rdf::{BlankNodes, Identities, NodeOrdinal, RdfWalker, Statement};
+use crate::rdf::{BlankNodes, Identities, NodeOrdinal, RdfWalker};
 use crate::writer::RdfDirection;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -271,24 +272,47 @@ impl<R: AsyncRead + Unpin, L: DocumentLoader> JsonLdReader<R, L> {
     /// atomic import only after successful EOF. Cancelling an in-progress
     /// call invalidates the reader.
     pub async fn next_quad(&mut self) -> Result<Option<Quad>, DecodeError> {
-        self.next_converted(|statement| statement.into_quad().ok_or(DecodeError::UnsupportedTerm))
-            .await
+        self.pull(|walker| {
+            let quad = walker.take().into_quad();
+            quad.ok_or(DecodeError::UnsupportedTerm)
+        })
+        .await
+    }
+
+    /// Lend the next quad, borrowed from the reader until the next pull, or
+    /// `None` at the end of input.
+    ///
+    /// The terms stay where the reader has them, so a quad costs fewer
+    /// allocations than with [`Self::next_quad`]. Both give the same quads
+    /// and errors, can be mixed, and treat a cancelled call the same.
+    pub async fn lend_quad(&mut self) -> Result<Option<LentQuad<'_>>, DecodeError> {
+        let held = self
+            .pull(|walker| {
+                if walker.is_generalized() {
+                    return Err(DecodeError::UnsupportedTerm);
+                }
+                walker.hold();
+                Ok(())
+            })
+            .await?;
+        Ok(held.map(|()| LentQuad::new(&self.walker)))
     }
 
     /// Return the next statement in the generalized model, including
     /// blank-node predicates when `produce_generalized_rdf` is set.
     pub async fn next_generalized_quad(&mut self) -> Result<Option<GeneralizedQuad>, DecodeError> {
-        self.next_converted(|statement| Ok(statement.into_generalized()))
+        self.pull(|walker| Ok(walker.take().into_generalized()))
             .await
     }
 
-    /// The next statement, converted by `convert`. Statements are taken
-    /// from the walker without awaiting; only refilling it awaits, so a
-    /// statement is moved once, from the walker into the result.
-    async fn next_converted<T>(
+    /// What `take` makes of the next statement, which waits in the walker.
+    /// Statements are taken without awaiting; only refilling the walker
+    /// awaits, so a statement is moved once, from the walker into the result.
+    async fn pull<T>(
         &mut self,
-        convert: impl Fn(Statement) -> Result<T, DecodeError>,
+        take: impl Fn(&mut RdfWalker) -> Result<T, DecodeError>,
     ) -> Result<Option<T>, DecodeError> {
+        self.walker.release();
         match self.state {
             State::Ready => {}
             State::Done => return Ok(None),
@@ -297,10 +321,12 @@ impl<R: AsyncRead + Unpin, L: DocumentLoader> JsonLdReader<R, L> {
         }
         self.state = State::Reading;
         loop {
-            let ready = self
-                .ready()
-                .and_then(|statement| statement.map(&convert).transpose());
-            match ready {
+            let taken = match self.ready() {
+                Ok(true) => take(&mut self.walker).map(Some),
+                Ok(false) => Ok(None),
+                Err(error) => Err(error),
+            };
+            match taken {
                 Ok(Some(item)) => {
                     self.state = State::Ready;
                     return Ok(Some(item));
@@ -325,38 +351,35 @@ impl<R: AsyncRead + Unpin, L: DocumentLoader> JsonLdReader<R, L> {
         error
     }
 
-    /// The next statement of the walked item, counted against the quad
-    /// limit, or `None` when the walker needs another item.
-    fn ready(&mut self) -> Result<Option<Statement>, DecodeError> {
+    /// Whether a statement of the walked item waits in the walker. It has
+    /// been counted against the quad limit. `false` when the walker needs
+    /// another item.
+    fn ready(&mut self) -> Result<bool, DecodeError> {
         while self.walking {
-            let next = self
+            let waits = self
                 .walker
-                .next(&mut self.identities)
+                .advance(&mut self.identities)
                 .map_err(DecodeError::DataLoss)?;
-            match next {
-                Some(statement)
-                    if statement.is_generalized() && !self.options.produce_generalized_rdf =>
-                {
-                    if self.options.data_loss == DataLoss::Refuse {
-                        return Err(DecodeError::DataLoss(LostData::new(
-                            LossKind::BlankPredicate,
-                            "_:",
-                        )));
-                    }
+            if !waits {
+                self.walking = false;
+            } else if !self.options.produce_generalized_rdf && self.walker.is_generalized() {
+                if self.options.data_loss == DataLoss::Refuse {
+                    return Err(DecodeError::DataLoss(LostData::new(
+                        LossKind::BlankPredicate,
+                        "_:",
+                    )));
                 }
-                Some(statement) => {
-                    if self.emitted == self.options.max_quads {
-                        return Err(DecodeError::QuadLimit {
-                            limit: self.options.max_quads,
-                        });
-                    }
-                    self.emitted += 1;
-                    return Ok(Some(statement));
-                }
-                None => self.walking = false,
+                self.walker.skip();
+            } else if self.emitted == self.options.max_quads {
+                return Err(DecodeError::QuadLimit {
+                    limit: self.options.max_quads,
+                });
+            } else {
+                self.emitted += 1;
+                return Ok(true);
             }
         }
-        Ok(None)
+        Ok(false)
     }
 
     /// Expand the next unit; `false` at the end of the document.
