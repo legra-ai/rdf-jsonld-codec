@@ -373,3 +373,38 @@ async fn w3c_inputs_report_their_expanded_terms() {
         }
     }
 }
+
+/// A term may itself end in a gen-delim; its IRI decides, as for any other.
+#[tokio::test]
+async fn a_term_that_ends_in_a_gen_delim_is_a_prefix() {
+    let text = r##"{"@context":{"x#":"urn:x#"},"@id":"urn:s","x#:p":"1"}"##;
+    for on in [false, true] {
+        let reading = Reading::of(text, options(on)).await;
+        assert_eq!(reading.triples(), ["urn:s urn:x#p 1"], "{on}");
+        assert_eq!(reading.prefixes, ["x#=urn:x#"], "{on}");
+    }
+}
+
+/// Context Processing sets `@vocab` before it defines the terms of the same
+/// context, wherever the member stands, so only an earlier context gives it a
+/// prefix.
+#[tokio::test]
+async fn the_vocabulary_uses_the_prefixes_of_earlier_contexts_only() {
+    for (context, predicate) in [
+        (r#"{"x":"urn:x#","@vocab":"x:v/"}"#, "x:v/p"),
+        (r#"{"@vocab":"x:v/","x":"urn:x#"}"#, "x:v/p"),
+        (r#"[{"x":"urn:x#"},{"@vocab":"x:v/"}]"#, "urn:x#v/p"),
+        (
+            r#"[{"x":"urn:old#"},{"x":"urn:x#","@vocab":"x:v/"}]"#,
+            "urn:old#v/p",
+        ),
+    ] {
+        let text = format!(r#"{{"@context":{context},"@id":"urn:s","p":"1"}}"#);
+        for on in [false, true] {
+            let reading = Reading::of(&text, options(on)).await;
+            let expected = format!("urn:s {predicate} 1");
+            assert_eq!(reading.triples(), [expected], "{context}, {on}");
+            assert_eq!(reading.prefixes, ["x=urn:x#"], "{context}, {on}");
+        }
+    }
+}
