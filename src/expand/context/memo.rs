@@ -164,6 +164,7 @@ impl ActiveContext {
             && self.mode == other.mode
             && self.keywords == other.keywords
             && self.data_loss == other.data_loss
+            && self.expanded_term_prefixes == other.expanded_term_prefixes
             && match (self.previous.get(), other.previous.get()) {
                 (None, None) => true,
                 (Some(left), Some(right)) => Arc::ptr_eq(left, right),

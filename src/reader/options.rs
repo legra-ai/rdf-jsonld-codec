@@ -89,6 +89,25 @@ pub struct ReadOptions {
     /// the default, `@triple` is ignored like any unknown keyword, which is
     /// what JSON-LD 1.1 prescribes.
     pub triple_terms: bool,
+    /// Let a term with an expanded definition be a prefix, as a term with a
+    /// simple definition is, if its IRI ends in a gen-delim (`:`, `/`, `?`,
+    /// `#`, `[`, `]` or `@`).
+    ///
+    /// With `"x": {"@id": "urn:x#"}` in the context, `x:p` is then `urn:x#p`,
+    /// and [`crate::JsonLdReader::prefixes`] reports `x`. An explicit
+    /// `"@prefix": false` still wins. This applies to every context of the
+    /// document: scoped, embedded and remote ones, and
+    /// [`Self::expand_context`].
+    ///
+    /// Two definitions of a protected term are compared with this in effect:
+    /// `"urn:x#"` and `{"@id": "urn:x#"}` are then the same, and
+    /// `{"@id": "urn:x#", "@prefix": false}` is another one.
+    ///
+    /// While `false`, the default, such a term is a prefix only with
+    /// `"@prefix": true`, which is what JSON-LD 1.1 prescribes. JSON-LD 1.0
+    /// expands a compact IRI with any term, so in
+    /// [`ProcessingMode::JsonLd1_0`] this changes only the reported prefixes.
+    pub expanded_term_prefixes: bool,
     /// Whether to refuse a document whose statements would not say all that
     /// it says, such as one with a relative IRI and no base, or with a
     /// keyword of a later draft. The default follows JSON-LD 1.1, which
@@ -116,6 +135,7 @@ impl ReadOptions {
             expand_context: None,
             produce_generalized_rdf: false,
             triple_terms: false,
+            expanded_term_prefixes: false,
             data_loss: DataLoss::Allow,
             limits: ReadLimits::default(),
         }

@@ -336,13 +336,13 @@ impl ContextProcessor<'_> {
                         return Err(Halt::code(Code::InvalidIriMapping, term));
                     }
                 }
-                if !term.contains(':')
+                definition.prefix = !term.contains(':')
                     && !term.contains('/')
-                    && simple
-                    && (ends_with_gen_delim(&iri) || is_blank(&iri))
-                {
-                    definition.prefix = true;
-                }
+                    && if simple {
+                        ends_with_gen_delim(&iri) || is_blank(&iri)
+                    } else {
+                        active.expanded_term_prefixes && ends_with_gen_delim(&iri)
+                    };
                 definition.iri = Some(iri.into());
             }
             _ => definition.iri = Some(self.implicit_iri(active, scope, term)?.into()),

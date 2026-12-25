@@ -216,6 +216,7 @@ async fn decode(
         expand_context: case.expand_context.clone(),
         produce_generalized_rdf: case.generalized,
         triple_terms: false,
+        expanded_term_prefixes: false,
         data_loss: DataLoss::Allow,
         limits: ReadLimits::default(),
     };

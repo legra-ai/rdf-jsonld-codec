@@ -28,6 +28,8 @@ pub(crate) struct ActiveContext {
     pub(crate) mode: ProcessingMode,
     pub(crate) keywords: KeywordSet,
     pub(crate) data_loss: DataLoss,
+    /// Whether a term needs no simple definition to be a prefix.
+    pub(crate) expanded_term_prefixes: bool,
 }
 
 impl ActiveContext {
@@ -36,6 +38,7 @@ impl ActiveContext {
         mode: ProcessingMode,
         keywords: KeywordSet,
         data_loss: DataLoss,
+        expanded_term_prefixes: bool,
     ) -> Self {
         Self {
             original_base: base.clone(),
@@ -48,6 +51,7 @@ impl ActiveContext {
             mode,
             keywords,
             data_loss,
+            expanded_term_prefixes,
         }
     }
 
@@ -93,6 +97,7 @@ impl ActiveContext {
             self.mode,
             self.keywords,
             self.data_loss,
+            self.expanded_term_prefixes,
         )
     }
 }
