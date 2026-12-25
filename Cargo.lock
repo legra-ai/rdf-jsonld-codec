@@ -1935,7 +1935,7 @@ checksum = "3b2e6bd4c2f46d287eb8b449331d262bded5847fa1c5e08ff2ca534f24d9dc88"
 
 [[package]]
 name = "rdf-jsonld-codec"
-version = "0.0.19"
+version = "0.0.20"
 dependencies = [
  "borrow-or-share",
  "iri-rfc3987",
