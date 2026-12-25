@@ -230,6 +230,7 @@ impl<R: AsyncRead + Unpin, L: DocumentLoader> JsonLdReader<R, L> {
                 KeywordSet::JsonLd1_1
             },
             options.data_loss,
+            options.expanded_term_prefixes,
         );
         let pending = match &options.expand_context {
             None => None,

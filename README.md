@@ -48,6 +48,15 @@ JSON-LD processing errors carry their specification code as a
 `JsonLdReader::prefixes` reports the prefixes of the document's top-level
 context: the terms that may begin a compact IRI, with their IRIs.
 
+JSON-LD 1.1 counts a term with an expanded definition, such as
+`"x": {"@id": "urn:x#"}`, as a prefix only with `"@prefix": true`. Set
+`ReadOptions::expanded_term_prefixes` to count it as one whenever its IRI ends
+in a gen-delim, as a simple definition `"x": "urn:x#"` does: `x:p` is then
+`urn:x#p`, and `prefixes` reports `x`. An explicit `"@prefix": false` still
+wins. Some applications read contexts that way, RDFLib among them. JSON-LD 1.0
+expands a compact IRI with any term, so in that processing mode the option
+changes only what `prefixes` reports.
+
 ## Losses
 
 The JSON-LD algorithms leave out what they cannot express: a node with a
