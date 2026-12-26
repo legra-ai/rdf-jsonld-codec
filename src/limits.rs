@@ -16,7 +16,8 @@ pub struct ReadLimits {
     pub(crate) max_depth: usize,
     pub(crate) max_value_bytes: usize,
     pub(crate) max_item_bytes: usize,
-    pub(crate) max_context_terms: usize,
+    pub(crate) max_context_terms: Option<usize>,
+    pub(crate) max_context_steps: Option<usize>,
     pub(crate) max_context_bytes: Allowance,
     pub(crate) max_expanded_bytes: Allowance,
     pub(crate) max_remote_context_depth: usize,
@@ -29,7 +30,8 @@ impl Default for ReadLimits {
             max_depth: 256,
             max_value_bytes: 1024 * 1024,
             max_item_bytes: 16 * 1024 * 1024,
-            max_context_terms: 4096,
+            max_context_terms: None,
+            max_context_steps: None,
             max_context_bytes: Allowance::Growing,
             max_expanded_bytes: Allowance::Growing,
             max_remote_context_depth: 32,
@@ -93,10 +95,31 @@ impl ReadLimits {
         self
     }
 
-    /// Most term definitions in one active context.
+    /// Most term definitions in one active context. By default there is no such
+    /// limit: [`Self::with_max_context_bytes`] and
+    /// [`Self::with_max_context_steps`] bound what the terms cost.
     #[must_use]
     pub fn with_max_context_terms(mut self, value: NonZeroUsize) -> Self {
-        self.max_context_terms = value.get();
+        self.max_context_terms = Some(value.get());
+        self
+    }
+
+    /// Most steps that processing the contexts of the whole document may take,
+    /// however long it is.
+    ///
+    /// Defining a term is a step, and so is every 256 bytes of its text. They
+    /// count each time a context is processed. A context that applies again
+    /// where it did before takes none, as long as the reader remembers the
+    /// result. A step takes about a microsecond.
+    ///
+    /// The default depends on the document: 1,048,576 steps, and 2 for each byte
+    /// of it and of the contexts loaded for it. In a stream each item has the
+    /// steps for its own bytes, and can use what is left of the first million.
+    /// Later items fill that up again. So a stream may have any length, but does
+    /// not save up steps for one item.
+    #[must_use]
+    pub fn with_max_context_steps(mut self, value: NonZeroUsize) -> Self {
+        self.max_context_steps = Some(value.get());
         self
     }
 
@@ -162,8 +185,14 @@ impl ReadLimits {
         self.max_item_bytes
     }
 
-    pub fn max_context_terms(&self) -> usize {
+    /// `None` for the default: no limit of its own.
+    pub fn max_context_terms(&self) -> Option<usize> {
         self.max_context_terms
+    }
+
+    /// `None` for the default, which grows with the document.
+    pub fn max_context_steps(&self) -> Option<usize> {
+        self.max_context_steps
     }
 
     /// `None` for the default, which grows with the document.

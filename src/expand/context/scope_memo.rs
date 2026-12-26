@@ -1,4 +1,4 @@
-//! [`ScopeMemo`] — what the contexts of terms made of the active contexts.
+//! [`ScopeMemo`] — what contexts of terms and of other documents resulted in.
 
 use std::collections::{HashMap, HashSet};
 use std::hash::{BuildHasher, BuildHasherDefault, Hasher};
@@ -7,7 +7,7 @@ use std::sync::Arc;
 use iri_rfc3987::Iri;
 
 use super::term::Direction;
-use super::{ActiveContext, ContextProcessor, ProcessFlags};
+use super::{ActiveContext, ContextProcessor, ProcessFlags, RemoteDocumentBody};
 use crate::expand::halt::Expanded;
 use crate::json::JsonValue;
 
@@ -20,9 +20,25 @@ impl ContextProcessor<'_> {
         base_url: Option<&Arc<Iri<String>>>,
         flags: ProcessFlags,
     ) -> Expanded<ActiveContext> {
+        let source = Source::Term(Arc::clone(scope));
+        self.remember(active, source, base_url, flags, || {
+            self.process_with(active, scope, base_url, &mut Vec::new(), flags)
+        })
+    }
+
+    /// The result of `process`, which applies the context of `source` to
+    /// `active` and depends on nothing else, or an earlier one.
+    pub(super) fn remember(
+        &self,
+        active: &ActiveContext,
+        source: Source,
+        base_url: Option<&Arc<Iri<String>>>,
+        flags: ProcessFlags,
+        process: impl FnOnce() -> Expanded<ActiveContext>,
+    ) -> Expanded<ActiveContext> {
         let key = ScopeKey {
             input: Identity::of(active),
-            scope: address(Some(scope)),
+            source: source.address(),
             base_url: address(base_url),
             flags,
         };
@@ -33,16 +49,14 @@ impl ContextProcessor<'_> {
             self.memo.leave_room_for(output.bytes, self.max_bytes);
             return Ok(output);
         }
-        let (output, parts) = self
-            .memo
-            .parts_of(|| self.process_with(active, scope, base_url, &mut Vec::new(), flags));
+        let (output, steps) = self.steps.of(process);
         let output = output?;
-        if parts < ScopeMemo::MANY && !self.memo.scopes.borrow_mut().repeats(&key) {
+        if steps < ScopeMemo::MANY && !self.memo.scopes.borrow_mut().repeats(&key) {
             return Ok(output);
         }
         let entry = Entry {
             input: active.clone(),
-            _scope: Arc::clone(scope),
+            _source: source,
             _base_url: base_url.cloned(),
             output: output.clone(),
         };
@@ -85,7 +99,7 @@ impl Identity {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 struct ScopeKey {
     input: Identity,
-    scope: usize,
+    source: usize,
     base_url: usize,
     flags: ProcessFlags,
 }
@@ -124,10 +138,27 @@ impl Hasher for AddressHasher {
 
 type ByAddress = BuildHasherDefault<AddressHasher>;
 
+/// Where a context is that may apply many times.
+pub(super) enum Source {
+    /// In the definition of a term.
+    Term(Arc<JsonValue>),
+    /// In another document.
+    Remote(Arc<RemoteDocumentBody>),
+}
+
+impl Source {
+    fn address(&self) -> usize {
+        match self {
+            Self::Term(context) => address(Some(context)),
+            Self::Remote(document) => address(Some(document)),
+        }
+    }
+}
+
 /// One result. It holds everything that the addresses in its key are of.
 struct Entry {
     input: ActiveContext,
-    _scope: Arc<JsonValue>,
+    _source: Source,
     _base_url: Option<Arc<Iri<String>>>,
     output: ActiveContext,
 }
@@ -142,7 +173,8 @@ impl Entry {
     }
 }
 
-/// Results of processing the contexts of terms, for the uses that follow.
+/// Results of processing contexts of terms and of other documents, for the uses
+/// that follow.
 ///
 /// Processing is pure, so a result can be used again wherever the same context
 /// is applied to the same active context. When there is no room for one more,
@@ -167,7 +199,7 @@ pub(super) struct ScopeMemo {
 impl ScopeMemo {
     /// About the most memory that a byte of JSON takes as a value.
     const BYTES_PER_BYTE: usize = 32;
-    /// A context with this many parts takes longer to process than to keep.
+    /// A context with this many steps takes longer to process than to keep.
     /// Most smaller ones are used once in a document that repeats few of them,
     /// so those are kept when they are used again.
     const MANY: usize = 32;
@@ -235,7 +267,7 @@ impl ScopeMemo {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::expand::context::{ContextMemo, RemoteStore};
+    use crate::expand::context::{ContextMemo, ContextSteps, RemoteStore};
     use crate::expand::iri::KeywordSet;
     use crate::json::{JsonObject, Key};
     use crate::limits::ReadLimits;
@@ -269,6 +301,7 @@ mod tests {
         test(ContextProcessor {
             store: &RemoteStore::default(),
             memo: &ContextMemo::default(),
+            steps: &ContextSteps::new(None),
             limits: &ReadLimits::default(),
             max_bytes: LIMIT,
             losses: &LossTally::new(DataLoss::Allow, false, &LossLog::default()),

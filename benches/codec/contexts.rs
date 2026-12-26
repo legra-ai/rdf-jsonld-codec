@@ -46,9 +46,7 @@ fn flat(terms: usize) -> String {
 fn read(runtime: &Runtime, document: &str) -> Option<usize> {
     let scope = Iri::parse_owned("urn:contexts".to_owned()).expect("an IRI");
     let mut options = ReadOptions::new(scope);
-    options.limits = ReadLimits::default()
-        .with_max_depth(NonZeroUsize::MAX)
-        .with_max_context_terms(NonZeroUsize::MAX);
+    options.limits = ReadLimits::default().with_max_depth(NonZeroUsize::MAX);
     runtime.block_on(async {
         let mut reader = JsonLdReader::new(document.as_bytes(), options).expect("options");
         let mut quads = 0;

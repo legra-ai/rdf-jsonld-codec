@@ -14,6 +14,9 @@ pub enum ResourceLimit {
     ContextTerms { limit: usize },
     #[error("the active contexts take more than {limit} bytes")]
     ContextBytes { limit: usize },
+    /// The limit is what all of the document until here could take.
+    #[error("processing the contexts takes more than {limit} steps")]
+    ContextSteps { limit: usize },
     #[error("expansion adds more than {limit} bytes to the text of one JSON-LD item")]
     ExpandedBytes { limit: usize },
 }
