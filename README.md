@@ -62,23 +62,46 @@ changes only what `prefixes` reports.
 
 The JSON-LD algorithms leave out what they cannot express: a node with a
 relative IRI but no base, a value with an ill-formed language tag, an unknown
-keyword. A document can so lose statements without a message. Set
+keyword. `JsonLdReader::next_loss` tells what was left out. Set
 `ReadOptions::data_loss` to `DataLoss::Refuse` to get `DecodeError::DataLoss`
-instead, which holds the kind and the text of what would be lost:
+instead. Both hold the kind and the text of what is lost, up to 256 bytes of it:
 
 | `LossKind` | The document has |
 | --- | --- |
 | `Keyword` | a term in the form of a keyword that JSON-LD 1.1 does not define, such as `@annotation` |
 | `RelativeIri` | an IRI that stays relative after expansion |
 | `InvalidIri` | an IRI outside the grammar of RFC 3987 |
+| `InvalidBase` | a `@base` that does not give an IRI; relative IRIs then have no base |
 | `InvalidLanguage` | an ill-formed language tag |
 | `Direction` | a base direction that `rdf_direction` cannot write |
 | `BlankPredicate` | a blank node as a property |
 | `FreeFloating` | a value or list that belongs to no node |
-| `RoundedInteger` | an integer that a double cannot hold exactly, unless `ReadOptions::integers` keeps it |
-| `RepeatedMember` | the same member twice in one JSON object |
+| `RoundedInteger` | an integer that a double cannot hold exactly, unless `ReadOptions::integers` keeps it (only with `Refuse`) |
+| `RepeatedMember` | the same member twice in one JSON object (only with `Refuse`) |
 | `UnmappedMember` | a member that the context does not map to an IRI, such as a misspelt term |
-| `EmptyGraph` | a named graph without a statement in any node object with its `@id` |
+| `EmptyGraph` | a named graph without a statement in any node object with its `@id` (only with `Refuse`) |
+
+Ask `next_loss` after each statement and after the end or an error:
+
+```rust
+let quad = reader.next_quad().await?;
+while let Some(lost) = reader.next_loss() {
+    if lost.kind() == LossKind::InvalidBase {
+        return Err(format!("{lost}, at {:?}", lost.position()).into());
+    }
+}
+```
+
+**That `next_loss` tells nothing does not mean that nothing was lost.** It never
+tells of `RoundedInteger`, `RepeatedMember` and `EmptyGraph`, which take extra work
+in every document; `Refuse` finds them. And at most 1,024 losses wait until the
+caller asks. `JsonLdReader::unreported_losses` counts those that did not fit.
+
+An invalid `@base` is an error in the specification (`invalid base IRI`), while its
+test suite has a document with one that must be read. So it is that error with
+`Refuse` and in the context of `ReadOptions::expand_context`, and a loss otherwise.
+It has room of its own among the waiting losses, so others never push it out, and it
+waits before the first statement of the item that has it.
 
 A member that is not data needs `null` in the context, as in
 `"@context": { "comment": null }`. That is not a loss.
@@ -87,7 +110,8 @@ A member that is not data needs `null` in the context, as in
 the lost member starts, for a member that is not mapped, is an unknown keyword or
 stays relative, and for the first `@graph` of an empty graph. An
 empty graph is found at the end of the document, because a later node object can
-have its statements.
+have its statements. With `Allow` a loss has a position only for an invalid `@base`
+of the document itself, and for members if `ReadOptions::ignored_indexes` is set.
 
 An index is no loss, because JSON-LD gives it no meaning: neither an `@index` nor a key of
 an `@index` map becomes a statement, except for a property-valued index. A program that

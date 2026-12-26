@@ -4,7 +4,7 @@ use super::draft::{Draft, NodeDraft, ObjectDraft};
 use super::{GraphRef, NodeFrame, Predicate, RdfWalker, Reference, Task};
 use crate::expand::iri::TRIPLE;
 use crate::json::JsonValue;
-use crate::loss::{LossKind, LostData};
+use crate::loss::LossKind;
 use crate::rdf::Node;
 use crate::rdf::identities::Identities;
 use crate::rdf::literal::{Converted, LiteralDraft, Word};
@@ -104,10 +104,10 @@ impl RdfWalker {
             }
         };
         if object.contains_key("@value") {
-            return match self.policy.convert(object) {
+            return match self.policy.convert(object, &mut ids.losses) {
                 Converted::Literal(literal) => Some(ObjectDraft::Literal(literal)),
                 Converted::Lost(lost) => {
-                    ids.lose(lost);
+                    ids.losses.push(lost);
                     None
                 }
                 Converted::Compound {
@@ -169,7 +169,7 @@ impl RdfWalker {
         };
         let Some(text) = id.into_text() else {
             // Expansion made it null: its text had the form of a keyword.
-            ids.lose(LostData::new(LossKind::Keyword, "@id"));
+            ids.losses.note(LossKind::Keyword, "@id");
             return None;
         };
         ids.owned_node(text)

@@ -9,7 +9,7 @@ use super::blank::BlankNodes;
 use super::named_graphs::NamedGraphs;
 use crate::expand::iri::is_blank;
 use crate::json::{Key, NameTable};
-use crate::loss::LostData;
+use crate::losses::LossLog;
 
 /// Issues blank nodes and remembers validated predicate IRIs, which repeat
 /// across the nodes of a document.
@@ -19,8 +19,8 @@ pub(crate) struct Identities {
     pub(crate) graphs: NamedGraphs,
     // bounded: by the table.
     predicates: Predicates,
-    /// The first reference that was not a node since the last look.
-    lost: Option<LostData>,
+    /// What is left out of the statements, and not told yet.
+    pub(crate) losses: LossLog,
 }
 
 type Predicates = NameTable<Option<Arc<Node>>>;
@@ -38,23 +38,13 @@ impl Identities {
             blanks: BlankNodes::new(scope),
             graphs: NamedGraphs::default(),
             predicates: tables.predicates,
-            lost: None,
+            losses: LossLog::default(),
         }
-    }
-
-    /// Note a part of the document that no statement will have.
-    pub(crate) fn lose(&mut self, lost: LostData) {
-        self.lost.get_or_insert(lost);
-    }
-
-    /// What was noted since the last call.
-    pub(crate) fn take_lost(&mut self) -> Option<LostData> {
-        self.lost.take()
     }
 
     fn iri(&mut self, text: String) -> Option<Iri<String>> {
         Iri::parse_owned(text)
-            .map_err(|(_, text)| self.lose(LostData::reference(&text)))
+            .map_err(|(_, text)| self.losses.note_reference(&text))
             .ok()
     }
 
@@ -87,7 +77,7 @@ impl Identities {
         if let Some((_, node)) = self.predicates.get(text.as_str()) {
             let node = node.clone();
             if node.is_none() {
-                self.lose(LostData::reference(text));
+                self.losses.note_reference(text);
             }
             return node;
         }

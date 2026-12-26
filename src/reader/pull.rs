@@ -25,6 +25,7 @@ use crate::indexes::IgnoredIndexes;
 use crate::json::{JsonValue, LexerLimits};
 use crate::limit::LimitedInput;
 use crate::loss::{DataLoss, LossKind, LostData};
+use crate::losses::LossTally;
 use crate::rdf::{BlankNodes, Identities, NodeOrdinal, RdfWalker};
 use crate::writer::RdfDirection;
 
@@ -51,7 +52,7 @@ pub struct JsonLdReader<R: AsyncRead + Unpin, L = NoDocumentLoader> {
     source: EventSource<R>,
     document: Document,
     resolver: Option<ContextResolver<L>>,
-    identities: Identities,
+    pub(super) identities: Identities,
     walker: RdfWalker,
     walking: bool,
     pending: Option<Unit>,
@@ -249,9 +250,9 @@ impl<R: AsyncRead + Unpin, L: DocumentLoader> JsonLdReader<R, L> {
         );
         let pending = match &options.expand_context {
             None => None,
-            Some(ExpandContext::Iri(iri)) => {
-                Some(Unit::Context(JsonValue::String(iri.as_str().to_owned())))
-            }
+            Some(ExpandContext::Iri(iri)) => Some(Unit::CallerContext(JsonValue::String(
+                iri.as_str().to_owned(),
+            ))),
             Some(ExpandContext::Json(text)) => {
                 let value =
                     JsonValue::parse_document(text.as_bytes(), lexer).map_err(DecodeError::Json)?;
@@ -261,7 +262,7 @@ impl<R: AsyncRead + Unpin, L: DocumentLoader> JsonLdReader<R, L> {
                     }
                     other => other,
                 };
-                Some(Unit::Context(context.into_shared_context()))
+                Some(Unit::CallerContext(context.into_shared_context()))
             }
         };
         let mut document = Document::new(
@@ -414,6 +415,7 @@ impl<R: AsyncRead + Unpin, L: DocumentLoader> JsonLdReader<R, L> {
                         "_:",
                     )));
                 }
+                self.identities.losses.note(LossKind::BlankPredicate, "_:");
                 self.walker.skip();
             } else if self.emitted == self.options.max_quads {
                 return Err(DecodeError::QuadLimit {
@@ -441,7 +443,8 @@ impl<R: AsyncRead + Unpin, L: DocumentLoader> JsonLdReader<R, L> {
                 }
             },
         };
-        match self.document.run(&unit, self.source.bytes_read()) {
+        let result = self.run(&unit);
+        match result {
             Ok(Outcome::Context(active)) => self.document.active = active,
             Ok(Outcome::Expanded(expanded)) => {
                 self.walker.walk(expanded);
@@ -456,6 +459,20 @@ impl<R: AsyncRead + Unpin, L: DocumentLoader> JsonLdReader<R, L> {
             }
         }
         Ok(true)
+    }
+
+    /// Run `unit`, and keep what it lost unless it has to run again. Apart from
+    /// [`Self::refill`], whose state would grow with it.
+    #[inline(never)]
+    fn run(&mut self, unit: &Unit) -> Result<Outcome, Halt> {
+        let known = &self.identities.losses;
+        let losses = LossTally::new(self.options.data_loss, unit.is_callers(), known);
+        let result = self.document.run(unit, self.source.bytes_read(), &losses);
+        if !matches!(result, Err(Halt::Load(_))) {
+            let noted = losses.finish();
+            self.identities.losses.absorb(noted);
+        }
+        result
     }
 
     async fn load(&mut self, url: iri_rfc3987::Iri<String>) -> Result<(), DecodeError> {

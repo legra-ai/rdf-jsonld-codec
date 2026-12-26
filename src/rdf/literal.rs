@@ -14,6 +14,7 @@ use super::recent::Recent;
 use crate::jcs::JsonLiteralForm;
 use crate::json::{JsonObject, JsonValue};
 use crate::loss::{DataLoss, LossKind, LostData};
+use crate::losses::LossLog;
 use crate::writer::RdfDirection;
 
 const XSD_DOUBLE: &str = "http://www.w3.org/2001/XMLSchema#double";
@@ -214,7 +215,7 @@ impl LiteralPolicy {
         self.constants
     }
 
-    pub(crate) fn convert(&mut self, mut value: JsonObject) -> Converted {
+    pub(crate) fn convert(&mut self, mut value: JsonObject, losses: &mut LossLog) -> Converted {
         let Some(raw) = value.remove("@value") else {
             return Converted::free_floating();
         };
@@ -282,6 +283,7 @@ impl LiteralPolicy {
                     if self.data_loss == DataLoss::Refuse {
                         return Converted::Lost(LostData::new(LossKind::Direction, direction));
                     }
+                    losses.note(LossKind::Direction, direction);
                 }
             }
         }

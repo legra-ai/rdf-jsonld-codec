@@ -94,7 +94,7 @@ impl Expander<'_> {
         self.entries(&mut entries, element)?;
         self.nested(&mut entries, element)?;
         let result = entries.result;
-        Self::finish(&current, property, result)
+        self.finish(&current, property, result)
     }
 
     /// Apply the scoped contexts of the type names in `value`, in
@@ -143,6 +143,7 @@ impl Expander<'_> {
     }
 
     fn finish(
+        &self,
         active: &ActiveContext,
         property: Option<&str>,
         mut result: JsonObject,
@@ -190,7 +191,9 @@ impl Expander<'_> {
                     .keys()
                     .any(|key| matches!(key.as_str(), "@value" | "@list") || *key == TRIPLE)
                 {
-                    active.lose(LossKind::FreeFloating, property.unwrap_or("@value"))?;
+                    self.contexts
+                        .losses
+                        .lose(LossKind::FreeFloating, property.unwrap_or("@value"))?;
                 }
                 return Ok(JsonValue::Null);
             }

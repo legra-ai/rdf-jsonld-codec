@@ -14,6 +14,8 @@ use crate::json::JsonValue;
 pub(super) enum Unit {
     /// A context that replaces the document's top-level active context.
     Context(JsonValue),
+    /// The context that the caller gave, in force before the document's.
+    CallerContext(JsonValue),
     /// A top-level array element.
     Element(JsonValue),
     /// A whole top-level object.
@@ -51,6 +53,11 @@ impl Unit {
             .transpose()
     }
 
+    /// Whether this came from the caller and not from the document.
+    pub(super) const fn is_callers(&self) -> bool {
+        matches!(self, Self::CallerContext(_))
+    }
+
     pub(super) fn run(
         &self,
         expander: Expander<'_>,
@@ -58,12 +65,14 @@ impl Unit {
         base: Option<&Arc<Iri<String>>>,
     ) -> Expanded<Outcome> {
         match self {
-            Self::Context(context) => Ok(Outcome::Context(Arc::new(expander.contexts.process(
-                active,
-                context,
-                base,
-                ProcessFlags::DEFAULT,
-            )?))),
+            Self::Context(context) | Self::CallerContext(context) => {
+                Ok(Outcome::Context(Arc::new(expander.contexts.process(
+                    active,
+                    context,
+                    base,
+                    ProcessFlags::DEFAULT,
+                )?)))
+            }
             Self::Element(element) => Ok(Outcome::Expanded(
                 expander.expand(active, None, element, base, false)?,
             )),

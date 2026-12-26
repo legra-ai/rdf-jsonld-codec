@@ -68,6 +68,16 @@ pub(crate) fn is_blank(value: &str) -> bool {
     value.starts_with("_:")
 }
 
+/// Whether `text` begins with an IRI scheme and a colon.
+pub(crate) fn has_scheme(text: &str) -> bool {
+    text.split_once(':').is_some_and(|(scheme, _)| {
+        scheme.starts_with(|first: char| first.is_ascii_alphabetic())
+            && scheme
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'+' | b'-' | b'.'))
+    })
+}
+
 pub(crate) fn is_absolute(value: &str) -> bool {
     Iri::parse(value).is_ok()
 }

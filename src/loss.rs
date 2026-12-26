@@ -4,6 +4,7 @@ use std::fmt;
 
 use rdf_structural_model::DocumentPosition;
 
+use crate::expand::iri::has_scheme;
 use crate::json::Key;
 
 /// What reading does with a part of the document that JSON-LD 1.1 tells a
@@ -11,6 +12,7 @@ use crate::json::Key;
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum DataLoss {
     /// Leave it out, as the JSON-LD 1.1 algorithms prescribe.
+    /// [`crate::JsonLdReader::next_loss`] tells what, for most kinds.
     #[default]
     Allow,
     /// Stop with [`crate::DecodeError::DataLoss`].
@@ -34,6 +36,14 @@ pub enum LossKind {
     RelativeIri,
     /// Text that is not an IRI.
     InvalidIri,
+    /// A `@base` in a context that does not give an IRI. Relative IRIs then
+    /// have no base, and each is a loss too. [`LostData::text`] is the
+    /// value as the document has it.
+    ///
+    /// Only with [`DataLoss::Allow`]: otherwise, and in
+    /// [`crate::ReadOptions::expand_context`], it is an error with
+    /// [`crate::JsonLdErrorCode::InvalidBaseIri`].
+    InvalidBase,
     /// Text that is not a language tag.
     InvalidLanguage,
     /// A base direction that [`crate::ReadOptions::rdf_direction`] cannot
@@ -67,6 +77,7 @@ impl LossKind {
             Self::Keyword => "a keyword that JSON-LD 1.1 does not support here",
             Self::RelativeIri => "a relative IRI, and there is no base IRI",
             Self::InvalidIri => "not a valid IRI",
+            Self::InvalidBase => "not a valid base IRI",
             Self::InvalidLanguage => "not a valid language tag",
             Self::Direction => "a base direction that cannot be kept",
             Self::BlankPredicate => "a blank node used as a predicate",
@@ -131,8 +142,8 @@ impl LostData {
         self.position
     }
 
-    /// The offending text of the document, or the keyword it belongs to. Long
-    /// text is cut off.
+    /// The offending text of the document, or the keyword it belongs to. Text
+    /// of more than 256 bytes is cut off there, between two characters.
     #[must_use]
     pub fn text(&self) -> &str {
         &self.text
@@ -143,14 +154,4 @@ impl fmt::Display for LostData {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(formatter, "{:?} is {}", self.text, self.kind.describe())
     }
-}
-
-/// Whether `text` begins with an IRI scheme and a colon.
-fn has_scheme(text: &str) -> bool {
-    text.split_once(':').is_some_and(|(scheme, _)| {
-        scheme.starts_with(|first: char| first.is_ascii_alphabetic())
-            && scheme
-                .bytes()
-                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'+' | b'-' | b'.'))
-    })
 }

@@ -19,6 +19,9 @@ struct Entry {
     output: ActiveContext,
     /// The term limit the output was accepted under.
     max_terms: usize,
+    /// Whether the context lost nothing, so that there is nothing to tell in
+    /// another document.
+    is_whole: bool,
     /// Whether an earlier document left this entry; see
     /// [`ContextMemo::recycled`].
     inherited: bool,
@@ -60,7 +63,8 @@ impl Entry {
     /// base IRI and no remote document, and it is small enough to keep.
     fn outlives_document(&self) -> bool {
         self.inherited
-            || (self.input.terms.is_empty()
+            || (self.is_whole
+                && self.input.terms.is_empty()
                 && self.input.previous.get().is_none()
                 && self.local.items().iter().all(JsonValue::is_self_contained)
                 && self.local.text_within(Retained::TEXT).is_some())
@@ -102,6 +106,7 @@ impl ContextMemo {
         base_url: Option<&Arc<Iri<String>>>,
         output: &ActiveContext,
         limits: &ReadLimits,
+        is_whole: bool,
     ) {
         *self.entry.borrow_mut() = Some(Entry {
             input: input.clone(),
@@ -109,6 +114,7 @@ impl ContextMemo {
             base_url: base_url.cloned(),
             output: output.clone(),
             max_terms: limits.max_context_terms,
+            is_whole,
             inherited: false,
         });
     }

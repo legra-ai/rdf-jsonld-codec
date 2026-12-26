@@ -240,6 +240,7 @@ mod tests {
     use crate::json::{JsonObject, Key};
     use crate::limits::ReadLimits;
     use crate::loss::DataLoss;
+    use crate::losses::{LossLog, LossTally};
     use crate::reader::ProcessingMode;
 
     const LIMIT: usize = 100_000;
@@ -270,6 +271,7 @@ mod tests {
             memo: &ContextMemo::default(),
             limits: &ReadLimits::default(),
             max_bytes: LIMIT,
+            losses: &LossTally::new(DataLoss::Allow, false, &LossLog::default()),
         });
     }
 

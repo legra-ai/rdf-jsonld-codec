@@ -5,6 +5,7 @@ mod document;
 mod error;
 mod input;
 mod lent;
+mod losses;
 mod options;
 mod pull;
 mod unit;
