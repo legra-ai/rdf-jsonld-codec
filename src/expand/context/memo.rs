@@ -1,11 +1,12 @@
-//! A one-entry memo of the most recent context processing result.
+//! What earlier context processing resulted in.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::sync::Arc;
 
 use iri_rfc3987::Iri;
 
 use super::ActiveContext;
+use super::scope_memo::ScopeMemo;
 use crate::budget::Retained;
 use crate::expand::iri::is_absolute;
 use crate::json::JsonValue;
@@ -67,11 +68,16 @@ impl Entry {
 }
 
 /// Repeated embedded contexts, such as one `@context` per top-level array
-/// element, are processed once. Processing is pure, so reuse is exact.
+/// element, are processed once, and so are the contexts of terms. Processing
+/// is pure, so reuse is exact.
 #[derive(Default)]
 pub(crate) struct ContextMemo {
     // bounded: one entry, holding one bounded local context.
     entry: RefCell<Option<Entry>>,
+    // bounded: by what `ReadLimits::max_context_bytes` leaves.
+    pub(super) scopes: RefCell<ScopeMemo>,
+    /// The definitions and other parts of contexts processed so far.
+    parts: Cell<usize>,
 }
 
 impl ContextMemo {
@@ -107,6 +113,30 @@ impl ContextMemo {
         });
     }
 
+    /// Count a definition, or another part of a context.
+    pub(super) fn count_part(&self) {
+        self.parts.set(self.parts.get().wrapping_add(1));
+    }
+
+    /// The parts that `process` counts, with its result.
+    pub(super) fn parts_of<T>(&self, process: impl FnOnce() -> T) -> (T, usize) {
+        let before = self.parts.get();
+        let result = process();
+        (result, self.parts.get().wrapping_sub(before))
+    }
+
+    /// Give up the results for terms, unless they fit within `max_bytes`
+    /// beside active contexts of `bytes`.
+    pub(super) fn leave_room_for(&self, bytes: usize, max_bytes: usize) {
+        let most = max_bytes.saturating_sub(bytes);
+        self.scopes.borrow_mut().shrink_to(most);
+    }
+
+    /// An item of `bytes` of JSON is done. The results may still hold it.
+    pub(crate) fn finish_item(&self, bytes: usize, max_bytes: usize) {
+        self.scopes.borrow_mut().finish_item(bytes, max_bytes);
+    }
+
     /// The memo for another document, whose base IRI, loaded documents and
     /// limits may differ. It keeps its entry only when the result depends on
     /// none of them but the term limit, which is compared on use.
@@ -121,6 +151,7 @@ impl ContextMemo {
             });
         Self {
             entry: RefCell::new(entry),
+            ..Self::default()
         }
     }
 }

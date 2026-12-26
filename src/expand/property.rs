@@ -133,7 +133,7 @@ impl Expander<'_> {
                     override_protected: true,
                     ..ProcessFlags::DEFAULT
                 };
-                let scoped = self.contexts.process(
+                let scoped = self.contexts.process_scoped(
                     entries.active,
                     context,
                     definition.base_url.as_ref(),

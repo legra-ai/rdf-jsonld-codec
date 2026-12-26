@@ -50,6 +50,13 @@ impl Terms {
         }
     }
 
+    /// Where the tree is, or 0 if it is empty.
+    pub(super) fn address(&self) -> usize {
+        self.root
+            .as_ref()
+            .map_or(0, |root| Arc::as_ptr(root).addr())
+    }
+
     pub(crate) fn get(&self, name: &str) -> Option<&TermDefinition> {
         let term = self.root.as_ref()?.get(Sought::new(name))?;
         Some(&term.definition)

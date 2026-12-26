@@ -112,6 +112,10 @@ impl ReadLimits {
     /// What it adds counts: about 256 bytes for each term it defines, and all
     /// text, such as an IRI that a relative `@vocab` makes longer at each
     /// level.
+    ///
+    /// What is left is for the results of the contexts of terms, which the
+    /// reader remembers for the next use. They give way to contexts in use, so
+    /// they never make a document exceed this limit.
     #[must_use]
     pub fn with_max_context_bytes(mut self, value: NonZeroUsize) -> Self {
         self.max_context_bytes = Allowance::Fixed(value.get());

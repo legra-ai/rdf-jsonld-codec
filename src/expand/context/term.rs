@@ -7,7 +7,7 @@ use iri_rfc3987::Iri;
 use crate::json::{JsonValue, Key};
 
 /// Base direction of a string value.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum Direction {
     Ltr,
     Rtl,
