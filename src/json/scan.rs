@@ -21,25 +21,101 @@ pub(super) enum StringToken {
     Decoded(String),
 }
 
-/// Scan a string token whose opening quote is `window[0]`.
-pub(super) fn string(window: &[u8], complete: bool) -> Scan<StringToken> {
-    // Fast path: a string without escapes is left in place for the caller.
-    let body = &window[1..];
-    match body
-        .iter()
-        .position(|&byte| matches!(byte, b'"' | b'\\' | 0..=0x1f))
-    {
-        Some(end) if body[end] == b'"' => {
-            return Scan::Done(StringToken::Plain { length: end }, end + 2);
+/// What a scanner found in a token that the window ended in. The scan of the
+/// same token in a longer window goes on from there, so that each byte is
+/// looked at a fixed number of times, however the input is cut.
+#[derive(Default)]
+pub(super) struct Partial {
+    /// How much of the token needs no other look.
+    pub(super) seen: usize,
+    /// The text up to there, once a string has an escape.
+    // bounded: by the token.
+    decoded: Option<Vec<u8>>,
+    /// Bytes looked at in all tokens.
+    #[cfg(test)]
+    pub(super) looked: usize,
+}
+
+impl Partial {
+    /// The end of the run of bytes from `start` that `belongs` accepts, or
+    /// `None` if it does not end in `window`.
+    fn end_of_run(
+        &mut self,
+        window: &[u8],
+        start: usize,
+        belongs: impl Fn(u8) -> bool,
+    ) -> Option<usize> {
+        let end = window[start..].iter().position(|&byte| !belongs(byte));
+        let end = end.map(|length| start + length);
+        #[cfg(test)]
+        {
+            self.looked += end.map_or(window.len(), |end| end + 1) - start;
         }
-        None if !complete => return Scan::Incomplete,
-        _ => {}
+        end
     }
-    let mut decoded = Vec::new();
-    let mut index = 1;
-    loop {
+
+    fn escape(
+        &mut self,
+        window: &[u8],
+        index: usize,
+        complete: bool,
+        decoded: &mut Vec<u8>,
+    ) -> Result<usize, Scan<StringToken>> {
+        let next = escape(window, index, complete, decoded);
+        #[cfg(test)]
+        {
+            self.looked += next.as_ref().map_or(window.len(), |next| *next) - index;
+        }
+        next
+    }
+
+    /// Go on at `seen` when there is more of the token.
+    fn pause<T>(&mut self, seen: usize) -> Scan<T> {
+        self.seen = seen;
+        Scan::Incomplete
+    }
+}
+
+/// Whether a string has `byte` as it is.
+const fn is_plain(byte: u8) -> bool {
+    !matches!(byte, b'"' | b'\\' | 0..=0x1f)
+}
+
+/// Scan a string token whose opening quote is `window[0]`.
+pub(super) fn string(window: &[u8], complete: bool, partial: &mut Partial) -> Scan<StringToken> {
+    let start = match partial.seen {
+        0 => 1,
+        seen => match partial.decoded.take() {
+            Some(decoded) => return escaped(window, complete, partial, decoded, seen),
+            None => seen,
+        },
+    };
+    // Fast path: a string without escapes is left in place for the caller.
+    let end = partial.end_of_run(window, start, is_plain);
+    match end {
+        Some(end) if window[end] == b'"' => {
+            Scan::Done(StringToken::Plain { length: end - 1 }, end + 1)
+        }
+        None if !complete => partial.pause(window.len()),
+        _ => {
+            let end = end.unwrap_or(window.len());
+            escaped(window, complete, partial, window[1..end].to_vec(), end)
+        }
+    }
+}
+
+/// Scan the rest of a string from `index` on, of which `decoded` is the text
+/// before.
+fn escaped(
+    window: &[u8],
+    complete: bool,
+    partial: &mut Partial,
+    mut decoded: Vec<u8>,
+    mut index: usize,
+) -> Scan<StringToken> {
+    let scan = loop {
         let Some(&byte) = window.get(index) else {
-            return incomplete(complete, index);
+            break incomplete(complete, index);
         };
         match byte {
             b'"' => {
@@ -48,20 +124,33 @@ pub(super) fn string(window: &[u8], complete: bool) -> Scan<StringToken> {
                     Err(_) => Scan::Invalid(JsonSyntaxReason::InvalidUtf8, index),
                 };
             }
-            b'\\' => match escape(window, index, complete, &mut decoded) {
+            b'\\' => match partial.escape(window, index, complete, &mut decoded) {
                 Ok(next) => index = next,
-                Err(scan) => return scan,
+                Err(scan) => break scan,
             },
             0..=0x1f => return Scan::Invalid(JsonSyntaxReason::ControlCharacter, index),
             _ => {
-                let run = window[index..]
-                    .iter()
-                    .position(|&byte| matches!(byte, b'"' | b'\\' | 0..=0x1f))
-                    .unwrap_or(window.len() - index);
-                decoded.extend_from_slice(&window[index..index + run]);
-                index += run;
+                let end = partial.end_of_run(window, index, is_plain);
+                let run = &window[index..end.unwrap_or(window.len())];
+                reserve(&mut decoded, run.len());
+                decoded.extend_from_slice(run);
+                index += run.len();
             }
         }
+    };
+    if matches!(scan, Scan::Incomplete) {
+        partial.decoded = Some(decoded);
+        return partial.pause(index);
+    }
+    scan
+}
+
+/// Make room for `more` bytes. A long text grows by a quarter and not to
+/// twice its size.
+fn reserve(decoded: &mut Vec<u8>, more: usize) {
+    const LONG: usize = 4096;
+    if decoded.len() >= LONG && decoded.capacity() - decoded.len() < more {
+        decoded.reserve_exact(more.max(decoded.len() / 4));
     }
 }
 
@@ -83,6 +172,7 @@ fn escape(
     let Some(&kind) = window.get(index + 1) else {
         return Err(incomplete(complete, index));
     };
+    reserve(decoded, 4);
     let simple = match kind {
         b'"' => b'"',
         b'\\' => b'\\',
@@ -146,14 +236,14 @@ fn hex4(window: &[u8], start: usize, complete: bool) -> Result<u32, Scan<StringT
 }
 
 /// Scan a number token at the start of `window`.
-pub(super) fn number(window: &[u8], complete: bool) -> Scan<f64> {
-    let end = window
-        .iter()
-        .position(|&byte| !matches!(byte, b'0'..=b'9' | b'-' | b'+' | b'.' | b'e' | b'E'))
-        .unwrap_or(window.len());
-    if end == window.len() && !complete {
-        return Scan::Incomplete;
+pub(super) fn number(window: &[u8], complete: bool, partial: &mut Partial) -> Scan<f64> {
+    let end = partial.end_of_run(window, partial.seen, |byte| {
+        matches!(byte, b'0'..=b'9' | b'-' | b'+' | b'.' | b'e' | b'E')
+    });
+    if end.is_none() && !complete {
+        return partial.pause(window.len());
     }
+    let end = end.unwrap_or(window.len());
     let text = &window[..end];
     if !valid_number(text) {
         return Scan::Invalid(JsonSyntaxReason::InvalidNumber, 0);
@@ -203,7 +293,7 @@ fn valid_number(text: &[u8]) -> bool {
 }
 
 /// Scan one of the literal names `true`, `false` or `null`.
-pub(super) fn literal(window: &[u8], complete: bool) -> Scan<Literal> {
+pub(super) fn literal(window: &[u8], complete: bool, _: &mut Partial) -> Scan<Literal> {
     for (name, literal) in [
         (&b"true"[..], Literal::True),
         (b"false", Literal::False),

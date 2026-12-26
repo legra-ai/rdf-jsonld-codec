@@ -15,6 +15,7 @@ mod scan;
 mod serialize;
 mod tree;
 mod value;
+mod window;
 
 pub(crate) use array::JsonArray;
 pub use error::{JsonSyntaxError, JsonSyntaxReason};
@@ -29,5 +30,7 @@ pub(crate) use serialize::write_string;
 pub(crate) use tree::{KeyOrder, TreeBuilder, TreeError, TreeLimits, TreeScratch};
 pub(crate) use value::JsonValue;
 
+#[cfg(test)]
+mod cut_input;
 #[cfg(test)]
 mod tests;
