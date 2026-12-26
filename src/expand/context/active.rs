@@ -22,7 +22,7 @@ pub(crate) struct ActiveContext {
     pub(crate) vocab: Option<Arc<str>>,
     pub(crate) language: Option<Arc<str>>,
     pub(crate) direction: Option<Direction>,
-    // bounded: by `ReadLimits::max_context_terms`.
+    // bounded: by `ReadLimits::max_context_bytes` and `max_context_terms`.
     pub(crate) terms: Terms,
     /// About the memory of this context and of those it was made from.
     // bounded: by `ReadLimits::max_context_bytes`.

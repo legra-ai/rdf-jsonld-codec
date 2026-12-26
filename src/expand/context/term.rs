@@ -102,7 +102,7 @@ pub(crate) struct TermDefinition {
 impl TermDefinition {
     /// Without text: the definition and the heads of the allocations for it
     /// and for the texts of its name and IRI.
-    const SIZE: usize = size_of::<Self>() + 3 * size_of::<[usize; 2]>();
+    pub(super) const SIZE: usize = size_of::<Self>() + 3 * size_of::<[usize; 2]>();
 
     /// About the memory that the definition of `term` takes, apart from its
     /// place in the tree.

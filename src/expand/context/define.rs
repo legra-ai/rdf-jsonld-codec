@@ -77,6 +77,8 @@ impl ContextProcessor<'_> {
         if term.is_empty() {
             return Err(Halt::code(Code::InvalidTermDefinition, "empty term"));
         }
+        self.steps.take(1)?;
+        self.steps.take_text(term.len())?;
         scope.defined.insert(term.to_owned(), false);
         let local = scope.local;
         let value = local.get(term).unwrap_or(&JsonValue::Null);
@@ -115,6 +117,8 @@ impl ContextProcessor<'_> {
             scope.defined.insert(term.to_owned(), true);
             return Ok(());
         };
+        let size = definition.bytes(term);
+        self.steps.take_text(size - TermDefinition::SIZE)?;
         // A definition that says the same as before is shared, but the nodes
         // that point to it are copied.
         let mut bytes = Terms::ENTRY;
@@ -132,7 +136,7 @@ impl ContextProcessor<'_> {
             Some(previous) if *previous.definition == definition => previous,
             previous => {
                 scope.has_changes = true;
-                bytes += definition.bytes(term);
+                bytes += size;
                 Term {
                     name: previous.map_or_else(|| TermName::new(term), |previous| previous.name),
                     definition: Arc::new(definition),
@@ -210,6 +214,7 @@ impl ContextProcessor<'_> {
                 propagate: true,
                 validate_scoped: false,
             };
+            self.steps.take(scope.remote.len())?;
             let mut remote = scope.remote.clone();
             match self.process_with(active, context, scope.base_url, &mut remote, flags) {
                 Ok(_) => {}

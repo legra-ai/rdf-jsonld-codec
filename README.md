@@ -12,8 +12,8 @@ processing mode, a byte cap and a maximum number of output quads.
 A bounded incremental tokenizer feeds the reader. `ReadLimits` bounds
 nesting depth, the size of one JSON token, the size of one retained item,
 the text that expansion adds to it, the term definitions of an active context,
-the memory of all active contexts in use and the chain of remote contexts.
-Nesting depth is 256 by default; `with_max_depth` takes up to 10,000. Reading
+the memory of all active contexts in use, the work of processing contexts and
+the chain of remote contexts. Nesting depth is 256 by default; `with_max_depth` takes up to 10,000. Reading
 takes no more than 2 MiB of a thread's stack at any depth; see
 [what deep nesting costs](#deep-nesting).
 Blank nodes take no memory. JSON-LD cannot always expand a
@@ -403,7 +403,7 @@ document and come on top:
 | A JSON token longer than the window, which grows to hold it | `with_max_value_bytes`, 1 MiB by default |
 | The item being read | `with_max_item_bytes`, 16 MiB by default: its text and 16 bytes for each token |
 | Its expansion, and the statements walked from it | the item, and `with_max_expanded_bytes` for the text that expansion adds, which [grows](#limits-that-grow) by default |
-| Active contexts in use, with those they nest in, and the remembered results of the contexts of terms; besides them one other context | `with_max_context_bytes`, which [grows](#limits-that-grow) by default, and `with_max_context_terms`, 4096 terms by default for each |
+| Active contexts in use, with those they nest in, and the remembered results of contexts of terms and of other documents; besides them one other context | `with_max_context_bytes`, which [grows](#limits-that-grow) by default |
 | Remote contexts loaded for the document | the `ContextLimits` of the resolver, which also has a cache of its own |
 | Member names, vocabulary expansions and predicate IRIs seen | 1024 entries, and 1 MiB of names, in each of three tables, fixed |
 | Stack for nodes, lists and contexts that nest deeper than the thread's stack | `with_max_depth`; see below |
@@ -422,14 +422,45 @@ byte read so far. Bytes of contexts from a `ContextResolver` or
 not raise the limits without end. With all defaults, neither limit exceeds
 528 MiB. A limit that a program sets is exactly what it says.
 
-`with_max_context_terms` stays a number, because it limits time. A term can have
-a context of its own, which applies wherever a node uses the term. The reader
-remembers the result, so using it again takes next to no time. But the result
-depends on the context around the node, and each node can have another one: then
-each use processes the term's context anew. The document pays for such a use with
-some 30 bytes, whatever the number of terms. With 4,000 terms, 2,000 such uses
-take seconds, in a document of 0.1 MB. A program that reads large contexts from
-sources that it trusts can raise the limit.
+`with_max_context_terms` has no default: the memory limit bounds the number of
+terms, and the next one the time that they take.
+
+### Time for contexts
+
+A term can have a context of its own, which applies wherever a node uses the
+term. A node can also name a large context by its address. The reader remembers
+the results, so applying such a context again where it applied before takes next
+to no time. But the result depends on the context around it, and each node can
+have another one. Then a document can ask for the work of a large context with
+some 30 bytes.
+
+`with_max_context_steps` limits that work for the whole document. Defining a term
+is a step, and so is every 256 bytes of its text, each time that a context is
+processed. A step takes up to a microsecond. The default is 1,048,576 steps, and
+2 for each byte of the document and of the contexts loaded for it. So the worst
+document takes about a second, and one more for each MB.
+
+In a stream, each item has the steps for its own bytes, and what is left of the
+first million. Items that take fewer steps fill that million up again, but not
+beyond it. A stream can so have any length, and one item in it cannot spend what
+others saved for hours. A limit that a program sets is a number of steps for the
+whole document, however long it is.
+
+What 5,000 nodes take of the default, with a context of 3,000 terms like that of
+schema.org or one of 40 types that have contexts themselves:
+
+| Each node has | Steps for each byte | Part of the limit |
+| --- | ---: | ---: |
+| a context of 1 or 10 terms of its own | 0.04 to 0.05 | 1 to 2 % |
+| the address of the large context, also in the nodes inside it | 0.01 | 1 % |
+| that address and a term of its own | 0.02 | 1 % |
+| a type with a context, flat or 5 deep | 0.01 | 1 % |
+| the same, and before that a term of its own | 0.40 to 0.46 | 12 to 20 % |
+| a term of its own, and after that the large context | 17.7 | refused |
+
+The last one processes 3,000 terms for each node of 150 bytes. Name the large
+context first, as documents do, or set a higher limit for a source that you
+trust.
 
 ### Long names
 
@@ -507,19 +538,17 @@ adds 1,000 bytes to the one around it need the square of that, and are refused:
 | 1,000 | 1.04 MB | 49 MiB |
 | 4,000 | 4.14 MB | 148 MiB |
 
-One context of 200,000 terms, 2.5 MB, takes 79 MiB and is read, if
-`with_max_context_terms` allows it.
+One context of 200,000 terms, 2.5 MB, takes 79 MiB and is read.
 
 This limit is about contexts. What is read with them has
 [a limit of its own](#long-names).
 
-Time grows with the size of a document, not with its depth, with two
-exceptions. One is a term with a large context that is used
-[in one context after another](#limits-that-grow). The other is depth: JSON-LD
-validates all contexts inside a term's context when the term is used. So a
-document that nests contexts and also uses every one of them takes time with the
-square of the depth: 50 ms for 1,000 levels, 10 s for 10,000. Keep the default
-depth for input that you do not trust.
+Time grows with the size of a document, not with its depth, with one
+exception. JSON-LD validates all contexts inside a term's context when the term
+is used. So a document that nests contexts and also uses every one of them takes
+time with the square of the depth: 50 ms for 1,000 levels. That counts as
+[steps](#time-for-contexts), of which a small document has too few for the
+greatest depth.
 
 ## Performance
 

@@ -19,9 +19,7 @@ fn size(value: usize) -> NonZeroUsize {
 
 fn options() -> ReadOptions {
     let mut options = ReadOptions::new(Iri::parse_owned("urn:scope".to_owned()).unwrap());
-    options.limits = ReadLimits::default()
-        .with_max_depth(NonZeroUsize::MAX)
-        .with_max_context_terms(NonZeroUsize::MAX);
+    options.limits = ReadLimits::default().with_max_depth(NonZeroUsize::MAX);
     options
 }
 

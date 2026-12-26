@@ -11,7 +11,8 @@ use super::input::EventSource;
 use super::unit::{Outcome, Unit};
 use super::{DecodeError, InputForm, ResourceLimit};
 use crate::expand::context::{
-    ActiveContext, ContextMemo, ContextProcessor, NameMemo, RemoteDocumentBody, RemoteStore,
+    ActiveContext, ContextMemo, ContextProcessor, ContextSteps, NameMemo, RemoteDocumentBody,
+    RemoteStore,
 };
 use crate::expand::{AddedText, Expander, Halt};
 use crate::indexes::{IgnoredIndexes, IndexTally};
@@ -52,9 +53,12 @@ pub(super) struct Document {
     store: RemoteStore,
     /// The JSON of the contexts that came from elsewhere.
     loaded_bytes: usize,
-    /// Where the last item ended.
+    /// The bytes until the end of the last item.
     finished: usize,
+    /// Those and the loaded ones that already gave steps.
+    counted: usize,
     memo: ContextMemo,
+    steps: ContextSteps,
     names: NameMemo,
     builder: TreeBuilder,
     /// Units of a top-level object that began to stream, before the next
@@ -92,7 +96,9 @@ impl Document {
             store: RemoteStore::default(),
             loaded_bytes: 0,
             finished: 0,
+            counted: 0,
             memo,
+            steps: ContextSteps::new(limits.max_context_steps),
             names,
             builder: TreeBuilder::with_scratch(
                 TreeLimits {
@@ -153,7 +159,10 @@ impl Document {
         read: usize,
         losses: &LossTally<'_>,
     ) -> Result<Outcome, Halt> {
-        let growth = self.limits.growth(read.saturating_add(self.loaded_bytes));
+        let bytes = read.saturating_add(self.loaded_bytes);
+        self.steps.begin(bytes - self.counted);
+        self.counted = bytes;
+        let growth = self.limits.growth(bytes);
         let indexes = self.indexes.map(IndexTally::new);
         let max_context_bytes = self.limits.max_context_bytes.after(growth);
         let added = AddedText::new(self.limits.max_expanded_bytes.after(growth));
@@ -161,6 +170,7 @@ impl Document {
             contexts: ContextProcessor {
                 store: &self.store,
                 memo: &self.memo,
+                steps: &self.steps,
                 limits: &self.limits,
                 max_bytes: max_context_bytes,
                 losses,
@@ -181,6 +191,7 @@ impl Document {
         self.memo
             .finish_item(read.saturating_sub(self.finished), max_context_bytes);
         self.finished = read;
+        self.steps.finish();
         Ok(outcome)
     }
 

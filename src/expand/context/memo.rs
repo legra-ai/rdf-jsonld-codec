@@ -1,6 +1,6 @@
 //! What earlier context processing resulted in.
 
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::sync::Arc;
 
 use iri_rfc3987::Iri;
@@ -18,7 +18,7 @@ struct Entry {
     base_url: Option<Arc<Iri<String>>>,
     output: ActiveContext,
     /// The term limit the output was accepted under.
-    max_terms: usize,
+    max_terms: Option<usize>,
     /// Whether the context lost nothing, so that there is nothing to tell in
     /// another document.
     is_whole: bool,
@@ -80,8 +80,6 @@ pub(crate) struct ContextMemo {
     entry: RefCell<Option<Entry>>,
     // bounded: by what `ReadLimits::max_context_bytes` leaves.
     pub(super) scopes: RefCell<ScopeMemo>,
-    /// The definitions and other parts of contexts processed so far.
-    parts: Cell<usize>,
 }
 
 impl ContextMemo {
@@ -117,18 +115,6 @@ impl ContextMemo {
             is_whole,
             inherited: false,
         });
-    }
-
-    /// Count a definition, or another part of a context.
-    pub(super) fn count_part(&self) {
-        self.parts.set(self.parts.get().wrapping_add(1));
-    }
-
-    /// The parts that `process` counts, with its result.
-    pub(super) fn parts_of<T>(&self, process: impl FnOnce() -> T) -> (T, usize) {
-        let before = self.parts.get();
-        let result = process();
-        (result, self.parts.get().wrapping_sub(before))
     }
 
     /// Give up the results for terms, unless they fit within `max_bytes`
