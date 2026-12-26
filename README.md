@@ -12,8 +12,8 @@ processing mode, a byte cap and a maximum number of output quads.
 A bounded incremental tokenizer feeds the reader. `ReadLimits` bounds
 nesting depth, the size of one JSON token, the size of one retained item,
 the text that expansion adds to it, the term definitions of an active context,
-the memory of all active contexts in use, the work of processing contexts and the chain of remote contexts.
-Nesting depth is 256 by default; `with_max_depth` takes up to 10,000. Reading
+the memory of all active contexts in use, the work of processing contexts and
+the chain of remote contexts. Nesting depth is 256 by default; `with_max_depth` takes up to 10,000. Reading
 takes no more than 2 MiB of a thread's stack at any depth; see
 [what deep nesting costs](#deep-nesting).
 Blank nodes take no memory. JSON-LD cannot always expand a
