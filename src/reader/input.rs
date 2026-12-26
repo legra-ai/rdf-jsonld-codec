@@ -34,7 +34,10 @@ impl<R: AsyncRead + Unpin> EventSource<R> {
         buffers.limit_window(memory.max_window);
         // A larger window left by an earlier document is used in full.
         let window = memory.first_window.max(buffers.window_size());
-        let lexer = JsonLexer::with_buffers(limits, buffers).of_document();
+        let mut lexer = JsonLexer::with_buffers(limits, buffers).of_document();
+        if data_loss == DataLoss::Refuse {
+            lexer = lexer.placing_names();
+        }
         Self {
             input,
             window,
@@ -58,6 +61,7 @@ impl<R: AsyncRead + Unpin> EventSource<R> {
         match error {
             DecodeError::Io(_) | DecodeError::Interrupted | DecodeError::Stopped => None,
             DecodeError::Json(error) => Some(self.lexer.position_of(Some(error))),
+            DecodeError::DataLoss(lost) if lost.position().is_some() => lost.position(),
             _ => Some(self.lexer.position_of(None)),
         }
     }

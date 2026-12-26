@@ -4,6 +4,7 @@ mod draft;
 mod terms;
 mod triple;
 
+use std::borrow::Cow;
 use std::collections::VecDeque;
 
 use rdf_structural_model::DatatypeOrigin;
@@ -11,11 +12,11 @@ use rdf_structural_model::DatatypeOrigin;
 use self::draft::Draft;
 use super::identities::Identities;
 use super::literal::{Constants, LiteralPolicy, Word};
-use super::{Node, NodeOrdinal};
+use super::{BlankNodes, Node, NodeOrdinal};
 use crate::budget::Retained;
 use crate::jcs::JsonLiteralForm;
 use crate::json::{JsonObject, JsonValue, Key, ObjectIntoIter};
-use crate::loss::{DataLoss, LostData};
+use crate::loss::{DataLoss, LossKind, LostData};
 use crate::writer::RdfDirection;
 
 /// The graph of a statement: the default graph, the subject of the node
@@ -38,6 +39,8 @@ pub(super) struct NodeFrame {
     /// Whether the subject is a blank node without an identifier.
     unlabelled: bool,
     graph: GraphRef,
+    /// Whether a statement of the graph that this node names was found.
+    pub(super) has_statements: bool,
     properties: ObjectIntoIter,
     /// The first regular property, read while looking past the keywords.
     first: Option<(Key, JsonValue)>,
@@ -51,6 +54,8 @@ pub(super) struct NodeFrame {
 struct RareParts {
     included: Option<JsonValue>,
     members: Option<JsonValue>,
+    /// The name of the member that holds `members`.
+    named: Option<Key>,
     reverse: Option<ObjectIntoIter>,
 }
 
@@ -208,8 +213,12 @@ impl RdfWalker {
                     Some(part) => self.part(part, index, ids),
                     None => {
                         self.tasks.pop();
-                        if self.frames.pop().is_some_and(|frame| frame.unlabelled) {
-                            self.unlabelled -= 1;
+                        let frame = self.frames.pop().expect("the frame of the task");
+                        self.unlabelled -= usize::from(frame.unlabelled);
+                        if self.data_loss == DataLoss::Refuse
+                            && let Some(lost) = frame.empty_graph()
+                        {
+                            ids.lose(lost);
                         }
                     }
                 }
@@ -292,7 +301,11 @@ impl NodeFrame {
                 "@id" => id = Some(value),
                 "@type" => types = Some(value),
                 "@included" => rare.get_or_insert_default().included = Some(value),
-                "@graph" => rare.get_or_insert_default().members = Some(value),
+                "@graph" => {
+                    let rare = rare.get_or_insert_default();
+                    rare.members = Some(value);
+                    rare.named = Some(key);
+                }
                 "@reverse" => {
                     if let JsonValue::Object(reverse) = value {
                         rare.get_or_insert_default().reverse = Some(reverse.into_iter());
@@ -305,6 +318,7 @@ impl NodeFrame {
             unlabelled: id.is_none(),
             subject: RdfWalker::identify(id, ids),
             graph,
+            has_statements: false,
             properties,
             first,
             types,
@@ -335,6 +349,20 @@ impl NodeFrame {
             }
         }
         self.types.take().map(Part::Types)
+    }
+
+    /// The loss of the graph that this node names, if it has no statement.
+    fn empty_graph(&self) -> Option<LostData> {
+        let named = self.rare.as_ref()?.named.as_ref()?;
+        if self.has_statements {
+            return None;
+        }
+        let text = match self.subject.as_ref()? {
+            Node::Iri(name) => Cow::Borrowed(name.as_str()),
+            Node::Blank(name) => BlankNodes::document_label(name.label())
+                .map_or(Cow::Borrowed("@graph"), |label| format!("_:{label}").into()),
+        };
+        Some(LostData::new(LossKind::EmptyGraph, text).of_member(named))
     }
 
     pub(super) fn graph(&self) -> GraphRef {

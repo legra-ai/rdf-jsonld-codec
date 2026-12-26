@@ -183,6 +183,9 @@ impl RdfWalker {
         if matches!(graph, GraphRef::Invalid) {
             return;
         }
+        if let GraphRef::Frame(index) = graph {
+            self.frames[index].has_statements = true;
+        }
         self.ready.push_back(Draft {
             subject,
             predicate,

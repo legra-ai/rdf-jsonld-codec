@@ -13,7 +13,7 @@ impl Expander<'_> {
     pub(super) fn property_entry(
         &self,
         entries: &mut Entries<'_>,
-        key: &str,
+        key: &Key,
         property: Key,
         value: &JsonValue,
     ) -> Expanded<()> {
@@ -56,7 +56,7 @@ impl Expander<'_> {
                 expanded
                     .into_array()
                     .into_iter()
-                    .map(graph_object)
+                    .map(|item| graph_object(item, key))
                     .collect(),
             );
         }
@@ -168,19 +168,23 @@ impl Expander<'_> {
         active: &ActiveContext,
         container: Container,
         index_key: &str,
-        index: &str,
+        index: &Key,
         none: bool,
         item: JsonValue,
     ) -> Expanded<JsonValue> {
         let mut item = item;
         if container.has(Container::GRAPH) && !is_graph_object(&item) {
-            item = graph_object(item);
+            item = graph_object(item, index);
         }
         let JsonValue::Object(object) = &mut item else {
             return Ok(item);
         };
         if container.has(Container::INDEX) && index_key != "@index" && !none {
-            let reexpanded = self.value(active, Some(index_key), &JsonValue::String(index.into()));
+            let reexpanded = self.value(
+                active,
+                Some(index_key),
+                &JsonValue::String(index.as_str().into()),
+            );
             let Some(property) = active.expand_iri(index_key, false, true) else {
                 return Ok(item);
             };
@@ -196,7 +200,7 @@ impl Expander<'_> {
             }
             object.insert(property.into(), JsonValue::Array(values));
         } else if container.has(Container::INDEX) && !object.contains_key("@index") && !none {
-            object.insert("@index".into(), JsonValue::String(index.into()));
+            object.insert("@index".into(), JsonValue::String(index.as_str().into()));
         } else if container.has(Container::ID) && !object.contains_key("@id") && !none {
             let id = active.expand_iri(index, true, false);
             object.insert("@id".into(), id.map_or(JsonValue::Null, JsonValue::String));
@@ -284,9 +288,10 @@ fn is_graph_object(value: &JsonValue) -> bool {
     })
 }
 
-fn graph_object(value: JsonValue) -> JsonValue {
+/// The graph that the member `name` implies around `value`.
+fn graph_object(value: JsonValue, name: &Key) -> JsonValue {
     JsonValue::Object(JsonObject::from([(
-        Key::from("@graph"),
+        Key::from("@graph").in_place_of(name),
         JsonValue::Array(value.into_array()),
     )]))
 }

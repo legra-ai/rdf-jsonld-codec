@@ -7,7 +7,7 @@ use rdf_jsonld_codec::{
     DataLoss, DecodeError, InputForm, JsonLdReader, JsonLdWriter, LossKind, LostData, RdfDirection,
     ReadLimits, ReadOptions, WriteOptions,
 };
-use rdf_structural_model::{BaseDirection, LiteralFacets, Quad, Term};
+use rdf_structural_model::{BaseDirection, DocumentPosition, LiteralFacets, Quad, Term};
 
 fn iri(text: &str) -> Iri<String> {
     Iri::parse_owned(text.to_owned()).unwrap()
@@ -39,6 +39,18 @@ async fn lost(json: &str, options: ReadOptions) -> LostData {
     match read(json, options).await {
         Err(DecodeError::DataLoss(lost)) => lost,
         other => panic!("{json}: {other:?}"),
+    }
+}
+
+/// The loss, and where the reader says that it stopped.
+async fn lost_at(json: &str, options: ReadOptions) -> (LostData, DocumentPosition) {
+    let mut reader = JsonLdReader::new(json.as_bytes(), options).unwrap();
+    loop {
+        match reader.next_quad().await {
+            Ok(Some(_)) => {}
+            Err(DecodeError::DataLoss(lost)) => return (lost, reader.error_position().unwrap()),
+            other => panic!("{json}: {other:?}"),
+        }
     }
 }
 
@@ -147,6 +159,16 @@ async fn a_loss_is_refused_only_on_request() {
             LossKind::RepeatedMember,
             "ex:p",
         ),
+        (
+            r#"{"@id":"ex:s","unmapped":"note","ex:p":"o"}"#,
+            LossKind::UnmappedMember,
+            "unmapped",
+        ),
+        (
+            r#"{"@id":"ex:g","@graph":[]}"#,
+            LossKind::EmptyGraph,
+            "ex:g",
+        ),
     ] {
         read(json, options(DataLoss::Allow)).await.expect(json);
         let lost = lost(json, options(DataLoss::Refuse)).await;
@@ -158,7 +180,7 @@ async fn a_loss_is_refused_only_on_request() {
 async fn a_document_without_loss_reads_the_same() {
     for json in [
         r#"{"@context":{"@base":"http://e/","@vocab":"words#","skip":null},"@id":"s","p":"o","skip":1}"#,
-        r#"{"@id":"ex:s","unmapped":"note","ex:p":[1,9007199254740992,1.5,true,null]}"#,
+        r#"{"@id":"ex:s","ex:p":[1,9007199254740992,1.5,true,null]}"#,
         r#"{"@id":"ex:s","ex:p":{"@list":[{"@list":[]},"a"]},"@reverse":{"ex:q":{"ex:r":"x"}}}"#,
         r#"[{"@id":"ex:only"},{"@id":"ex:g","@graph":[{"@id":"ex:s","ex:p":"o"}]}]"#,
         r#"{"@id":"ex:s","ex:p":{"@type":"@json","@value":{"@triple":1}}}"#,
@@ -166,6 +188,114 @@ async fn a_document_without_loss_reads_the_same() {
         let allowed = read(json, options(DataLoss::Allow)).await.unwrap();
         let refused = read(json, options(DataLoss::Refuse)).await.unwrap();
         assert_eq!(allowed, refused, "{json}");
+    }
+}
+
+/// The place of a loss that names a member is where the name starts.
+#[tokio::test]
+async fn an_unmapped_member_is_refused_where_it_is() {
+    for (json, name) in [
+        ("{\n \"@id\": \"ex:s\",\n \"nmae\": \"o\"\n}", "nmae"),
+        // The first of two objects maps the same name.
+        (
+            "[{\"@context\":{\"nm\":\"ex:n\"},\"@id\":\"ex:s\",\"nm\":\"o\"},\n{\"@id\":\"ex:t\",\"ex:p\":{\"nm\" :1}}]",
+            "nm\" :1",
+        ),
+        (
+            "{\"@graph\":[\n{\"@id\":\"ex:s\",\"ex:p\":[{\"\\u0061b\":null}]}]}",
+            "\\u0061b",
+        ),
+        (
+            "{\"@context\":{\"@vocab\":\"ex:\"},\"@id\":\"ex:s\",\"p\":{\"@context\":{\"@vocab\":null},\"q\":1}}",
+            "q",
+        ),
+        (
+            "{\"@context\":{\"data\":\"@nest\"},\"@id\":\"ex:s\",\"data\":{\"in\":1}}",
+            "in",
+        ),
+        ("\u{feff}{\"@id\":\"ex:s\",\"mark\":1}", "mark"),
+        (
+            "{\"@id\":\"ex:s\",\"@reverse\":{\"back\":{\"@id\":\"ex:o\"}}}",
+            "back",
+        ),
+    ] {
+        for form in [InputForm::General, InputForm::Streaming] {
+            let settings = ReadOptions {
+                form,
+                ..options(DataLoss::Refuse)
+            };
+            let start = json.find(&format!("\"{name}")).unwrap();
+            let line = 1 + json[..start].matches('\n').count();
+            let (lost, position) = lost_at(json, settings).await;
+            assert_eq!(lost.kind(), LossKind::UnmappedMember, "{json}");
+            assert_eq!(lost.position(), Some(position), "{json}");
+            assert_eq!(
+                (position.byte_offset(), position.line().get()),
+                (start as u64, line as u64),
+                "{json}"
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_named_graph_without_statements_is_refused_where_it_is() {
+    for (json, name, text) in [
+        (
+            r#"[{"@id":"ex:s","ex:p":"o"},{"@id":"ex:g","@graph":[]}]"#,
+            "@graph",
+            "ex:g",
+        ),
+        (
+            r#"{"@id":"ex:g","ex:p":"o","@graph":[{"@id":"ex:s"}]}"#,
+            "@graph",
+            "ex:g",
+        ),
+        (
+            r#"{"@id":"ex:g","@graph":[{"@id":"ex:s","ex:p":[]}]}"#,
+            "@graph",
+            "ex:g",
+        ),
+        (
+            r#"{"@id":"ex:g","@graph":[{"@id":"_:h","@graph":{}}]}"#,
+            "@graph\":{",
+            "_:h",
+        ),
+        (r#"[{"@graph":null}]"#, "@graph", "@graph"),
+        (
+            r#"{"@context":{"all":"@graph"},"@id":"ex:g","all":[]}"#,
+            "all\":[",
+            "ex:g",
+        ),
+        (
+            r#"{"@context":{"in":{"@id":"ex:in","@container":"@graph"}},"@id":"ex:s","in":{}}"#,
+            "in\":{}",
+            "@graph",
+        ),
+    ] {
+        let name = name.replace("\\", "");
+        let start = json.rfind(&format!("\"{name}")).unwrap();
+        let (lost, position) = lost_at(json, options(DataLoss::Refuse)).await;
+        assert_eq!((lost.kind(), lost.text()), (LossKind::EmptyGraph, text));
+        assert_eq!(position.byte_offset(), start as u64, "{json}");
+        assert_eq!(lost.position(), Some(position), "{json}");
+    }
+}
+
+/// Places stay right when the window moves over a document that is larger.
+#[tokio::test]
+async fn places_do_not_depend_on_the_window() {
+    let node = "{\"@id\":\"ex:s\",\n\"ex:p\":\"o\"},\n";
+    let json = format!("[{}{{\"lost\":1}}]", node.repeat(400));
+    for form in [InputForm::General, InputForm::Streaming] {
+        let mut settings = options(DataLoss::Refuse);
+        settings.form = form;
+        let (lost, position) = lost_at(&json, settings).await;
+        assert_eq!(lost.text(), "lost");
+        assert_eq!(
+            (position.byte_offset(), position.line().get()),
+            (json.find("\"lost").unwrap() as u64, 801)
+        );
     }
 }
 

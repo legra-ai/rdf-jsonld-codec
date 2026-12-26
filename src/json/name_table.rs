@@ -108,7 +108,7 @@ impl<V> NameTable<V> {
     pub(crate) fn insert(&mut self, name: Key, value: V, text: usize) {
         let hash = Self::hash(&name);
         if let Some(place) = self.find(hash, |known| *known == name) {
-            self.entries[place] = Some((name, value));
+            self.entries[place] = Some((name.unplaced(), value));
             self.text += text;
             return;
         }
@@ -125,7 +125,7 @@ impl<V> NameTable<V> {
         }
         if let Some(place) = place {
             self.hashes[place] = hash;
-            self.entries[place] = Some((name, value));
+            self.entries[place] = Some((name.unplaced(), value));
             self.len += 1;
             self.text += text;
         }
