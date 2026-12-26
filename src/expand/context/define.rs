@@ -318,8 +318,9 @@ impl ContextProcessor<'_> {
                     return Err(Halt::code(Code::InvalidKeywordAlias, term));
                 }
                 let compact = term
+                    .as_bytes()
                     .get(1..term.len().saturating_sub(1))
-                    .is_some_and(|inner| inner.contains(':'));
+                    .is_some_and(|inner| inner.contains(&b':'));
                 if (compact || term.contains('/')) && !active.is_1_0() {
                     scope.defined.insert(term.to_owned(), true);
                     if self.expand_defining(active, scope, term, true)?.as_deref()
