@@ -164,6 +164,9 @@ impl ActiveContext {
 
 /// Split at the first colon after the first character.
 pub(crate) fn split_compact(value: &str) -> Option<(&str, &str)> {
-    let index = value.get(1..)?.find(':')? + 1;
+    let index = match value.find(':')? {
+        0 => value[1..].find(':')? + 1,
+        index => index,
+    };
     Some((&value[..index], &value[index + 1..]))
 }

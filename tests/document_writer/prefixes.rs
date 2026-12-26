@@ -86,3 +86,16 @@ async fn an_iri_that_was_not_shown_is_refused() {
         }
     );
 }
+
+/// The first character of a prefix can take more than one byte.
+#[tokio::test]
+async fn a_prefix_in_another_script_reads_back() {
+    let mut document = Document::read(PAGE).await;
+    document.declare("é", "http://p.example/");
+    document.declare("本", "http://b.example/");
+    let written = document.write().await;
+    assert!(written.contains(r#""é:p": { "@id": "本:x" }"#), "{written}");
+    let again = Document::read(&written).await;
+    assert_eq!(again.fingerprint(), document.fingerprint());
+    assert_eq!(again.write().await, written);
+}
