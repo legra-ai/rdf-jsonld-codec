@@ -55,8 +55,7 @@ impl Expander<'_> {
             ));
         }
         members.push((Key::from("@value"), value.clone()));
-        let result = JsonObject::from_members(members);
-        JsonValue::Object(result)
+        JsonValue::object(members)
     }
 }
 

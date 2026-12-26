@@ -1,7 +1,12 @@
-use super::JsonObject;
+use std::fmt;
+
+use super::{JsonArray, JsonObject, Key};
 
 /// One JSON value tree, used for bounded JSON-LD items and contexts.
-#[derive(Debug, Clone, PartialEq)]
+///
+/// A document can nest values deeper than the stack is long. So comparing
+/// and writing a value work without recursion, and dropping and copying one
+/// recurse only while there is stack for it.
 pub(crate) enum JsonValue {
     Null,
     Boolean(bool),
@@ -9,11 +14,39 @@ pub(crate) enum JsonValue {
     /// See [`super::JsonEvent::Integer`].
     Integer(String),
     String(String),
-    Array(Vec<JsonValue>),
+    Array(JsonArray),
     Object(JsonObject),
 }
 
 impl JsonValue {
+    pub(crate) fn array(items: Vec<Self>) -> Self {
+        Self::Array(items.into())
+    }
+
+    /// An object from members in document order; the last of repeated names
+    /// wins.
+    pub(crate) fn object(members: Vec<(Key, Self)>) -> Self {
+        Self::Object(JsonObject::from_members(members))
+    }
+
+    /// This local context, made cheap to copy: contexts nest in one another
+    /// and are copied at each level.
+    pub(crate) fn into_shared_context(self) -> Self {
+        match self {
+            Self::Object(context) => Self::Object(context.into_shared()),
+            Self::Array(contexts) => Self::array(
+                contexts
+                    .into_iter()
+                    .map(|context| match context {
+                        Self::Object(context) => Self::Object(context.into_shared()),
+                        other => other,
+                    })
+                    .collect(),
+            ),
+            other => other,
+        }
+    }
+
     pub(crate) fn as_str(&self) -> Option<&str> {
         match self {
             Self::String(text) => Some(text),
@@ -28,6 +61,11 @@ impl JsonValue {
         }
     }
 
+    #[inline]
+    pub(super) fn is_container(&self) -> bool {
+        matches!(self, Self::Array(_) | Self::Object(_))
+    }
+
     pub(crate) fn is_scalar(&self) -> bool {
         matches!(
             self,
@@ -37,14 +75,10 @@ impl JsonValue {
 
     /// The first integer in this value that a double does not equal.
     pub(crate) fn inexact_integer(&self) -> Option<&str> {
-        match self {
-            Self::Integer(digits) => (!Self::is_exact(digits)).then_some(digits),
-            Self::Array(items) => items.iter().find_map(Self::inexact_integer),
-            Self::Object(members) => members
-                .iter()
-                .find_map(|(_, value)| value.inexact_integer()),
-            Self::Null | Self::Boolean(_) | Self::Number(_) | Self::String(_) => None,
-        }
+        self.descendants().find_map(|(_, value)| match value {
+            Self::Integer(digits) if !Self::is_exact(digits) => Some(digits.as_str()),
+            _ => None,
+        })
     }
 
     /// Whether a double equals the integer that `digits` spell.
@@ -57,7 +91,7 @@ impl JsonValue {
     /// The value itself when it is an array, otherwise a one-item array.
     pub(crate) fn into_array(self) -> Vec<JsonValue> {
         match self {
-            Self::Array(items) => items,
+            Self::Array(items) => items.into_vec(),
             other => vec![other],
         }
     }
@@ -73,5 +107,11 @@ impl JsonValue {
     /// Approximate retained size, used for item and context budgets.
     pub(crate) fn weight(event_payload: usize) -> usize {
         event_payload + 16
+    }
+}
+
+impl fmt::Debug for JsonValue {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(&self.canonical())
     }
 }

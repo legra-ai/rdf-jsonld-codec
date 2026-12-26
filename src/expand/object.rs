@@ -161,7 +161,7 @@ impl Expander<'_> {
             }
         } else if let Some(kind) = result.get_mut("@type") {
             if !matches!(kind, JsonValue::Array(_)) {
-                *kind = JsonValue::Array(vec![std::mem::replace(kind, JsonValue::Null)]);
+                *kind = JsonValue::array(vec![std::mem::replace(kind, JsonValue::Null)]);
             }
         } else if result.contains_key("@set") || result.contains_key("@list") {
             if result

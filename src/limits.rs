@@ -59,9 +59,10 @@ impl ReadLimits {
         Ok(self)
     }
 
-    /// The highest [`Self::with_max_depth`]: values nested this deep are
-    /// copied and dropped within a 2 MiB stack.
-    pub const MAX_DEPTH: usize = 512;
+    /// The highest [`Self::with_max_depth`]. Documents nested this deep are
+    /// read within a 2 MiB stack, which grows on the heap; the README says by
+    /// how much.
+    pub const MAX_DEPTH: usize = 10_000;
 
     /// Deepest nesting of JSON arrays and objects; the default is 256. A
     /// value above [`Self::MAX_DEPTH`] counts as that.

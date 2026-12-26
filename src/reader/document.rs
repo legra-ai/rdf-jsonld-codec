@@ -222,7 +222,9 @@ impl Document {
                 let event = Self::event(source).await?;
                 let context = self.tree(source, event, None).await?;
                 self.phase = Phase::Object { context_seen: true };
-                Ok(Some(Next::Unit(Unit::Context(context))))
+                Ok(Some(Next::Unit(Unit::Context(
+                    context.into_shared_context(),
+                ))))
             }
             "@graph" => match Self::event(source).await? {
                 JsonEvent::StartArray => {

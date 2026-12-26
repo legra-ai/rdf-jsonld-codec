@@ -68,7 +68,7 @@ impl Expander<'_> {
                 return Ok(());
             }
             "@type" => self.types(entries, key, value)?,
-            "@graph" => JsonValue::Array(
+            "@graph" => JsonValue::array(
                 self.expand(active, Some("@graph"), value, entries.base_url, false)?
                     .into_array(),
             ),
@@ -129,7 +129,7 @@ impl Expander<'_> {
                 {
                     return Err(Halt::code(Code::ListOfLists, key));
                 }
-                JsonValue::Array(items)
+                JsonValue::array(items)
             }
             "@set" => self.expand(active, entries.property, value, entries.base_url, false)?,
             "@reverse" => return self.reverse(entries, key, value),
@@ -184,7 +184,7 @@ impl Expander<'_> {
         };
         let mut expanded = match value {
             JsonValue::String(text) => expand(text).unwrap_or(JsonValue::Null),
-            items => JsonValue::Array(
+            items => JsonValue::array(
                 items
                     .items()
                     .iter()
@@ -196,12 +196,12 @@ impl Expander<'_> {
         if let Some(existing) = entries.result.remove("@type") {
             let mut merged = existing.into_array();
             merged.extend(expanded.into_array());
-            expanded = JsonValue::Array(merged);
+            expanded = JsonValue::array(merged);
         }
         Ok(expanded)
     }
 
-    fn included(&self, entries: &Entries<'_>, value: &JsonValue) -> Expanded<JsonValue> {
+    fn included(&self, entries: &mut Entries<'_>, value: &JsonValue) -> Expanded<JsonValue> {
         let mut items = self
             .expand(entries.active, None, value, entries.base_url, false)?
             .into_array();
@@ -215,12 +215,12 @@ impl Expander<'_> {
                 return Err(Halt::code(Code::InvalidIncludedValue, "@included"));
             }
         }
-        if let Some(existing) = entries.result.get("@included") {
-            let mut merged = existing.items().to_vec();
+        if let Some(existing) = entries.result.remove("@included") {
+            let mut merged = existing.into_array();
             merged.append(&mut items);
             items = merged;
         }
-        Ok(JsonValue::Array(items))
+        Ok(JsonValue::array(items))
     }
 
     fn reverse(&self, entries: &mut Entries<'_>, key: &str, value: &JsonValue) -> Expanded<()> {
@@ -272,13 +272,13 @@ impl Expander<'_> {
 pub(super) fn append(object: &mut JsonObject, property: Key, values: JsonValue) {
     let mut values = Some(values);
     let slot = object.slot(property, || {
-        JsonValue::Array(values.take().map_or_else(Vec::new, JsonValue::into_array))
+        JsonValue::array(values.take().map_or_else(Vec::new, JsonValue::into_array))
     });
     let Some(values) = values else {
         return;
     };
     if !matches!(slot, JsonValue::Array(_)) {
-        *slot = JsonValue::Array(vec![std::mem::replace(slot, JsonValue::Null)]);
+        *slot = JsonValue::array(vec![std::mem::replace(slot, JsonValue::Null)]);
     }
     if let JsonValue::Array(items) = slot {
         match values {
