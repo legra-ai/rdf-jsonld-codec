@@ -2,6 +2,10 @@
 
 use std::fmt;
 
+use rdf_structural_model::DocumentPosition;
+
+use crate::json::Key;
+
 /// What reading does with a part of the document that JSON-LD 1.1 tells a
 /// processor to leave out of the RDF dataset without a word.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -11,8 +15,9 @@ pub enum DataLoss {
     Allow,
     /// Stop with [`crate::DecodeError::DataLoss`].
     ///
-    /// Members that the context does not map to an IRI, or maps to `null`,
-    /// are not a loss: that is how a document marks what is not RDF.
+    /// A member that the context maps to `null` is not a loss: that is how a
+    /// document marks what is not RDF. A member that the context does not
+    /// mention is one.
     Refuse,
 }
 
@@ -41,6 +46,12 @@ pub enum LossKind {
     RoundedInteger,
     /// A member name that its object repeats; only the last would count.
     RepeatedMember,
+    /// A member name that the context does not map to an IRI, most often a
+    /// misspelt term. Mapping it to `null` tells that it is not RDF.
+    UnmappedMember,
+    /// A named graph without a statement of its own. RDF quads name a graph
+    /// only in its statements.
+    EmptyGraph,
 }
 
 impl LossKind {
@@ -56,6 +67,10 @@ impl LossKind {
             Self::FreeFloating => "not the value of a property",
             Self::RoundedInteger => "an integer that would be rounded; write it as a string",
             Self::RepeatedMember => "a member that its object repeats",
+            Self::UnmappedMember => {
+                "a member that the context does not map; map it to an IRI or to null"
+            }
+            Self::EmptyGraph => "a named graph without statements",
         }
     }
 }
@@ -65,6 +80,7 @@ impl LossKind {
 pub struct LostData {
     kind: LossKind,
     text: String,
+    position: Option<DocumentPosition>,
 }
 
 impl LostData {
@@ -74,7 +90,17 @@ impl LostData {
     pub(crate) fn new(kind: LossKind, text: impl Into<String>) -> Self {
         let mut text = text.into();
         text.truncate(text.floor_char_boundary(Self::MAX_TEXT));
-        Self { kind, text }
+        Self {
+            kind,
+            text,
+            position: None,
+        }
+    }
+
+    /// This loss, of the member `name` or its value.
+    pub(crate) fn of_member(mut self, name: &Key) -> Self {
+        self.position = name.place();
+        self
     }
 
     /// The loss of a reference that is not an absolute IRI.
@@ -90,6 +116,14 @@ impl LostData {
     #[must_use]
     pub const fn kind(&self) -> LossKind {
         self.kind
+    }
+
+    /// Where the name of the lost member starts. `None` for a loss that is
+    /// not found by a member name; [`crate::JsonLdReader::error_position`]
+    /// then tells how far the document was read.
+    #[must_use]
+    pub const fn position(&self) -> Option<DocumentPosition> {
+        self.position
     }
 
     /// The offending text of the document, or the keyword it belongs to. Long

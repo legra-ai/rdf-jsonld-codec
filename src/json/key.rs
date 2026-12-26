@@ -6,12 +6,17 @@ use std::hash::{Hash, Hasher};
 use std::ops::Deref;
 use std::sync::Arc;
 
+use rdf_structural_model::DocumentPosition;
+
 use crate::expand::iri::KEYWORDS;
 
 /// An object member name. Expansion writes keyword members such as `@id`
 /// and `@value` on every node and value object; those borrow a static name.
 /// Other names share one allocation, so a repeated key or expanded IRI is
 /// cloned by reference count.
+///
+/// A name can also tell where the document wrote it. That takes an
+/// allocation for each name, so it is for a reader that reports members.
 #[derive(Clone)]
 pub(crate) struct Key(Repr);
 
@@ -19,6 +24,14 @@ pub(crate) struct Key(Repr);
 enum Repr {
     Static(&'static str),
     Shared(Arc<str>),
+    Placed(Arc<Placed>),
+}
+
+/// A name and where it is in the document.
+struct Placed {
+    /// Not itself placed.
+    name: Key,
+    place: DocumentPosition,
 }
 
 impl Key {
@@ -38,10 +51,43 @@ impl Key {
             .map(|keyword| Self(Repr::Static(keyword)))
     }
 
+    /// This name, written at `place`.
+    pub(crate) fn placed(self, place: DocumentPosition) -> Self {
+        Self(Repr::Placed(Arc::new(Placed {
+            name: self.unplaced(),
+            place,
+        })))
+    }
+
+    /// This name in the place of `other`, if that has one.
+    pub(crate) fn in_place_of(self, other: &Self) -> Self {
+        match other.place() {
+            Some(place) => self.placed(place),
+            None => self,
+        }
+    }
+
+    /// The name alone.
+    pub(crate) fn unplaced(self) -> Self {
+        match self.0 {
+            Repr::Placed(placed) => placed.name.clone(),
+            _ => self,
+        }
+    }
+
+    /// Where the document wrote this name, if the reader keeps that.
+    pub(crate) fn place(&self) -> Option<DocumentPosition> {
+        match &self.0 {
+            Repr::Placed(placed) => Some(placed.place),
+            Repr::Static(_) | Repr::Shared(_) => None,
+        }
+    }
+
     pub(crate) fn as_str(&self) -> &str {
         match &self.0 {
             Repr::Static(name) => name,
             Repr::Shared(name) => name,
+            Repr::Placed(placed) => placed.name.as_str(),
         }
     }
 }
@@ -86,6 +132,12 @@ impl From<Arc<str>> for Key {
 
 impl From<Key> for String {
     fn from(key: Key) -> Self {
+        key.as_str().to_owned()
+    }
+}
+
+impl From<&Key> for String {
+    fn from(key: &Key) -> Self {
         key.as_str().to_owned()
     }
 }

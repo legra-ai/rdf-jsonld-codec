@@ -44,9 +44,11 @@ pub(crate) struct JsonLexer {
     window: Vec<u8>,
     end: usize,
     position: usize,
-    /// The document position of the window's first byte. Only text that
-    /// leaves the window is counted on the way.
+    /// The document position of the byte at `counted` in the window. Text
+    /// is counted once, when it leaves the window or a name is placed.
     front: DocumentPosition,
+    /// At most `position`.
+    counted: usize,
     complete: bool,
     /// `false` until the start of a document was seen, with its byte order
     /// mark if it has one.
@@ -58,6 +60,7 @@ pub(crate) struct JsonLexer {
     /// The first integer that its double does not equal.
     rounded: Option<LostData>,
     keeps_integers: bool,
+    places_names: bool,
 }
 
 impl JsonLexer {
@@ -73,6 +76,7 @@ impl JsonLexer {
             end: 0,
             position: 0,
             front: DocumentPosition::START,
+            counted: 0,
             complete: false,
             begun: true,
             stack: buffers.stack,
@@ -81,6 +85,7 @@ impl JsonLexer {
             names: buffers.names,
             rounded: None,
             keeps_integers: false,
+            places_names: false,
         }
     }
 
@@ -94,6 +99,12 @@ impl JsonLexer {
     /// Give integers that a double may not equal as [`JsonEvent::Integer`].
     pub(crate) fn keeping_integers(mut self) -> Self {
         self.keeps_integers = true;
+        self
+    }
+
+    /// Let every member name tell where it is in the document.
+    pub(crate) fn placing_names(mut self) -> Self {
+        self.places_names = true;
         self
     }
 
@@ -136,7 +147,8 @@ impl JsonLexer {
     /// while one token fills it.
     pub(crate) fn room(&mut self, size: usize) -> &mut [u8] {
         if self.position > 0 {
-            self.front = self.front.after(&self.window[..self.position]);
+            self.count_to(self.position);
+            self.counted = 0;
             self.window.copy_within(self.position..self.end, 0);
             self.end -= self.position;
             self.position = 0;
@@ -164,12 +176,27 @@ impl JsonLexer {
         let read = match error {
             Some(JsonSyntaxError::Invalid { offset, .. }) => {
                 usize::try_from(offset.saturating_sub(self.front.byte_offset()))
-                    .map_or(self.end, |read| read.min(self.end))
+                    .map_or(self.end, |read| {
+                        self.counted.saturating_add(read).min(self.end)
+                    })
             }
             Some(JsonSyntaxError::UnexpectedEof) => self.end,
             _ => self.position,
         };
-        self.front.after(&self.window[..read])
+        self.front.after(&self.window[self.counted..read])
+    }
+
+    /// The document position of the byte at `index`, which is not before
+    /// the last one asked for.
+    fn count_to(&mut self, index: usize) -> DocumentPosition {
+        self.front = self.front.after(&self.window[self.counted..index]);
+        self.counted = index;
+        self.front
+    }
+
+    /// The byte offset in the document of the byte at `index`.
+    fn offset(&self, index: usize) -> u64 {
+        self.front.byte_offset() + (index - self.counted) as u64
     }
 
     fn input(&self) -> &[u8] {
@@ -263,7 +290,7 @@ impl JsonLexer {
 
     fn invalid_at(&self, reason: JsonSyntaxReason, relative: usize) -> JsonSyntaxError {
         JsonSyntaxError::Invalid {
-            offset: self.front.byte_offset() + (self.position + relative) as u64,
+            offset: self.offset(self.position + relative),
             reason,
         }
     }
@@ -321,6 +348,11 @@ impl JsonLexer {
             }
             StringToken::Decoded(name) => Key::from(name),
         };
+        let key = if self.places_names {
+            key.placed(self.count_to(start))
+        } else {
+            key
+        };
         self.expect = Expect::Colon;
         Ok(Step::Event(JsonEvent::Key(key)))
     }
@@ -345,7 +377,7 @@ impl JsonLexer {
 
     fn invalid_at_offset(&self, reason: JsonSyntaxReason, position: usize) -> JsonSyntaxError {
         JsonSyntaxError::Invalid {
-            offset: self.front.byte_offset() + position as u64,
+            offset: self.offset(position),
             reason,
         }
     }

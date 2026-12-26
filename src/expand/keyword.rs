@@ -16,7 +16,7 @@ impl Expander<'_> {
             }
             let Some(expanded) = entries.active.expand_key(key, true, self.names) else {
                 if has_keyword_form(key) {
-                    entries.active.lose(LossKind::Keyword, key)?;
+                    entries.active.lose_member(LossKind::Keyword, key, key)?;
                 }
                 continue;
             };
@@ -25,7 +25,13 @@ impl Expander<'_> {
             } else if expanded.contains(':') {
                 self.property_entry(entries, key, expanded, value)?;
             } else if entries.active.vocab.is_some() {
-                entries.active.lose(LossKind::RelativeIri, &expanded)?;
+                entries
+                    .active
+                    .lose_member(LossKind::RelativeIri, &expanded, key)?;
+            } else {
+                entries
+                    .active
+                    .lose_member(LossKind::UnmappedMember, key, key)?;
             }
         }
         Ok(())
@@ -34,7 +40,7 @@ impl Expander<'_> {
     fn keyword(
         &self,
         entries: &mut Entries<'_>,
-        key: &str,
+        key: &Key,
         keyword: &str,
         value: &JsonValue,
     ) -> Expanded<()> {
@@ -125,7 +131,7 @@ impl Expander<'_> {
             "@set" => self.expand(active, entries.property, value, entries.base_url, false)?,
             "@reverse" => return self.reverse(entries, key, value),
             "@nest" => {
-                entries.nests.insert(key.to_owned());
+                entries.nests.insert(key.as_str().to_owned());
                 return Ok(());
             }
             TRIPLE => {
@@ -133,10 +139,11 @@ impl Expander<'_> {
                 entries.result.insert(TRIPLE.into(), node);
                 return Ok(());
             }
-            _ => return active.lose(LossKind::Keyword, key),
+            _ => return active.lose_member(LossKind::Keyword, key, key),
         };
         if expanded != JsonValue::Null {
-            entries.result.insert(Key::new(keyword), expanded);
+            let name = Key::new(keyword).in_place_of(key);
+            entries.result.insert(name, expanded);
         }
         Ok(())
     }

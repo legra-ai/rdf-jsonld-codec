@@ -161,7 +161,8 @@ impl<R: AsyncRead + Unpin, L> JsonLdReader<R, L> {
     /// JSON-LD error is found once a whole item is read, so for that it is
     /// where reading had got to: the end of the item, which is a top-level
     /// object, a member of a top-level array or, in streaming form, of a
-    /// top-level `@graph`.
+    /// top-level `@graph`. A loss of data that knows its place gives that:
+    /// [`LostData::position`].
     ///
     /// `None` until reading fails, and also when that says nothing about the
     /// document: the source failed or a read was cancelled.

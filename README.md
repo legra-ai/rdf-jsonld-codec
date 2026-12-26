@@ -76,9 +76,15 @@ instead, which holds the kind and the text of what would be lost:
 | `FreeFloating` | a value or list that belongs to no node |
 | `RoundedInteger` | an integer that a double cannot hold exactly, unless `ReadOptions::integers` keeps it |
 | `RepeatedMember` | the same member twice in one JSON object |
+| `UnmappedMember` | a member that the context does not map to an IRI, such as a misspelt term |
+| `EmptyGraph` | a named graph without a statement of its own |
 
-A property that the context maps to nothing is not a loss: JSON-LD uses that to
-let ordinary JSON carry members that are not data.
+A member that is not data needs `null` in the context, as in
+`"@context": { "comment": null }`. That is not a loss.
+
+`LostData::position` and `JsonLdReader::error_position` tell where the name of
+the lost member starts, for a member that is not mapped, is an unknown keyword or
+stays relative, and for the `@graph` of an empty graph.
 
 ## Triple terms
 
@@ -137,7 +143,7 @@ the property `rdf:reifies` and a `@triple` value instead.
 - `JsonLdReader::error_position` is the byte offset and line at which reading
   failed: the offending byte or token of text that is not JSON, and the end of
   the item (a top-level object or a member of a top-level array) for an error in
-  its JSON-LD.
+  its JSON-LD. A [loss](#losses) of one member has the place of its name.
 
 ## Remote contexts and the writer
 

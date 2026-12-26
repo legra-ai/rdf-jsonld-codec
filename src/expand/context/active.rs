@@ -9,6 +9,7 @@ use super::previous::Previous;
 use super::term::{Direction, TermDefinition};
 use crate::expand::halt::{Expanded, Halt};
 use crate::expand::iri::{KeywordSet, is_blank};
+use crate::json::Key;
 use crate::loss::{DataLoss, LossKind, LostData};
 use crate::reader::ProcessingMode;
 
@@ -79,6 +80,14 @@ impl ActiveContext {
         match self.data_loss {
             DataLoss::Allow => Ok(()),
             DataLoss::Refuse => Err(Halt::Lost(LostData::new(kind, text))),
+        }
+    }
+
+    /// As [`Self::lose`], because of the member `name`.
+    pub(crate) fn lose_member(&self, kind: LossKind, text: &str, name: &Key) -> Expanded<()> {
+        match self.data_loss {
+            DataLoss::Allow => Ok(()),
+            DataLoss::Refuse => Err(Halt::Lost(LostData::new(kind, text).of_member(name))),
         }
     }
 
