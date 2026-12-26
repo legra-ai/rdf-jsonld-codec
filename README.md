@@ -72,6 +72,7 @@ instead. Both hold the kind and the text of what is lost, up to 256 bytes of it:
 | `RelativeIri` | an IRI that stays relative after expansion |
 | `InvalidIri` | an IRI outside the grammar of RFC 3987 |
 | `InvalidBase` | a `@base` that does not give an IRI; relative IRIs then have no base |
+| `InvalidTerm` | a term without a valid IRI, which `ReadOptions::ignore_invalid_terms` leaves out |
 | `InvalidLanguage` | an ill-formed language tag |
 | `Direction` | a base direction that `rdf_direction` cannot write |
 | `BlankPredicate` | a blank node as a property |
@@ -111,7 +112,16 @@ the lost member starts, for a member that is not mapped, is an unknown keyword o
 stays relative, and for the first `@graph` of an empty graph. An
 empty graph is found at the end of the document, because a later node object can
 have its statements. With `Allow` a loss has a position only for an invalid `@base`
-of the document itself, and for members if `ReadOptions::ignored_indexes` is set.
+of the document itself, and for terms and members if `ReadOptions::ignored_indexes`
+or `ReadOptions::ignore_invalid_terms` is set.
+
+A context with a term whose IRI is relative or invalid, such as
+`{"t": "x", "name": "http://schema.org/name"}`, makes the whole document an error.
+With `ReadOptions::ignore_invalid_terms` the reader ignores the term and reads the
+rest as if it was not defined. Each such term is a loss with its position, and so is
+a member `t` that nothing else maps. With a `@vocab`, `t` becomes a property of that
+vocabulary, which may not be what the document means: check for `InvalidTerm` where
+that matters.
 
 An index is no loss, because JSON-LD gives it no meaning: neither an `@index` nor a key of
 an `@index` map becomes a statement, except for a property-valued index. A program that

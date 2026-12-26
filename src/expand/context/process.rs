@@ -62,11 +62,11 @@ impl ContextProcessor<'_> {
             self.memo.leave_room_for(output.bytes, self.max_bytes);
             return Ok(output);
         }
-        let (bases, lost) = self.losses.of_contexts();
+        let (placed, lost) = self.losses.of_contexts();
         let output = self.process_with(active, local, base_url, &mut Vec::new(), flags)?;
-        let (bases_now, lost_now) = self.losses.of_contexts();
-        // The same context elsewhere has an invalid base of its own to tell.
-        if memoizable && bases == bases_now {
+        let (placed_now, lost_now) = self.losses.of_contexts();
+        // The same context elsewhere has losses of its own to tell.
+        if memoizable && placed == placed_now {
             let is_whole = lost == lost_now;
             self.memo
                 .put(active, local, base_url, &output, self.limits, is_whole);
@@ -252,7 +252,7 @@ impl ContextProcessor<'_> {
                         None => return Err(Halt::code(Code::InvalidBaseIri, text.as_str())),
                     };
                     if base.is_none() {
-                        let name = object.keys().find(|key| *key == "@base");
+                        let name = object.name("@base");
                         self.losses.invalid_base(text, name)?;
                     }
                     base.map(Arc::new)

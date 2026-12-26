@@ -185,6 +185,14 @@ impl JsonObject {
         }
     }
 
+    /// `key` as this object has it, with its place in the document.
+    pub(crate) fn name(&self, key: &str) -> Option<&Key> {
+        match self.members() {
+            Members::Small(members) => Self::position(members, key).map(|at| &members[at].0),
+            Members::Large(map) => map.get_key_value(key).map(|(name, _)| name),
+        }
+    }
+
     pub(crate) fn get_mut(&mut self, key: &str) -> Option<&mut JsonValue> {
         match self.members_mut() {
             Members::Small(members) => Self::position(members, key).map(|at| &mut members[at].1),

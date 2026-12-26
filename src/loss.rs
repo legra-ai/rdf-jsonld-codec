@@ -44,6 +44,9 @@ pub enum LossKind {
     /// [`crate::ReadOptions::expand_context`], it is an error with
     /// [`crate::JsonLdErrorCode::InvalidBaseIri`].
     InvalidBase,
+    /// A term that [`crate::ReadOptions::ignore_invalid_terms`] leaves out.
+    /// [`LostData::text`] is the term.
+    InvalidTerm,
     /// Text that is not a language tag.
     InvalidLanguage,
     /// A base direction that [`crate::ReadOptions::rdf_direction`] cannot
@@ -78,6 +81,7 @@ impl LossKind {
             Self::RelativeIri => "a relative IRI, and there is no base IRI",
             Self::InvalidIri => "not a valid IRI",
             Self::InvalidBase => "not a valid base IRI",
+            Self::InvalidTerm => "a term without a valid IRI, which is ignored",
             Self::InvalidLanguage => "not a valid language tag",
             Self::Direction => "a base direction that cannot be kept",
             Self::BlankPredicate => "a blank node used as a predicate",
@@ -117,6 +121,14 @@ impl LostData {
     pub(crate) fn of_member(mut self, name: &Key) -> Self {
         self.position = name.place();
         self
+    }
+
+    /// As [`Self::of_member`], if the member is known.
+    pub(crate) fn of(self, name: Option<&Key>) -> Self {
+        match name {
+            Some(name) => self.of_member(name),
+            None => self,
+        }
     }
 
     /// The loss of a reference that is not an absolute IRI.

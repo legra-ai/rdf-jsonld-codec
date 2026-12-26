@@ -108,6 +108,31 @@ pub struct ReadOptions {
     /// expands a compact IRI with any term, so in
     /// [`ProcessingMode::JsonLd1_0`] this changes only the reported prefixes.
     pub expanded_term_prefixes: bool,
+    /// Whether to ignore a term whose definition has a relative or invalid
+    /// IRI, instead of refusing the document as JSON-LD 1.1 prescribes: `t` in
+    /// `{"@context": {"t": "x", "name": "http://schema.org/name"}}`.
+    ///
+    /// This is for a definition whose `@id`, `@reverse`, `@type` or `@index`
+    /// does not give an IRI, or that has none of its own and no `@vocab`. Any
+    /// other mistake in a context stays an error, and so does such a term in the
+    /// place of a protected one.
+    ///
+    /// The rest of the document is read as if the term was not defined, also
+    /// where the context around it defines it. So a member `t` is left out
+    /// ([`LossKind::UnmappedMember`](crate::LossKind::UnmappedMember)), but with
+    /// a `@vocab` it becomes a property of that vocabulary, which may not be
+    /// what the document means. JSON-LD 1.1 treats a term for `@unknown` in the
+    /// same way.
+    ///
+    /// Each ignored term is a loss of the kind
+    /// [`LossKind::InvalidTerm`](crate::LossKind::InvalidTerm), with its
+    /// position, also if nothing uses it:
+    /// [`JsonLdReader::next_loss`](crate::JsonLdReader::next_loss) gives it, and
+    /// [`DataLoss::Refuse`] refuses it. Positions take an allocation for
+    /// each member name.
+    ///
+    /// The default is `false`.
+    pub ignore_invalid_terms: bool,
     /// Whether to refuse a document whose statements would not say all that
     /// it says, such as one with a relative IRI and no base, or with a
     /// keyword of a later draft. The default follows JSON-LD 1.1, which
@@ -141,6 +166,7 @@ impl ReadOptions {
             produce_generalized_rdf: false,
             triple_terms: false,
             expanded_term_prefixes: false,
+            ignore_invalid_terms: false,
             data_loss: DataLoss::Allow,
             ignored_indexes: false,
             limits: ReadLimits::default(),

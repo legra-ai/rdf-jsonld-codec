@@ -111,8 +111,23 @@ impl ContextProcessor<'_> {
             }
             _ => return Err(Halt::code(Code::InvalidTermDefinition, term)),
         };
-        let Some(definition) = self.build(active, scope, term, map, simple)? else {
-            // A keyword-like IRI mapping: ignore the term entirely.
+        let built = match self.build(active, scope, term, map, simple) {
+            Err(Halt::Term(error)) => {
+                let is_protected = previous
+                    .as_ref()
+                    .is_some_and(|previous| previous.definition.protected)
+                    && !scope.flags.override_protected;
+                if is_protected || !self.losses.ignores_terms() {
+                    return Err(Halt::Error(error));
+                }
+                self.losses.ignore_term(term, local.name(term))?;
+                None
+            }
+            built => built?,
+        };
+        let Some(definition) = built else {
+            // A keyword-like IRI mapping, or no valid IRI: ignore the term
+            // entirely.
             scope.has_changes |= previous.is_some();
             scope.defined.insert(term.to_owned(), true);
             return Ok(());
@@ -201,6 +216,9 @@ impl ContextProcessor<'_> {
             };
             match active.expand_iri(index, false, true) {
                 Some(iri) if is_absolute(&iri) && !active.is_keyword(&iri) => {}
+                Some(iri) if !iri.starts_with('@') && !is_blank(&iri) => {
+                    return Err(Halt::term(Code::InvalidTermDefinition, term));
+                }
                 _ => return Err(Halt::code(Code::InvalidTermDefinition, term)),
             }
             definition.index = Some(index.clone());
@@ -247,13 +265,14 @@ impl ContextProcessor<'_> {
         let expanded = self
             .expand_defining(active, scope, kind, true)?
             .ok_or_else(|| Halt::code(Code::InvalidTypeMapping, term))?;
-        let valid = match expanded.as_str() {
-            "@id" | "@vocab" => true,
-            "@json" | "@none" => !active.is_1_0(),
-            other => is_absolute(other),
-        };
-        if !valid {
-            return Err(Halt::code(Code::InvalidTypeMapping, term));
+        match expanded.as_str() {
+            "@id" | "@vocab" => {}
+            "@json" | "@none" if !active.is_1_0() => {}
+            other if is_absolute(other) => {}
+            other if other.starts_with('@') || is_blank(other) => {
+                return Err(Halt::code(Code::InvalidTypeMapping, term));
+            }
+            _ => return Err(Halt::term(Code::InvalidTypeMapping, term)),
         }
         Ok(expanded.into())
     }
@@ -279,7 +298,10 @@ impl ContextProcessor<'_> {
         }
         match self.expand_defining(active, scope, reverse, true)? {
             Some(iri) if is_absolute(&iri) || is_blank(&iri) => definition.iri = Some(iri.into()),
-            _ => return Err(Halt::code(Code::InvalidIriMapping, term)),
+            Some(iri) if active.is_keyword(&iri) => {
+                return Err(Halt::code(Code::InvalidIriMapping, term));
+            }
+            _ => return Err(Halt::term(Code::InvalidIriMapping, term)),
         }
         if let Some(container) = map.get("@container") {
             definition.container = match container {
@@ -318,7 +340,7 @@ impl ContextProcessor<'_> {
                 let iri = self
                     .expand_defining(active, scope, id, true)?
                     .filter(|iri| active.is_keyword(iri) || is_absolute(iri) || is_blank(iri))
-                    .ok_or_else(|| Halt::code(Code::InvalidIriMapping, term))?;
+                    .ok_or_else(|| Halt::term(Code::InvalidIriMapping, term))?;
                 if iri == "@context" {
                     return Err(Halt::code(Code::InvalidKeywordAlias, term));
                 }
@@ -367,7 +389,7 @@ impl ContextProcessor<'_> {
             return active
                 .expand_iri(term, false, true)
                 .filter(|iri| is_absolute(iri))
-                .ok_or_else(|| Halt::code(Code::InvalidIriMapping, term));
+                .ok_or_else(|| Halt::term(Code::InvalidIriMapping, term));
         }
         if term == "@type" {
             return Ok("@type".into());
@@ -376,6 +398,6 @@ impl ContextProcessor<'_> {
             .vocab
             .as_ref()
             .map(|vocab| format!("{vocab}{term}"))
-            .ok_or_else(|| Halt::code(Code::InvalidIriMapping, term))
+            .ok_or_else(|| Halt::term(Code::InvalidIriMapping, term))
     }
 }
