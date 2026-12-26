@@ -16,7 +16,7 @@ use crate::reader::ResourceLimit;
 use crate::stack::Stack;
 
 /// Flags of one context processing invocation.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) struct ProcessFlags {
     pub(crate) override_protected: bool,
     pub(crate) propagate: bool,
@@ -55,6 +55,7 @@ impl ContextProcessor<'_> {
                 self.memo
                     .get(active, local, base_url, self.limits, self.max_bytes)
         {
+            self.memo.leave_room_for(output.bytes, self.max_bytes);
             return Ok(output);
         }
         let output = self.process_with(active, local, base_url, &mut Vec::new(), flags)?;
@@ -72,6 +73,8 @@ impl ContextProcessor<'_> {
                 limit: self.max_bytes,
             }));
         }
+        self.memo.count_part();
+        self.memo.leave_room_for(active.bytes, self.max_bytes);
         Ok(())
     }
 

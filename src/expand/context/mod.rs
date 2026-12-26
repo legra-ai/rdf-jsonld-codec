@@ -9,6 +9,7 @@ mod memo;
 mod name_memo;
 mod previous;
 mod process;
+mod scope_memo;
 mod store;
 mod term;
 mod term_name;

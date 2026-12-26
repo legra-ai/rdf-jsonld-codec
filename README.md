@@ -379,7 +379,7 @@ document and come on top:
 | A JSON token longer than the window, which grows to hold it | `with_max_value_bytes`, 1 MiB by default |
 | The item being read | `with_max_item_bytes`, 16 MiB by default: its text and 16 bytes for each token |
 | Its expansion, and the statements walked from it | the item, and `with_max_expanded_bytes` for the text that expansion adds, which [grows](#limits-that-grow) by default |
-| Active contexts in use, with those they nest in, and one remembered | `with_max_context_bytes`, which [grows](#limits-that-grow) by default, and `with_max_context_terms`, 4096 terms by default for each |
+| Active contexts in use, with those they nest in, and the remembered results of the contexts of terms; besides them one other context | `with_max_context_bytes`, which [grows](#limits-that-grow) by default, and `with_max_context_terms`, 4096 terms by default for each |
 | Remote contexts loaded for the document | the `ContextLimits` of the resolver, which also has a cache of its own |
 | Member names, vocabulary expansions and predicate IRIs seen | 1024 entries, and 1 MiB of names, in each of three tables, fixed |
 | Stack for nodes, lists and contexts that nest deeper than the thread's stack | `with_max_depth`; see below |
@@ -398,10 +398,14 @@ byte read so far. Bytes of contexts from a `ContextResolver` or
 not raise the limits without end. With all defaults, neither limit exceeds
 528 MiB. A limit that a program sets is exactly what it says.
 
-`with_max_context_terms` stays a number, because it limits time: a property with
-a context of its own processes that context each time a node uses it. With 4,000
-terms, 2,000 uses take seconds, in a document of 0.06 MB. A program that reads
-large contexts from sources that it trusts can raise it.
+`with_max_context_terms` stays a number, because it limits time. A term can have
+a context of its own, which applies wherever a node uses the term. The reader
+remembers the result, so using it again takes next to no time. But the result
+depends on the context around the node, and each node can have another one: then
+each use processes the term's context anew. The document pays for such a use with
+some 30 bytes, whatever the number of terms. With 4,000 terms, 2,000 such uses
+take seconds, in a document of 0.1 MB. A program that reads large contexts from
+sources that it trusts can raise the limit.
 
 ### Long names
 
@@ -485,11 +489,13 @@ One context of 200,000 terms, 2.5 MB, takes 79 MiB and is read, if
 This limit is about contexts. What is read with them has
 [a limit of its own](#long-names).
 
-Time grows with the size of a document, not with its depth, with one
-exception. JSON-LD validates all contexts inside a term's context each time
-the term is used. So a document that nests contexts and also uses every one of
-them takes time with the square of the depth: 50 ms for 1,000 levels, 10 s
-for 10,000. Keep the default depth for input that you do not trust.
+Time grows with the size of a document, not with its depth, with two
+exceptions. One is a term with a large context that is used
+[in one context after another](#limits-that-grow). The other is depth: JSON-LD
+validates all contexts inside a term's context when the term is used. So a
+document that nests contexts and also uses every one of them takes time with the
+square of the depth: 50 ms for 1,000 levels, 10 s for 10,000. Keep the default
+depth for input that you do not trust.
 
 ## Performance
 

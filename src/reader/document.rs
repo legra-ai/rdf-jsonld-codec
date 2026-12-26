@@ -51,6 +51,8 @@ pub(super) struct Document {
     store: RemoteStore,
     /// The JSON of the contexts that came from elsewhere.
     loaded_bytes: usize,
+    /// Where the last item ended.
+    finished: usize,
     memo: ContextMemo,
     names: NameMemo,
     builder: TreeBuilder,
@@ -88,6 +90,7 @@ impl Document {
             whole: None,
             store: RemoteStore::default(),
             loaded_bytes: 0,
+            finished: 0,
             memo,
             names,
             builder: TreeBuilder::with_scratch(
@@ -146,13 +149,14 @@ impl Document {
     pub(super) fn run(&mut self, unit: &Unit, read: usize) -> Result<Outcome, Halt> {
         let growth = self.limits.growth(read.saturating_add(self.loaded_bytes));
         let indexes = self.indexes.map(IndexTally::new);
+        let max_context_bytes = self.limits.max_context_bytes.after(growth);
         let added = AddedText::new(self.limits.max_expanded_bytes.after(growth));
         let expander = Expander {
             contexts: ContextProcessor {
                 store: &self.store,
                 memo: &self.memo,
                 limits: &self.limits,
-                max_bytes: self.limits.max_context_bytes.after(growth),
+                max_bytes: max_context_bytes,
             },
             names: &self.names,
             added: &added,
@@ -167,6 +171,9 @@ impl Document {
         }
         let outcome = unit.run(expander, &self.active, base)?;
         self.indexes = indexes.map(|indexes| indexes.total());
+        self.memo
+            .finish_item(read.saturating_sub(self.finished), max_context_bytes);
+        self.finished = read;
         Ok(outcome)
     }
 

@@ -49,7 +49,7 @@ impl Expander<'_> {
                 override_protected: true,
                 ..ProcessFlags::DEFAULT
             };
-            current = Cow::Owned(self.contexts.process(
+            current = Cow::Owned(self.contexts.process_scoped(
                 &current,
                 context,
                 definition.base_url.as_ref(),
@@ -125,7 +125,7 @@ impl Expander<'_> {
                     propagate: false,
                     ..ProcessFlags::DEFAULT
                 };
-                current = Cow::Owned(self.contexts.process(
+                current = Cow::Owned(self.contexts.process_scoped(
                     &current,
                     context,
                     definition.base_url.as_ref(),

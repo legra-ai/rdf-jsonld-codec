@@ -64,7 +64,7 @@ impl Expander<'_> {
                 if let Some(definition) = property.and_then(|name| active.term(name))
                     && let Some(context) = &definition.context
                 {
-                    scoped = self.contexts.process(
+                    scoped = self.contexts.process_scoped(
                         active,
                         context,
                         definition.base_url.as_ref(),

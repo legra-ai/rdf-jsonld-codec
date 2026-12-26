@@ -47,7 +47,7 @@ impl Expander<'_> {
                 && let Some(context) = definition.context.clone()
             {
                 let base = definition.base_url.clone();
-                map_context = self.contexts.process(
+                map_context = self.contexts.process_scoped(
                     &map_context,
                     &context,
                     base.as_ref(),
