@@ -163,6 +163,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "bon"
+version = "3.11.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7ed3b5bb051fa6dea4d3c76a53381fc77e0db320d30da832cdd1d5c1257b2206"
+dependencies = [
+ "bon-macros",
+]
+
+[[package]]
+name = "bon-macros"
+version = "3.11.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7b8a07831e6b0d9038b116b052b6534bfb96d7a2363c77dcb3a141368bec7b42"
+dependencies = [
+ "darling",
+ "ident_case",
+ "prettyplease",
+ "proc-macro2",
+ "quote",
+ "syn 3.0.10",
+]
+
+[[package]]
 name = "borrow-or-share"
 version = "0.2.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -329,6 +352,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "05ca71f324d19e85a2e976be04b5ecbb193253794a75adfe2e5044c8bef03f6a"
 
 [[package]]
+name = "convert_case"
+version = "0.10.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "633458d4ef8c78b72454de2d54fd6ab2e60f9e02be22f3c6104cdc8a4e0fceb9"
+dependencies = [
+ "unicode-segmentation",
+]
+
+[[package]]
 name = "core-foundation-sys"
 version = "0.8.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -366,6 +398,40 @@ checksum = "78c8292055d1c1df0cce5d180393dc8cce0abec0a7102adb6c7b1eef6016d60a"
 dependencies = [
  "generic-array",
  "typenum",
+]
+
+[[package]]
+name = "darling"
+version = "0.24.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ed17f5901b6630b993ca003def43f2f8ef4014fc13b047b57aad617ff32bc2ec"
+dependencies = [
+ "darling_core",
+ "darling_macro",
+]
+
+[[package]]
+name = "darling_core"
+version = "0.24.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6837e2cf7485aaae18f86181d2f0e9a7ed297a025e220aeabf63fdebd3a2ddff"
+dependencies = [
+ "ident_case",
+ "proc-macro2",
+ "quote",
+ "strsim",
+ "syn 3.0.10",
+]
+
+[[package]]
+name = "darling_macro"
+version = "0.24.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2ac7135c3ef02b2f7833bbeb1be5ba7f966dcde8a87c6b87f65a778d71a02785"
+dependencies = [
+ "darling_core",
+ "quote",
+ "syn 3.0.10",
 ]
 
 [[package]]
@@ -457,6 +523,7 @@ version = "2.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "799a97264921d8623a957f6c3b9011f3b5492f557bbb7a5a19b7fa6d06ba8dcb"
 dependencies = [
+ "convert_case",
  "proc-macro2",
  "quote",
  "rustc_version",
@@ -472,6 +539,17 @@ checksum = "9ed9a281f7bc9b7576e61468ba615a66a5c8cfdff42420a70aa82701a3b1e292"
 dependencies = [
  "block-buffer",
  "crypto-common",
+]
+
+[[package]]
+name = "displaydoc"
+version = "0.2.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c6232dd377dcc64799954cbd3a9bb882e9cdc1308ccd87b1c098f1fb2eaf82a8"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 3.0.10",
 ]
 
 [[package]]
@@ -508,6 +586,33 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.10",
+]
+
+[[package]]
+name = "endonym"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7ccbaff682694c9992b1784d79459bb4fb1c2bec9474c734464a4f2b8412aa5b"
+dependencies = [
+ "bon",
+ "derive_more",
+ "endonym-grammar",
+ "ref-cast",
+ "smol_str",
+ "thiserror 2.0.21",
+ "tinystr",
+]
+
+[[package]]
+name = "endonym-grammar"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "cf33bd225e3af2b25939408f3836fd3b8774f841c33106871360d707db31fa99"
+dependencies = [
+ "derive_more",
+ "strum",
+ "thiserror 2.0.21",
+ "winnow",
 ]
 
 [[package]]
@@ -780,6 +885,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "heck"
+version = "0.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2304e00983f87ffb38b55b444b5e3b60a884b5d30c0fca7d82fe33449bbe55ea"
+
+[[package]]
 name = "hex_fmt"
 version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -808,6 +919,12 @@ checksum = "f31827a206f56af32e590ba56d5d2d085f558508192593743f16b2306495269f"
 dependencies = [
  "cc",
 ]
+
+[[package]]
+name = "ident_case"
+version = "1.0.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b9e0384b61958566e926dc50660321d12159025e767c18e043daf26b70104c39"
 
 [[package]]
 name = "indexmap"
@@ -1167,9 +1284,9 @@ dependencies = [
 
 [[package]]
 name = "jsonld"
-version = "0.30.1"
+version = "0.31.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c4eeb48256154151f74083370cda5a81d035e06f85143fa6cabd1e614f43ee54"
+checksum = "cf6d8e82cc9888de4ca004c2067cd39de1b5f3b53245d7cf2ce46b0801988be9"
 dependencies = [
  "contextual",
  "iri-rs",
@@ -1186,9 +1303,9 @@ dependencies = [
 
 [[package]]
 name = "jsonld-compaction"
-version = "0.30.1"
+version = "0.31.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a34e3c43410c581aa4d94c9f81adc4b04de36242d5dc60e245e242cfd4ef3a6a"
+checksum = "571f1cb9591b9eee849d0d451dc66ef06d3dd46f653f07062f37b3c409467b7e"
 dependencies = [
  "contextual",
  "derive-where",
@@ -1204,9 +1321,9 @@ dependencies = [
 
 [[package]]
 name = "jsonld-context-processing"
-version = "0.30.1"
+version = "0.31.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "386b81f3aa76872e1e779c3b6e6b9f2c607a94993c4f92f8e9acc35776ce9a99"
+checksum = "8c372fc916cdba50e4ad0299de6179e4816d173ceffaf8053926229d0784e85a"
 dependencies = [
  "contextual",
  "foldhash",
@@ -1219,9 +1336,9 @@ dependencies = [
 
 [[package]]
 name = "jsonld-core"
-version = "0.30.1"
+version = "0.31.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b5af61cb21da7f647be33874bbc30a57d5776d5798bac6498175b2887d468bfe"
+checksum = "2f8889c73f3acf6098266e77d51dab85ff9552f771ee5305895c85b38bc9a7d3"
 dependencies = [
  "contextual",
  "derive-where",
@@ -1231,7 +1348,6 @@ dependencies = [
  "iri-rs",
  "jsonld-syntax",
  "jstrict",
- "langtag 1.1.0",
  "ld-core",
  "mediatype",
  "once_cell",
@@ -1246,16 +1362,16 @@ dependencies = [
 
 [[package]]
 name = "jsonld-expansion"
-version = "0.30.1"
+version = "0.31.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "23230061d2f8d432355144c8d37d1e58bcb4be7e2238af15114ce5b5b8f22493"
+checksum = "b5722f84dff4a8139e4e63f9c96649c0ae4d9f8543927a803fde07c00e271b6e"
 dependencies = [
  "contextual",
+ "endonym",
  "jsonld-context-processing",
  "jsonld-core",
  "jsonld-syntax",
  "jstrict",
- "langtag 1.1.0",
  "rdfx",
  "smallvec",
  "thiserror 2.0.21",
@@ -1263,9 +1379,9 @@ dependencies = [
 
 [[package]]
 name = "jsonld-serialization"
-version = "0.30.1"
+version = "0.31.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "148ff77160fd017c67ca1d1942d0defb80d57b6cf97256f63e4f07f4402c7f58"
+checksum = "2a8fe0c8323221578ab8d5d7dc469b76d4b3909e5fc1bf9ba342fe0edccea385"
 dependencies = [
  "iri-rs",
  "jsonld-core",
@@ -1278,16 +1394,16 @@ dependencies = [
 
 [[package]]
 name = "jsonld-syntax"
-version = "0.30.1"
+version = "0.31.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "67f06b4fbe553dbd99c0e7185e5fce15cbf220dca17d12e63e49a612a5765dc6"
+checksum = "c85f6d4a10417a902cd55d6279e07c3ae069e529d7d40ce60b7a6b848e8f1a73"
 dependencies = [
  "contextual",
+ "endonym",
  "hashbrown 0.17.2",
  "indexmap 2.15.0",
  "iri-rs",
  "jstrict",
- "langtag 1.1.0",
  "rdfx",
  "smallvec",
  "smol_str",
@@ -1341,9 +1457,9 @@ checksum = "20870f649af7073d53e38067b2a84312175d56ea15217e1b15bc83506ec50afb"
 
 [[package]]
 name = "ld-core"
-version = "0.7.0"
+version = "0.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c113dc5dcbeaad9f46ea9952d59d4b1b0324edc15ee76c12a9f5717d3b1b7fa9"
+checksum = "ee76bc86cf773ab6d3a20da47e5cb7fdd6a53e75ea9a7e930c61e96f544b2e42"
 dependencies = [
  "derive-where",
  "derive_more",
@@ -1359,9 +1475,9 @@ dependencies = [
 
 [[package]]
 name = "ld-core-derive"
-version = "0.7.0"
+version = "0.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b6242b9ebe449e04a80d39aad5554244f1f2842bc849c36ad047fcf69e6ad207"
+checksum = "4c0d0da3d5b52d64175ae707494128ae46903a5aa66b8e3c3a1239fcb05fe6a6"
 dependencies = [
  "iri-rs",
  "proc-macro2",
@@ -1854,6 +1970,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "prettyplease"
+version = "0.3.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8028fe432c062400a200c8de24e184a5ef286b7430d4405f5bbf99d03bb1d642"
+dependencies = [
+ "proc-macro2",
+ "syn 3.0.10",
+]
+
+[[package]]
 name = "proc-macro-crate"
 version = "3.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2098,17 +2224,17 @@ dependencies = [
 
 [[package]]
 name = "rdfx"
-version = "0.25.0"
+version = "0.26.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e66a14574118bad0545463965801bf6fbe8d9d8f29e9c0103e87aee91fa979c8"
+checksum = "89787a478a3c686d110f6d17a7d1e6f338914dbf24550bc80ccf58658079f063"
 dependencies = [
  "educe 0.8.2",
+ "endonym",
  "equivalent",
  "hashbrown 0.17.2",
  "indexmap 2.15.0",
  "iri-rs",
  "itoa",
- "langtag 1.1.0",
  "memchr",
  "raw-btree 0.4.0",
  "replace_with",
@@ -2576,6 +2702,33 @@ dependencies = [
 ]
 
 [[package]]
+name = "strsim"
+version = "0.11.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7da8b5736845d9f2fcb837ea5d9e2628564b3b043a70948a3f0b778838c5fb4f"
+
+[[package]]
+name = "strum"
+version = "0.28.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9628de9b8791db39ceda2b119bbe13134770b56c138ec1d3af810d045c04f9bd"
+dependencies = [
+ "strum_macros",
+]
+
+[[package]]
+name = "strum_macros"
+version = "0.28.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ab85eea0270ee17587ed4156089e10b9e6880ee688791d45a905f5b1ca36f664"
+dependencies = [
+ "heck",
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
+
+[[package]]
 name = "syn"
 version = "1.0.109"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2681,6 +2834,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9e1c906769ad99c88eaa54e728060edef082f8e358ff32030cb7c7d315e81109"
 
 [[package]]
+name = "tinystr"
+version = "0.8.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "abc840c238154d58f9e86b2792261edfde565a17696e1cda1a449de27979801a"
+dependencies = [
+ "displaydoc",
+]
+
+[[package]]
 name = "tokio"
 version = "1.55.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2777,6 +2939,12 @@ name = "unicode-ident"
 version = "1.0.27"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e246563"
+
+[[package]]
+name = "unicode-segmentation"
+version = "1.14.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8d309bcbf7a8c8c9b320728bfe9b8c49c0f177e26fd5bff47528db4cb7df8ddc"
 
 [[package]]
 name = "unicode-xid"
