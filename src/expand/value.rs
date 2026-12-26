@@ -6,6 +6,22 @@ use super::halt::Expanded;
 use crate::json::{JsonObject, JsonValue, Key};
 
 impl Expander<'_> {
+    /// The node identifier that `text` expands to. For text without a meaning
+    /// it is null, and the node then has no statements.
+    pub(super) fn reference(
+        &self,
+        active: &ActiveContext,
+        text: &str,
+        vocab: bool,
+    ) -> Expanded<JsonValue> {
+        if let Some(iri) = active.expand_value(text, true, vocab, self.added)? {
+            return Ok(iri);
+        }
+        let kind = active.loss_of_reference(text, vocab);
+        self.contexts.losses.lose(kind, text)?;
+        Ok(JsonValue::Null)
+    }
+
     pub(crate) fn value(
         &self,
         active: &ActiveContext,
@@ -20,9 +36,7 @@ impl Expander<'_> {
             _ => None,
         };
         if let (Some(vocab), Some(text)) = (vocab, value.as_str()) {
-            let iri = active.expand_value(text, true, vocab, self.added)?;
-            let iri = iri.unwrap_or(JsonValue::Null);
-            let id = (Key::from("@id"), iri);
+            let id = (Key::from("@id"), self.reference(active, text, vocab)?);
             return Ok(JsonValue::Object(JsonObject::from([id])));
         }
         let typed =

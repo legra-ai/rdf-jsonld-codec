@@ -34,7 +34,8 @@ pub enum LossKind {
     Keyword,
     /// An IRI reference that is still relative: there is no base IRI.
     RelativeIri,
-    /// Text that is not an IRI.
+    /// Text that is not an IRI, or that uses a term of the kind
+    /// [`Self::InvalidTerm`].
     InvalidIri,
     /// A `@base` in a context that does not give an IRI. Relative IRIs then
     /// have no base, and each is a loss too. [`LostData::text`] is the

@@ -111,27 +111,13 @@ impl ContextProcessor<'_> {
             }
             _ => return Err(Halt::code(Code::InvalidTermDefinition, term)),
         };
-        let built = match self.build(active, scope, term, map, simple) {
-            Err(Halt::Term(error)) => {
-                let is_protected = previous
-                    .as_ref()
-                    .is_some_and(|previous| previous.definition.protected)
-                    && !scope.flags.override_protected;
-                if is_protected || !self.losses.ignores_terms() {
-                    return Err(Halt::Error(error));
-                }
-                self.losses.ignore_term(term, local.name(term))?;
-                None
-            }
-            built => built?,
-        };
-        let Some(definition) = built else {
-            // A keyword-like IRI mapping, or no valid IRI: ignore the term
-            // entirely.
+        let Some(definition) = self.build(active, scope, term, map, simple)? else {
+            // A keyword-like IRI mapping: ignore the term entirely.
             scope.has_changes |= previous.is_some();
             scope.defined.insert(term.to_owned(), true);
             return Ok(());
         };
+        let is_ignored = definition.is_ignored;
         let size = definition.bytes(term);
         self.steps.take_text(size - TermDefinition::SIZE)?;
         // A definition that says the same as before is shared, but the nodes
@@ -144,7 +130,12 @@ impl ContextProcessor<'_> {
                     && !scope.flags.override_protected =>
             {
                 if !definition.same_except_protection(&previous.definition) {
-                    return Err(Halt::code(Code::ProtectedTermRedefinition, term));
+                    let code = if definition.is_ignored {
+                        Code::InvalidIriMapping
+                    } else {
+                        Code::ProtectedTermRedefinition
+                    };
+                    return Err(Halt::code(code, term));
                 }
                 previous
             }
@@ -158,6 +149,9 @@ impl ContextProcessor<'_> {
                 }
             }
         };
+        if is_ignored {
+            self.tell_ignored(scope, term)?;
+        }
         self.keep(active, bytes)?;
         active.terms.insert(entry);
         scope.defined.insert(term.to_owned(), true);
@@ -194,8 +188,10 @@ impl ContextProcessor<'_> {
             }
             return Ok(Some(definition));
         }
-        if !self.iri_mapping(active, scope, term, map, simple, &mut definition)? {
-            return Ok(None);
+        match self.iri_mapping(active, scope, term, map, simple, &mut definition) {
+            Ok(true) => {}
+            Ok(false) => return Ok(None),
+            Err(halt) => self.without_iri(active, term, simple, &mut definition, halt)?,
         }
         if let Some(container) = map.get("@container") {
             definition.container = Self::container(active, term, container)?;
@@ -216,9 +212,6 @@ impl ContextProcessor<'_> {
             };
             match active.expand_iri(index, false, true) {
                 Some(iri) if is_absolute(&iri) && !active.is_keyword(&iri) => {}
-                Some(iri) if !iri.starts_with('@') && !is_blank(&iri) => {
-                    return Err(Halt::term(Code::InvalidTermDefinition, term));
-                }
                 _ => return Err(Halt::code(Code::InvalidTermDefinition, term)),
             }
             definition.index = Some(index.clone());
@@ -269,10 +262,7 @@ impl ContextProcessor<'_> {
             "@id" | "@vocab" => {}
             "@json" | "@none" if !active.is_1_0() => {}
             other if is_absolute(other) => {}
-            other if other.starts_with('@') || is_blank(other) => {
-                return Err(Halt::code(Code::InvalidTypeMapping, term));
-            }
-            _ => return Err(Halt::term(Code::InvalidTypeMapping, term)),
+            _ => return Err(Halt::code(Code::InvalidTypeMapping, term)),
         }
         Ok(expanded.into())
     }
@@ -298,10 +288,7 @@ impl ContextProcessor<'_> {
         }
         match self.expand_defining(active, scope, reverse, true)? {
             Some(iri) if is_absolute(&iri) || is_blank(&iri) => definition.iri = Some(iri.into()),
-            Some(iri) if active.is_keyword(&iri) => {
-                return Err(Halt::code(Code::InvalidIriMapping, term));
-            }
-            _ => return Err(Halt::term(Code::InvalidIriMapping, term)),
+            _ => return Err(Halt::code(Code::InvalidIriMapping, term)),
         }
         if let Some(container) = map.get("@container") {
             definition.container = match container {
@@ -350,10 +337,11 @@ impl ContextProcessor<'_> {
                     .is_some_and(|inner| inner.contains(&b':'));
                 if (compact || term.contains('/')) && !active.is_1_0() {
                     scope.defined.insert(term.to_owned(), true);
-                    if self.expand_defining(active, scope, term, true)?.as_deref()
-                        != Some(iri.as_str())
-                    {
-                        return Err(Halt::code(Code::InvalidIriMapping, term));
+                    match self.expand_defining(active, scope, term, true)? {
+                        Some(expanded) if expanded == iri => {}
+                        Some(_) => return Err(Halt::code(Code::InvalidIriMapping, term)),
+                        // Its prefix is ignored.
+                        None => return Err(Halt::term(Code::InvalidIriMapping, term)),
                     }
                 }
                 definition.prefix = !term.contains(':')
@@ -380,10 +368,13 @@ impl ContextProcessor<'_> {
             if prefix != "_" && !suffix.starts_with("//") && scope.pending(prefix) {
                 self.define_first(active, scope, prefix)?;
             }
-            if let Some(iri) = active.term(prefix).and_then(|def| def.iri.as_ref()) {
-                return Ok(format!("{iri}{suffix}"));
-            }
-            return Ok(term.to_owned());
+            return match active.term(prefix) {
+                Some(def) if def.is_ignored && !suffix.starts_with("//") => {
+                    Err(Halt::term(Code::InvalidIriMapping, term))
+                }
+                Some(TermDefinition { iri: Some(iri), .. }) => Ok(format!("{iri}{suffix}")),
+                _ => Ok(term.to_owned()),
+            };
         }
         if term.contains('/') {
             return active

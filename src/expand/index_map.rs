@@ -8,6 +8,7 @@ use super::object::Entries;
 use crate::error::JsonLdErrorCode as Code;
 use crate::expand::iri::TRIPLE;
 use crate::json::{JsonObject, JsonValue, Key};
+use crate::loss::LossKind;
 use crate::stack::Stack;
 
 /// What a key of the map adds to each of its items. They share its text, for
@@ -99,10 +100,6 @@ impl Expander<'_> {
         index_key: &str,
         index: &Key,
     ) -> Expanded<IndexEntry> {
-        let expand = |document_relative, vocab| {
-            let iri = active.expand_value(index, document_relative, vocab, self.added)?;
-            Expanded::Ok(iri.map(JsonValue::into_shared_text))
-        };
         Ok(
             if container.has(Container::INDEX) && index_key != "@index" {
                 let property = active.expand_value(index_key, false, true, self.added)?;
@@ -111,14 +108,26 @@ impl Expander<'_> {
                         property.into(),
                         self.value(active, Some(index_key), &JsonValue::Shared(index.clone()))?,
                     ),
-                    None => IndexEntry::Nothing,
+                    None => {
+                        if active.is_ignored(index_key, true) {
+                            self.contexts.losses.lose(LossKind::InvalidIri, index_key)?;
+                        }
+                        IndexEntry::Nothing
+                    }
                 }
             } else if container.has(Container::INDEX) {
                 IndexEntry::Index(index.clone())
             } else if container.has(Container::ID) {
-                IndexEntry::Id(expand(true, false)?.unwrap_or(JsonValue::Null))
+                IndexEntry::Id(self.reference(active, index, false)?.into_shared_text())
             } else if container.has(Container::TYPE) {
-                IndexEntry::Type(expand(false, true)?.unwrap_or(JsonValue::Shared("".into())))
+                match active.expand_value(index, false, true, self.added)? {
+                    Some(kind) => IndexEntry::Type(kind.into_shared_text()),
+                    None if active.is_ignored(index, true) => {
+                        self.contexts.losses.lose(LossKind::InvalidIri, index)?;
+                        IndexEntry::Nothing
+                    }
+                    None => IndexEntry::Type(JsonValue::Shared("".into())),
+                }
             } else {
                 IndexEntry::Nothing
             },

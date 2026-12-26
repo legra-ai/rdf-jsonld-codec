@@ -22,6 +22,8 @@ pub(super) struct Entries<'c> {
     pub(super) base_url: Option<&'c Arc<Iri<String>>>,
     /// Whether the map's first type expands to `@json`.
     pub(super) json_type: bool,
+    /// Whether a type of the map is that of an ignored term.
+    pub(super) is_type_lost: bool,
     pub(super) result: JsonObject,
     pub(super) nests: BTreeSet<String>,
 }
@@ -88,12 +90,18 @@ impl Expander<'_> {
             property,
             base_url,
             json_type,
+            is_type_lost: false,
             result: JsonObject::with_capacity(element.len()),
             nests: BTreeSet::new(),
         };
         self.entries(&mut entries, element)?;
         self.nested(&mut entries, element)?;
-        let result = entries.result;
+        let mut result = entries.result;
+        if entries.is_type_lost && result.contains_key("@value") {
+            // Without its datatype it is another value. As a node without an
+            // identifier it is lost, and keeps its place in a list.
+            result = JsonObject::from([("@id".into(), JsonValue::Null)]);
+        }
         self.finish(&current, property, result)
     }
 

@@ -19,6 +19,10 @@ impl Expander<'_> {
                     self.contexts
                         .losses
                         .lose_member(LossKind::Keyword, key, key)?;
+                } else if entries.active.is_ignored(key, true) {
+                    self.contexts
+                        .losses
+                        .lose_member(LossKind::UnmappedMember, key, key)?;
                 }
                 continue;
             };
@@ -60,14 +64,8 @@ impl Expander<'_> {
                 let JsonValue::String(id) = value else {
                     return Err(Halt::code(Code::InvalidIdValue, key));
                 };
-                let reference = id;
-                let id = active.expand_value(id, true, false, self.added)?;
-                if id.is_none() {
-                    self.contexts.losses.lose(LossKind::Keyword, reference)?;
-                }
-                entries
-                    .result
-                    .insert("@id".into(), id.unwrap_or(JsonValue::Null));
+                let id = self.reference(active, id, false)?;
+                entries.result.insert("@id".into(), id);
                 return Ok(());
             }
             "@type" => self.types(entries, key, value)?,
@@ -180,10 +178,14 @@ impl Expander<'_> {
                 self.contexts.losses.lose(LossKind::Keyword, text)?;
             }
         }
-        let expand = |text: &str| {
-            entries
-                .type_scoped
-                .expand_value(text, true, true, self.added)
+        let type_scoped = entries.type_scoped;
+        let mut expand = |text: &str| {
+            let kind = type_scoped.expand_value(text, true, true, self.added)?;
+            if kind.is_none() && type_scoped.is_ignored(text, true) {
+                entries.is_type_lost = true;
+                self.contexts.losses.lose(LossKind::InvalidIri, text)?;
+            }
+            Expanded::Ok(kind)
         };
         let mut expanded = match value {
             JsonValue::String(text) => expand(text)?.unwrap_or(JsonValue::Null),
