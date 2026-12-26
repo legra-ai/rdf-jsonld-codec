@@ -8,11 +8,12 @@
 //! test. `BENCH_RESULTS=<path>` writes one TSV row per subject for
 //! `scripts/competitor_watch.py`. `BENCH_SUBJECT=<index>` runs only that
 //! subject repeatedly, for a profiler. The peak heap of nested contexts and
-//! of long texts is checked against a bound first.
+//! of long texts and tokens is checked against a bound first.
 
 mod contexts;
 mod corpus;
 mod long_text;
+mod long_token;
 mod measure;
 mod read;
 mod sink;
@@ -97,6 +98,7 @@ fn main() {
     }
     contexts::check(&ALLOCATOR, &runtime);
     long_text::check(&ALLOCATOR, &runtime);
+    long_token::check(&ALLOCATOR, &runtime);
     let array = Workload::array(count);
     println!(
         "corpus: {count} nodes, {} and {} bytes",
