@@ -89,7 +89,7 @@ pub(crate) struct TermDefinition {
     pub(crate) prefix: bool,
     pub(crate) protected: bool,
     pub(crate) reverse: bool,
-    pub(crate) base_url: Option<Iri<String>>,
+    pub(crate) base_url: Option<Arc<Iri<String>>>,
     pub(crate) context: Option<Arc<JsonValue>>,
     pub(crate) container: Container,
     pub(crate) direction: Mapping<Direction>,
@@ -100,6 +100,33 @@ pub(crate) struct TermDefinition {
 }
 
 impl TermDefinition {
+    /// Without text: the definition and the heads of the allocations for it
+    /// and for the texts of its name and IRI.
+    const SIZE: usize = size_of::<Self>() + 3 * size_of::<[usize; 2]>();
+
+    /// About the memory that the definition of `term` takes, apart from its
+    /// place in the tree.
+    pub(super) fn bytes(&self, term: &str) -> usize {
+        let language = match &self.language {
+            Mapping::Value(language) => language.len(),
+            Mapping::Absent | Mapping::Null => 0,
+        };
+        // Objects are shared with the document.
+        let context = self.context.as_ref().map_or(0, |context| {
+            let items = context.items().iter();
+            items
+                .map(|item| size_of::<JsonValue>() + item.as_str().map_or(0, str::len))
+                .sum()
+        });
+        let text = [&self.index, &self.nest, &self.type_mapping]
+            .into_iter()
+            .flatten()
+            .map(String::len)
+            .sum::<usize>();
+        let iri = self.iri.as_ref().map_or(0, |iri| iri.len());
+        Self::SIZE + term.len() + iri + language + context + text
+    }
+
     /// Equality ignoring the protected flag, for protected redefinition.
     pub(crate) fn same_except_protection(&self, other: &Self) -> bool {
         let mut left = self.clone();

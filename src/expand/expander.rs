@@ -1,5 +1,7 @@
 //! Element dispatch of the Expansion algorithm.
 
+use std::sync::Arc;
+
 use iri_rfc3987::Iri;
 
 use super::context::{ActiveContext, Container, ContextProcessor, NameMemo, ProcessFlags};
@@ -35,7 +37,7 @@ impl Expander<'_> {
         active: &ActiveContext,
         property: Option<&str>,
         element: &JsonValue,
-        base_url: Option<&Iri<String>>,
+        base_url: Option<&Arc<Iri<String>>>,
         from_map: bool,
     ) -> Expanded<JsonValue> {
         match element {
@@ -77,7 +79,7 @@ impl Expander<'_> {
         active: &ActiveContext,
         property: Option<&str>,
         items: &[JsonValue],
-        base_url: Option<&Iri<String>>,
+        base_url: Option<&Arc<Iri<String>>>,
         from_map: bool,
     ) -> Expanded<JsonValue> {
         let mut result = Vec::new();
@@ -93,7 +95,7 @@ impl Expander<'_> {
         active: &ActiveContext,
         property: Option<&str>,
         items: &[JsonValue],
-        base_url: Option<&Iri<String>>,
+        base_url: Option<&Arc<Iri<String>>>,
         from_map: bool,
     ) -> Expanded<()> {
         let list = property

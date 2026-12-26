@@ -2,6 +2,7 @@
 
 use std::borrow::Cow;
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 use iri_rfc3987::Iri;
 
@@ -18,7 +19,7 @@ pub(super) struct Entries<'c> {
     pub(super) active: &'c ActiveContext,
     pub(super) type_scoped: &'c ActiveContext,
     pub(super) property: Option<&'c str>,
-    pub(super) base_url: Option<&'c Iri<String>>,
+    pub(super) base_url: Option<&'c Arc<Iri<String>>>,
     /// Whether the map's first type expands to `@json`.
     pub(super) json_type: bool,
     pub(super) result: JsonObject,
@@ -31,7 +32,7 @@ impl Expander<'_> {
         active: &ActiveContext,
         property: Option<&str>,
         element: &JsonObject,
-        base_url: Option<&Iri<String>>,
+        base_url: Option<&Arc<Iri<String>>>,
         from_map: bool,
     ) -> Expanded<JsonValue> {
         let mut current = Cow::Borrowed(active);

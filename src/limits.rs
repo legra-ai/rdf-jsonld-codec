@@ -16,6 +16,7 @@ pub struct ReadLimits {
     pub(crate) max_value_bytes: usize,
     pub(crate) max_item_bytes: usize,
     pub(crate) max_context_terms: usize,
+    pub(crate) max_context_bytes: usize,
     pub(crate) max_remote_context_depth: usize,
     pub(crate) memory: MemoryPlan,
 }
@@ -27,6 +28,7 @@ impl Default for ReadLimits {
             max_value_bytes: 1024 * 1024,
             max_item_bytes: 16 * 1024 * 1024,
             max_context_terms: 4096,
+            max_context_bytes: 16 * 1024 * 1024,
             max_remote_context_depth: 32,
             memory: MemoryPlan::DEFAULT_PLAN,
         }
@@ -95,6 +97,20 @@ impl ReadLimits {
         self
     }
 
+    /// Most memory of the active contexts that are in use at the same time: a
+    /// context and all those that it is nested in or made from. The default is
+    /// 16 MiB.
+    ///
+    /// A context shares with the ones around it whatever it does not change.
+    /// What it adds counts: about 256 bytes for each term it defines, and all
+    /// text, such as an IRI that a relative `@vocab` makes longer at each
+    /// level.
+    #[must_use]
+    pub fn with_max_context_bytes(mut self, value: NonZeroUsize) -> Self {
+        self.max_context_bytes = value.get();
+        self
+    }
+
     /// Deepest chain of remote contexts; beyond it a `context overflow`.
     #[must_use]
     pub fn with_max_remote_context_depth(mut self, value: NonZeroUsize) -> Self {
@@ -116,6 +132,10 @@ impl ReadLimits {
 
     pub fn max_context_terms(&self) -> usize {
         self.max_context_terms
+    }
+
+    pub fn max_context_bytes(&self) -> usize {
+        self.max_context_bytes
     }
 
     pub fn max_remote_context_depth(&self) -> usize {

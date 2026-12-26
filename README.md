@@ -11,7 +11,8 @@ processing mode, a byte cap and a maximum number of output quads.
 
 A bounded incremental tokenizer feeds the reader. `ReadLimits` bounds
 nesting depth, the size of one JSON token, the size of one retained item,
-the term definitions of an active context and the chain of remote contexts.
+the term definitions of an active context, the memory of all active contexts
+in use and the chain of remote contexts.
 Nesting depth is 256 by default; `with_max_depth` takes up to 10,000. Reading
 takes no more than 2 MiB of a thread's stack at any depth; see
 [what deep nesting costs](#deep-nesting).
@@ -377,7 +378,7 @@ document and come on top:
 | --- | --- |
 | A JSON token longer than the window, which grows to hold it | `with_max_value_bytes`, 1 MiB by default |
 | The item being read, its expansion and the statements walked from it | `with_max_item_bytes`, 16 MiB by default, for the item |
-| Active and remembered contexts | `with_max_context_terms`, 4096 terms by default |
+| Active contexts in use, with those they nest in, and one remembered | `with_max_context_bytes`, 16 MiB by default, and `with_max_context_terms`, 4096 terms by default for each |
 | Remote contexts loaded for the document | the `ContextLimits` of the resolver, which also has a cache of its own |
 | Member names, vocabulary expansions and predicate IRIs seen | 1024 entries in each of three tables, fixed |
 | Stack for nodes, lists and contexts that nest deeper than the thread's stack | `with_max_depth`; see below |
@@ -409,6 +410,30 @@ This stack is not part of the item limit: only the depth limit bounds it. A
 chain of remote contexts continues the nesting from one document into the
 next, so for contexts the bound is the depth limit times
 `with_max_remote_context_depth`.
+
+A context shares with the one around it whatever it does not change, so the
+memory for contexts grows with the text of the document, not with that text
+times its depth. These documents have a context in every node, and each node
+uses a term of its own context:
+
+| Document | Size | Peak memory |
+| --- | ---: | ---: |
+| 2,048 levels, 1 term in each context | 0.10 MB | 13 MiB |
+| 2,048 levels, 10 terms in each | 0.52 MB | 23 MiB |
+| 512 levels, 50 terms in each | 0.60 MB | 18 MiB |
+
+A relative `@vocab` or `@base`, and a term whose IRI starts with that of
+another one, can still make the text itself longer at each level. The limit
+`with_max_context_bytes` counts it, with about 256 bytes for each term that a
+context defines or changes. A document that reaches the default of 16 MiB gets
+`ResourceLimit::ContextBytes`. The whole schema.org context counts as 0.9 MiB,
+that of ActivityStreams as 45 KiB.
+
+The limit is about contexts, not about what is read with them. A long `@vocab`,
+prefix, `@base` or `@language` becomes a part of every name, IRI or string that
+uses it, and the reader holds these for one item at a time. For example, a
+`@vocab` of 500 KB with 400 different names in one node takes 400 MiB. Use a
+smaller `with_max_value_bytes` for input that you do not trust.
 
 Time grows with the size of a document, not with its depth, with one
 exception. JSON-LD validates all contexts inside a term's context each time

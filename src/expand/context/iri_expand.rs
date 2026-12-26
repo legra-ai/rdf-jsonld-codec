@@ -1,6 +1,7 @@
 //! IRI expansion against an active context.
 
 use std::borrow::Cow;
+use std::sync::Arc;
 
 use super::{ActiveContext, NameMemo};
 use crate::expand::iri::{has_keyword_form, is_absolute, resolve};
@@ -17,7 +18,7 @@ enum Expansion<'a> {
     /// A prefix IRI followed by the suffix of a compact IRI.
     Compact(&'a str, &'a str),
     /// The vocabulary mapping followed by the value.
-    Vocab(&'a str),
+    Vocab(&'a Arc<str>),
     /// The value resolved against the base IRI.
     Relative,
 }
@@ -96,7 +97,7 @@ impl ActiveContext {
             Expansion::Term(iri) => Cow::Borrowed(iri.as_str()),
             Expansion::Compact(prefix, suffix) => Cow::Owned(concat(prefix, suffix)),
             Expansion::Vocab(mapping) => Cow::Owned(concat(mapping, value)),
-            Expansion::Relative => Cow::Owned(resolve(value, self.base.as_ref())),
+            Expansion::Relative => Cow::Owned(resolve(value, self.base.as_deref())),
         })
     }
 
@@ -109,7 +110,7 @@ impl ActiveContext {
             Expansion::Term(iri) => iri.clone(),
             Expansion::Compact(prefix, suffix) => Key::from(concat(prefix, suffix)),
             Expansion::Vocab(mapping) => memo.vocab(mapping, key),
-            Expansion::Relative => Key::from(resolve(key, self.base.as_ref())),
+            Expansion::Relative => Key::from(resolve(key, self.base.as_deref())),
         })
     }
 }

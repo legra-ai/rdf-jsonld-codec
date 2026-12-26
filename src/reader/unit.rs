@@ -35,7 +35,7 @@ impl Unit {
         &self,
         expander: Expander<'_>,
         active: &ActiveContext,
-        base: Option<&Iri<String>>,
+        base: Option<&Arc<Iri<String>>>,
     ) -> Expanded<Option<ActiveContext>> {
         let Self::Document(document) = self else {
             return Ok(None);
@@ -55,7 +55,7 @@ impl Unit {
         &self,
         expander: Expander<'_>,
         active: &ActiveContext,
-        base: Option<&Iri<String>>,
+        base: Option<&Arc<Iri<String>>>,
     ) -> Expanded<Outcome> {
         match self {
             Self::Context(context) => Ok(Outcome::Context(Arc::new(expander.contexts.process(

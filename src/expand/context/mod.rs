@@ -2,6 +2,7 @@
 
 mod active;
 mod define;
+mod define_scope;
 mod iri_expand;
 mod mappings;
 mod memo;
@@ -10,6 +11,9 @@ mod previous;
 mod process;
 mod store;
 mod term;
+mod term_name;
+mod terms;
+mod tree;
 
 pub(crate) use active::ActiveContext;
 pub(crate) use iri_expand::split_compact;

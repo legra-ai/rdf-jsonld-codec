@@ -11,7 +11,7 @@ use crate::json::JsonValue;
 /// error code its body produced.
 #[derive(Debug)]
 pub(crate) struct RemoteDocumentBody {
-    pub(crate) document_url: Iri<String>,
+    pub(crate) document_url: Arc<Iri<String>>,
     pub(crate) body: Option<JsonValue>,
 }
 

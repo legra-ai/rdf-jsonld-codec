@@ -1,11 +1,11 @@
 //! The Create Term Definition algorithm.
 
-use std::collections::HashMap;
 use std::sync::Arc;
 
-use iri_rfc3987::Iri;
-
+use super::define_scope::DefineScope;
 use super::term::{Container, TermDefinition};
+use super::term_name::TermName;
+use super::terms::{Term, Terms};
 use super::{ActiveContext, ContextProcessor, ProcessFlags, split_compact};
 use crate::error::JsonLdErrorCode as Code;
 use crate::expand::halt::{Expanded, Halt};
@@ -13,40 +13,6 @@ use crate::expand::iri::{ends_with_gen_delim, has_keyword_form, is_absolute, is_
 use crate::json::{JsonObject, JsonValue};
 use crate::loss::LossKind;
 use crate::stack::Stack;
-
-/// The local context being defined and the per-term progress markers.
-pub(crate) struct DefineScope<'a> {
-    local: &'a JsonObject,
-    // bounded: one marker per key of the bounded local context.
-    defined: HashMap<String, bool>,
-    base_url: Option<&'a Iri<String>>,
-    protected: bool,
-    flags: ProcessFlags,
-    remote: Vec<String>,
-}
-
-impl<'a> DefineScope<'a> {
-    pub(crate) fn new(
-        local: &'a JsonObject,
-        base_url: Option<&'a Iri<String>>,
-        protected: bool,
-        flags: ProcessFlags,
-        remote: &[String],
-    ) -> Self {
-        Self {
-            local,
-            defined: HashMap::new(),
-            base_url,
-            protected,
-            flags,
-            remote: remote.to_vec(),
-        }
-    }
-
-    fn pending(&self, term: &str) -> bool {
-        self.local.contains_key(term) && self.defined.get(term) != Some(&true)
-    }
-}
 
 const ENTRIES: &[&str] = &[
     "@id",
@@ -133,7 +99,7 @@ impl ContextProcessor<'_> {
             scope.defined.insert(term.to_owned(), true);
             return Ok(());
         }
-        let previous = Arc::make_mut(&mut active.terms).remove(term);
+        let previous = active.terms.remove(term);
         let expanded;
         let (map, simple) = match value {
             JsonValue::Object(map) => (map, false),
@@ -145,24 +111,36 @@ impl ContextProcessor<'_> {
         };
         let Some(definition) = self.build(active, scope, term, map, simple)? else {
             // A keyword-like IRI mapping: ignore the term entirely.
+            scope.has_changes |= previous.is_some();
             scope.defined.insert(term.to_owned(), true);
             return Ok(());
         };
-        if definition.reverse {
-            scope.defined.insert(term.to_owned(), true);
-            Arc::make_mut(&mut active.terms).insert(term.to_owned(), Arc::new(definition));
-            return Ok(());
-        }
-        let definition = match previous {
-            Some(previous) if previous.protected && !scope.flags.override_protected => {
-                if !definition.same_except_protection(&previous) {
+        // A definition that says the same as before is shared, but the nodes
+        // that point to it are copied.
+        let mut bytes = Terms::ENTRY;
+        let entry = match previous {
+            Some(previous)
+                if previous.definition.protected
+                    && !definition.reverse
+                    && !scope.flags.override_protected =>
+            {
+                if !definition.same_except_protection(&previous.definition) {
                     return Err(Halt::code(Code::ProtectedTermRedefinition, term));
                 }
                 previous
             }
-            _ => Arc::new(definition),
+            Some(previous) if *previous.definition == definition => previous,
+            previous => {
+                scope.has_changes = true;
+                bytes += definition.bytes(term);
+                Term {
+                    name: previous.map_or_else(|| TermName::new(term), |previous| previous.name),
+                    definition: Arc::new(definition),
+                }
+            }
         };
-        Arc::make_mut(&mut active.terms).insert(term.to_owned(), definition);
+        self.keep(active, bytes)?;
+        active.terms.insert(entry);
         scope.defined.insert(term.to_owned(), true);
         Ok(())
     }

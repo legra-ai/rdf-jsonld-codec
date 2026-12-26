@@ -9,11 +9,12 @@ use super::ActiveContext;
 use crate::budget::Retained;
 use crate::expand::iri::is_absolute;
 use crate::json::JsonValue;
+use crate::limits::ReadLimits;
 
 struct Entry {
     input: ActiveContext,
     local: JsonValue,
-    base_url: Option<Iri<String>>,
+    base_url: Option<Arc<Iri<String>>>,
     output: ActiveContext,
     /// The term limit the output was accepted under.
     max_terms: usize,
@@ -28,17 +29,23 @@ impl Entry {
         &self,
         input: &ActiveContext,
         local: &JsonValue,
-        base_url: Option<&Iri<String>>,
-        max_terms: usize,
+        base_url: Option<&Arc<Iri<String>>>,
+        limits: &ReadLimits,
     ) -> Option<ActiveContext> {
-        if self.max_terms != max_terms || !self.input.same_mappings(input) {
+        if self.max_terms != limits.max_context_terms || !self.input.same_mappings(input) {
             return None;
         }
         let same_base = self.input.same_base(input) && self.base_url.as_ref() == base_url;
         if !(same_base || self.inherited) || self.local != *local {
             return None;
         }
+        let added = self.output.bytes - self.input.bytes;
+        let bytes = input.bytes.saturating_add(added);
+        if bytes > limits.max_context_bytes {
+            return None;
+        }
         let mut output = self.output.clone();
+        output.bytes = bytes;
         if !same_base {
             // An inherited result passes the base IRIs through.
             output.base.clone_from(&input.base);
@@ -71,29 +78,27 @@ impl ContextMemo {
         &self,
         input: &ActiveContext,
         local: &JsonValue,
-        base_url: Option<&Iri<String>>,
-        max_terms: usize,
+        base_url: Option<&Arc<Iri<String>>>,
+        limits: &ReadLimits,
     ) -> Option<ActiveContext> {
         let entry = self.entry.borrow();
-        entry
-            .as_ref()?
-            .output_for(input, local, base_url, max_terms)
+        entry.as_ref()?.output_for(input, local, base_url, limits)
     }
 
     pub(super) fn put(
         &self,
         input: &ActiveContext,
         local: &JsonValue,
-        base_url: Option<&Iri<String>>,
+        base_url: Option<&Arc<Iri<String>>>,
         output: &ActiveContext,
-        max_terms: usize,
+        limits: &ReadLimits,
     ) {
         *self.entry.borrow_mut() = Some(Entry {
             input: input.clone(),
             local: local.clone(),
             base_url: base_url.cloned(),
             output: output.clone(),
-            max_terms,
+            max_terms: limits.max_context_terms,
             inherited: false,
         });
     }
@@ -149,8 +154,7 @@ impl ActiveContext {
     /// Whether two contexts share their term map and agree on every other
     /// part but the base IRIs.
     fn same_mappings(&self, other: &Self) -> bool {
-        (Arc::ptr_eq(&self.terms, &other.terms)
-            || (self.terms.is_empty() && other.terms.is_empty()))
+        self.terms.is_same(&other.terms)
             && self.vocab == other.vocab
             && self.language == other.language
             && self.direction == other.direction
