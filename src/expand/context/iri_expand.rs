@@ -4,8 +4,10 @@ use std::borrow::Cow;
 use std::sync::Arc;
 
 use super::{ActiveContext, NameMemo};
+use crate::expand::added::AddedText;
+use crate::expand::halt::Expanded;
 use crate::expand::iri::{has_keyword_form, is_absolute, resolve};
-use crate::json::Key;
+use crate::json::{JsonValue, Key};
 
 /// How a value expands, decided without allocating.
 enum Expansion<'a> {
@@ -16,7 +18,7 @@ enum Expansion<'a> {
     /// The IRI of a term definition.
     Term(&'a Key),
     /// A prefix IRI followed by the suffix of a compact IRI.
-    Compact(&'a str, &'a str),
+    Compact(&'a Key, &'a str),
     /// The vocabulary mapping followed by the value.
     Vocab(&'a Arc<str>),
     /// The value resolved against the base IRI.
@@ -102,16 +104,42 @@ impl ActiveContext {
     }
 
     /// [`Self::expand_iri`] for an object member name, as a shared key.
-    /// Term IRIs and repeated vocabulary expansions cost no allocation.
-    pub(crate) fn expand_key(&self, key: &Key, vocab: bool, memo: &NameMemo) -> Option<Key> {
-        Some(match self.classify(key, false, vocab) {
+    /// Term IRIs and repeated expansions cost no allocation. An
+    /// [`AddedText::check`] has to follow.
+    pub(crate) fn expand_key(&self, key: &Key, memo: &NameMemo, added: &AddedText) -> Option<Key> {
+        Some(match self.classify(key, false, true) {
             Expansion::Itself => key.clone(),
             Expansion::Ignored => return None,
             Expansion::Term(iri) => iri.clone(),
-            Expansion::Compact(prefix, suffix) => Key::from(concat(prefix, suffix)),
-            Expansion::Vocab(mapping) => memo.vocab(mapping, key),
-            Expansion::Relative => Key::from(resolve(key, self.base.as_deref())),
+            Expansion::Compact(prefix, suffix) => match prefix.shared() {
+                Some(prefix) => memo.joined(prefix, suffix, key, added),
+                None => Key::from(added.count(concat(prefix, suffix), key)),
+            },
+            Expansion::Vocab(mapping) => memo.joined(mapping, key, key, added),
+            Expansion::Relative => Key::from(added.count(resolve(key, self.base.as_deref()), key)),
         })
+    }
+
+    /// [`Self::expand_iri`] for a part of the expanded item. The IRI of a term
+    /// is shared, and `added` counts what the others have more than `value`.
+    pub(crate) fn expand_value(
+        &self,
+        value: &str,
+        document_relative: bool,
+        vocab: bool,
+        added: &AddedText,
+    ) -> Expanded<Option<JsonValue>> {
+        let joined = match self.classify(value, document_relative, vocab) {
+            Expansion::Itself => return Ok(Some(JsonValue::String(value.to_owned()))),
+            Expansion::Ignored => return Ok(None),
+            Expansion::Term(iri) => return Ok(Some(JsonValue::Shared(iri.clone()))),
+            Expansion::Compact(prefix, suffix) => concat(prefix, suffix),
+            Expansion::Vocab(mapping) => concat(mapping, value),
+            Expansion::Relative => resolve(value, self.base.as_deref()),
+        };
+        let joined = added.count(joined, value);
+        added.check()?;
+        Ok(Some(JsonValue::String(joined)))
     }
 }
 

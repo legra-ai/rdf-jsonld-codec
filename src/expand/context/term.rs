@@ -93,10 +93,10 @@ pub(crate) struct TermDefinition {
     pub(crate) context: Option<Arc<JsonValue>>,
     pub(crate) container: Container,
     pub(crate) direction: Mapping<Direction>,
-    pub(crate) language: Mapping<String>,
+    pub(crate) language: Mapping<Key>,
     pub(crate) index: Option<String>,
     pub(crate) nest: Option<String>,
-    pub(crate) type_mapping: Option<String>,
+    pub(crate) type_mapping: Option<Key>,
 }
 
 impl TermDefinition {
@@ -118,13 +118,14 @@ impl TermDefinition {
                 .map(|item| size_of::<JsonValue>() + item.as_str().map_or(0, str::len))
                 .sum()
         });
-        let text = [&self.index, &self.nest, &self.type_mapping]
+        let text = [&self.index, &self.nest]
             .into_iter()
             .flatten()
             .map(String::len)
             .sum::<usize>();
+        let kind = self.type_mapping.as_ref().map_or(0, |kind| kind.len());
         let iri = self.iri.as_ref().map_or(0, |iri| iri.len());
-        Self::SIZE + term.len() + iri + language + context + text
+        Self::SIZE + term.len() + iri + language + context + text + kind
     }
 
     /// Equality ignoring the protected flag, for protected redefinition.

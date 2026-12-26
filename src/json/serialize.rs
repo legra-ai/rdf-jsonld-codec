@@ -109,6 +109,7 @@ impl JsonValue {
             Self::Number(value) => output.push_str(ryu_js::Buffer::new().format(*value)),
             Self::Integer(digits) => output.push_str(digits),
             Self::String(text) => write_string(text, output),
+            Self::Shared(text) => write_string(text, output),
             Self::Null => output.push_str("null"),
             Self::Array(_) => output.push('['),
             Self::Object(_) => output.push('{'),

@@ -11,7 +11,7 @@ use super::input::EventSource;
 use super::unit::{Outcome, Unit};
 use super::{DecodeError, InputForm, ResourceLimit};
 use crate::expand::context::{ActiveContext, ContextMemo, ContextProcessor, NameMemo, RemoteStore};
-use crate::expand::{Expander, Halt, LimitKind};
+use crate::expand::{AddedText, Expander, Halt, LimitKind};
 use crate::indexes::{IgnoredIndexes, IndexTally};
 use crate::json::{JsonEvent, Key, KeyOrder, TreeBuilder, TreeError, TreeLimits, TreeScratch};
 use crate::limits::ReadLimits;
@@ -128,6 +128,7 @@ impl Document {
     /// Run one unit against the current context and loaded documents.
     pub(super) fn run(&mut self, unit: &Unit) -> Result<Outcome, Halt> {
         let indexes = self.indexes.map(IndexTally::new);
+        let added = AddedText::new(self.limits.max_expanded_bytes);
         let expander = Expander {
             contexts: ContextProcessor {
                 store: &self.store,
@@ -135,6 +136,7 @@ impl Document {
                 limits: &self.limits,
             },
             names: &self.names,
+            added: &added,
             compound_literals: self.compound_literals,
             indexes: indexes.as_ref(),
         };
@@ -300,6 +302,9 @@ pub(super) fn limit_error(kind: LimitKind, limits: &ReadLimits) -> DecodeError {
         }),
         LimitKind::ContextBytes => DecodeError::ResourceLimit(ResourceLimit::ContextBytes {
             limit: limits.max_context_bytes,
+        }),
+        LimitKind::ExpandedBytes => DecodeError::ResourceLimit(ResourceLimit::ExpandedBytes {
+            limit: limits.max_expanded_bytes,
         }),
     }
 }

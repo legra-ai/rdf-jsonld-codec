@@ -21,6 +21,7 @@ pub(crate) enum Halt {
 pub(crate) enum LimitKind {
     ContextTerms,
     ContextBytes,
+    ExpandedBytes,
 }
 
 impl Halt {

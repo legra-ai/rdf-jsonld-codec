@@ -75,6 +75,9 @@ impl JsonValue {
             (Self::Number(left), Self::Number(right)) => Some(left == right),
             (Self::Integer(left), Self::Integer(right))
             | (Self::String(left), Self::String(right)) => Some(left == right),
+            (Self::String(_) | Self::Shared(_), Self::String(_) | Self::Shared(_)) => {
+                Some(self.as_str() == other.as_str())
+            }
             (Self::Array(left), Self::Array(right)) => (left.len() != right.len()).then_some(false),
             (Self::Object(left), Self::Object(right)) if left.is_same(right) => Some(true),
             (Self::Object(left), Self::Object(right)) => {

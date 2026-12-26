@@ -83,6 +83,14 @@ impl Key {
         }
     }
 
+    /// The allocation of a name that has one to itself.
+    pub(crate) fn shared(&self) -> Option<&Arc<str>> {
+        match &self.0 {
+            Repr::Shared(name) => Some(name),
+            Repr::Static(_) | Repr::Placed(_) => None,
+        }
+    }
+
     pub(crate) fn as_str(&self) -> &str {
         match &self.0 {
             Repr::Static(name) => name,

@@ -11,8 +11,8 @@ processing mode, a byte cap and a maximum number of output quads.
 
 A bounded incremental tokenizer feeds the reader. `ReadLimits` bounds
 nesting depth, the size of one JSON token, the size of one retained item,
-the term definitions of an active context, the memory of all active contexts
-in use and the chain of remote contexts.
+the text that expansion adds to it, the term definitions of an active context,
+the memory of all active contexts in use and the chain of remote contexts.
 Nesting depth is 256 by default; `with_max_depth` takes up to 10,000. Reading
 takes no more than 2 MiB of a thread's stack at any depth; see
 [what deep nesting costs](#deep-nesting).
@@ -377,14 +377,40 @@ document and come on top:
 | Memory | Limit |
 | --- | --- |
 | A JSON token longer than the window, which grows to hold it | `with_max_value_bytes`, 1 MiB by default |
-| The item being read, its expansion and the statements walked from it | `with_max_item_bytes`, 16 MiB by default, for the item |
+| The item being read | `with_max_item_bytes`, 16 MiB by default: its text and 16 bytes for each token |
+| Its expansion, and the statements walked from it | the item, and `with_max_expanded_bytes`, 64 MiB by default, for the text that expansion adds; see [long names](#long-names) |
 | Active contexts in use, with those they nest in, and one remembered | `with_max_context_bytes`, 16 MiB by default, and `with_max_context_terms`, 4096 terms by default for each |
 | Remote contexts loaded for the document | the `ContextLimits` of the resolver, which also has a cache of its own |
-| Member names, vocabulary expansions and predicate IRIs seen | 1024 entries in each of three tables, fixed |
+| Member names, vocabulary expansions and predicate IRIs seen | 1024 entries, and 1 MiB of names, in each of three tables, fixed |
 | Stack for nodes, lists and contexts that nest deeper than the thread's stack | `with_max_depth`; see below |
 
 The source has its own memory: `tokio::fs::File` buffers as much as the
 reader asks for.
+
+### Long names
+
+Expansion joins the names of a document to a `@vocab`, a prefix or a base IRI,
+so a long one becomes a part of every name that uses it. The reader holds the
+expansion of one item at a time. `with_max_expanded_bytes` limits the text that
+expansion adds to it, and a document that needs more gets
+`ResourceLimit::ExpandedBytes`. Only what is added counts, so a large literal is
+no problem.
+
+Text that is the same in several places is held once: the IRI of a term, a
+language, a datatype, the key of a map with `@container`, and a member name that
+nodes repeat. This is the peak memory of documents of 0.5 MB, in which 400 values
+or names use one text of 500 KB:
+
+| The long text is | Peak memory | Result |
+| --- | ---: | --- |
+| a `@language`, a datatype, the IRI of a term, or the key of a map | 7 MiB | read |
+| a `@vocab` or prefix, with one name in 400 nodes | 6 MiB | read |
+| a `@vocab`, prefix or `@base`, with 400 different names in one item | 72 MiB | refused at 64 MiB |
+
+Ordinary documents stay far below the limit. Expansion adds 0.5 MiB to the
+vocabulary of schema.org, a file of 1.5 MB, and 19 MiB to an item with 720,000
+short references to a namespace of 30 bytes. An application that raises
+`with_max_item_bytes` may have to raise this limit too.
 
 ### Deep nesting
 
@@ -429,11 +455,8 @@ context defines or changes. A document that reaches the default of 16 MiB gets
 `ResourceLimit::ContextBytes`. The whole schema.org context counts as 0.9 MiB,
 that of ActivityStreams as 45 KiB.
 
-The limit is about contexts, not about what is read with them. A long `@vocab`,
-prefix, `@base` or `@language` becomes a part of every name, IRI or string that
-uses it, and the reader holds these for one item at a time. For example, a
-`@vocab` of 500 KB with 400 different names in one node takes 400 MiB. Use a
-smaller `with_max_value_bytes` for input that you do not trust.
+This limit is about contexts. What is read with them has
+[a limit of its own](#long-names).
 
 Time grows with the size of a document, not with its depth, with one
 exception. JSON-LD validates all contexts inside a term's context each time

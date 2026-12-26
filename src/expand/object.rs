@@ -222,7 +222,7 @@ impl Expander<'_> {
         if !value.is_scalar() {
             return Err(Halt::code(Code::InvalidValueObjectValue, "@value"));
         }
-        if result.contains_key("@language") && !matches!(value, JsonValue::String(_)) {
+        if result.contains_key("@language") && !value.is_string() {
             return Err(Halt::code(Code::InvalidLanguageTaggedValue, "@language"));
         }
         if let Some(kind) = kind

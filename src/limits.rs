@@ -17,6 +17,7 @@ pub struct ReadLimits {
     pub(crate) max_item_bytes: usize,
     pub(crate) max_context_terms: usize,
     pub(crate) max_context_bytes: usize,
+    pub(crate) max_expanded_bytes: usize,
     pub(crate) max_remote_context_depth: usize,
     pub(crate) memory: MemoryPlan,
 }
@@ -29,6 +30,7 @@ impl Default for ReadLimits {
             max_item_bytes: 16 * 1024 * 1024,
             max_context_terms: 4096,
             max_context_bytes: 16 * 1024 * 1024,
+            max_expanded_bytes: 64 * 1024 * 1024,
             max_remote_context_depth: 32,
             memory: MemoryPlan::DEFAULT_PLAN,
         }
@@ -111,6 +113,21 @@ impl ReadLimits {
         self
     }
 
+    /// Most text that expansion may add to one item, which is measured as in
+    /// [`Self::with_max_item_bytes`]. The default is 64 MiB, four times the
+    /// default for the item.
+    ///
+    /// Expansion joins what the document writes to a `@vocab`, a prefix or a
+    /// base IRI: `name` can become `http://schema.org/name`, and here adds 18
+    /// bytes. Only what is added counts, so the size of a literal does not
+    /// matter. Text that several places share counts once: the IRI of a term, a
+    /// language, a datatype, and a property that nodes repeat.
+    #[must_use]
+    pub fn with_max_expanded_bytes(mut self, value: NonZeroUsize) -> Self {
+        self.max_expanded_bytes = value.get();
+        self
+    }
+
     /// Deepest chain of remote contexts; beyond it a `context overflow`.
     #[must_use]
     pub fn with_max_remote_context_depth(mut self, value: NonZeroUsize) -> Self {
@@ -136,6 +153,10 @@ impl ReadLimits {
 
     pub fn max_context_bytes(&self) -> usize {
         self.max_context_bytes
+    }
+
+    pub fn max_expanded_bytes(&self) -> usize {
+        self.max_expanded_bytes
     }
 
     pub fn max_remote_context_depth(&self) -> usize {

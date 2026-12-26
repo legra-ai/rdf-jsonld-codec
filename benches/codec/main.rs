@@ -7,11 +7,12 @@
 //! without `--bench`, as under `cargo test`, a small corpus runs as a smoke
 //! test. `BENCH_RESULTS=<path>` writes one TSV row per subject for
 //! `scripts/competitor_watch.py`. `BENCH_SUBJECT=<index>` runs only that
-//! subject repeatedly, for a profiler. The peak heap of nested contexts is
-//! checked against a bound first.
+//! subject repeatedly, for a profiler. The peak heap of nested contexts and
+//! of long texts is checked against a bound first.
 
 mod contexts;
 mod corpus;
+mod long_text;
 mod measure;
 mod read;
 mod sink;
@@ -95,6 +96,7 @@ fn main() {
         return;
     }
     contexts::check(&ALLOCATOR, &runtime);
+    long_text::check(&ALLOCATOR, &runtime);
     let array = Workload::array(count);
     println!(
         "corpus: {count} nodes, {} and {} bytes",
