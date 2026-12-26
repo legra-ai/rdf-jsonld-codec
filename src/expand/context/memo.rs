@@ -31,6 +31,7 @@ impl Entry {
         local: &JsonValue,
         base_url: Option<&Arc<Iri<String>>>,
         limits: &ReadLimits,
+        max_bytes: usize,
     ) -> Option<ActiveContext> {
         if self.max_terms != limits.max_context_terms || !self.input.same_mappings(input) {
             return None;
@@ -41,7 +42,7 @@ impl Entry {
         }
         let added = self.output.bytes - self.input.bytes;
         let bytes = input.bytes.saturating_add(added);
-        if bytes > limits.max_context_bytes {
+        if bytes > max_bytes {
             return None;
         }
         let mut output = self.output.clone();
@@ -80,9 +81,12 @@ impl ContextMemo {
         local: &JsonValue,
         base_url: Option<&Arc<Iri<String>>>,
         limits: &ReadLimits,
+        max_bytes: usize,
     ) -> Option<ActiveContext> {
         let entry = self.entry.borrow();
-        entry.as_ref()?.output_for(input, local, base_url, limits)
+        entry
+            .as_ref()?
+            .output_for(input, local, base_url, limits, max_bytes)
     }
 
     pub(super) fn put(

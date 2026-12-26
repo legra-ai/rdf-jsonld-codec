@@ -97,14 +97,16 @@ fn a_long_list_of_null_contexts() {
         r#"{{"@context":{{"T":{{"@id":"urn:T","@context":[{}null]}}}},"@id":"urn:s","@type":"T"}}"#,
         "null,".repeat(200_000)
     );
+    let mut options = options();
+    options.limits = options
+        .limits
+        .with_max_context_bytes(NonZeroUsize::new(16 << 20).unwrap());
     assert!(matches!(
-        count(document.clone()),
+        quads_with(document.clone(), Contexts::default(), options),
         Err(DecodeError::ResourceLimit(
             ResourceLimit::ContextBytes { .. }
         ))
     ));
-    let mut options = options();
-    options.limits = options.limits.with_max_context_bytes(NonZeroUsize::MAX);
-    let quads = quads_with(document, Contexts::default(), options);
-    assert_eq!(quads.unwrap().len(), 1);
+    // That is in proportion to the document, so the default allows it.
+    assert_eq!(count(document).unwrap(), 1);
 }

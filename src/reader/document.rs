@@ -10,8 +10,10 @@ use tokio::io::AsyncRead;
 use super::input::EventSource;
 use super::unit::{Outcome, Unit};
 use super::{DecodeError, InputForm, ResourceLimit};
-use crate::expand::context::{ActiveContext, ContextMemo, ContextProcessor, NameMemo, RemoteStore};
-use crate::expand::{AddedText, Expander, Halt, LimitKind};
+use crate::expand::context::{
+    ActiveContext, ContextMemo, ContextProcessor, NameMemo, RemoteDocumentBody, RemoteStore,
+};
+use crate::expand::{AddedText, Expander, Halt};
 use crate::indexes::{IgnoredIndexes, IndexTally};
 use crate::json::{JsonEvent, Key, KeyOrder, TreeBuilder, TreeError, TreeLimits, TreeScratch};
 use crate::limits::ReadLimits;
@@ -46,7 +48,9 @@ pub(super) struct Document {
     pub(super) active: Arc<ActiveContext>,
     /// The context of a top-level object expanded whole, once processed.
     whole: Option<Arc<ActiveContext>>,
-    pub(super) store: RemoteStore,
+    store: RemoteStore,
+    /// The JSON of the contexts that came from elsewhere.
+    loaded_bytes: usize,
     memo: ContextMemo,
     names: NameMemo,
     builder: TreeBuilder,
@@ -83,6 +87,7 @@ impl Document {
             active: Arc::new(active),
             whole: None,
             store: RemoteStore::default(),
+            loaded_bytes: 0,
             memo,
             names,
             builder: TreeBuilder::with_scratch(
@@ -120,20 +125,34 @@ impl Document {
         )
     }
 
+    /// Count the JSON of a context that is not in the document.
+    pub(super) fn count_loaded(&mut self, bytes: usize) {
+        self.loaded_bytes = self.loaded_bytes.saturating_add(bytes);
+    }
+
+    /// Keep the context that `bytes` of JSON at `url` hold.
+    pub(super) fn load(&mut self, url: &Iri<String>, bytes: usize, document: RemoteDocumentBody) {
+        self.count_loaded(bytes);
+        self.store.insert(url.as_str().to_owned(), document);
+    }
+
     /// The context in force at the top level of the document.
     pub(super) fn context(&self) -> &ActiveContext {
         self.whole.as_ref().unwrap_or(&self.active)
     }
 
-    /// Run one unit against the current context and loaded documents.
-    pub(super) fn run(&mut self, unit: &Unit) -> Result<Outcome, Halt> {
+    /// Run one unit against the current context and loaded documents, after
+    /// `read` bytes of this one.
+    pub(super) fn run(&mut self, unit: &Unit, read: usize) -> Result<Outcome, Halt> {
+        let growth = self.limits.growth(read.saturating_add(self.loaded_bytes));
         let indexes = self.indexes.map(IndexTally::new);
-        let added = AddedText::new(self.limits.max_expanded_bytes);
+        let added = AddedText::new(self.limits.max_expanded_bytes.after(growth));
         let expander = Expander {
             contexts: ContextProcessor {
                 store: &self.store,
                 memo: &self.memo,
                 limits: &self.limits,
+                max_bytes: self.limits.max_context_bytes.after(growth),
             },
             names: &self.names,
             added: &added,
@@ -292,19 +311,5 @@ fn tree_error(error: TreeError) -> DecodeError {
         TreeError::Repeated { key } => {
             DecodeError::DataLoss(LostData::new(LossKind::RepeatedMember, key))
         }
-    }
-}
-
-pub(super) fn limit_error(kind: LimitKind, limits: &ReadLimits) -> DecodeError {
-    match kind {
-        LimitKind::ContextTerms => DecodeError::ResourceLimit(ResourceLimit::ContextTerms {
-            limit: limits.max_context_terms,
-        }),
-        LimitKind::ContextBytes => DecodeError::ResourceLimit(ResourceLimit::ContextBytes {
-            limit: limits.max_context_bytes,
-        }),
-        LimitKind::ExpandedBytes => DecodeError::ResourceLimit(ResourceLimit::ExpandedBytes {
-            limit: limits.max_expanded_bytes,
-        }),
     }
 }

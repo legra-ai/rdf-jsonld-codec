@@ -15,4 +15,4 @@ mod value;
 
 pub(crate) use added::AddedText;
 pub(crate) use expander::Expander;
-pub(crate) use halt::{Expanded, Halt, LimitKind};
+pub(crate) use halt::{Expanded, Halt};

@@ -1,5 +1,6 @@
 //! Pull-based JSON-LD to RDF dataset conversion using Tokio I/O.
 
+mod allowance;
 mod budget;
 mod context;
 #[cfg(feature = "document-writer")]

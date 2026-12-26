@@ -59,11 +59,6 @@ fn repeat(number: usize, text: &str) -> String {
     copies.join(",")
 }
 
-#[test]
-fn the_default_is_64_mib() {
-    assert_eq!(ReadLimits::default().max_expanded_bytes(), 64 * MIB);
-}
-
 /// Each of these documents has 0.05 MB, and took 20 to 40 MiB. The benchmark
 /// checks the memory for larger ones.
 #[tokio::test]
