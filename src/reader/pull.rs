@@ -260,7 +260,7 @@ impl<R: AsyncRead + Unpin, L: DocumentLoader> JsonLdReader<R, L> {
                     }
                     other => other,
                 };
-                Some(Unit::Context(context))
+                Some(Unit::Context(context.into_shared_context()))
             }
         };
         let mut document = Document::new(

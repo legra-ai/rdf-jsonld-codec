@@ -4,23 +4,27 @@ use iri_rfc3987::Iri;
 
 use super::reference::Reference;
 
-/// JSON-LD keywords recognised by expansion.
+/// JSON-LD keywords recognised by expansion. Every use of one searches this
+/// list, so those that documents repeat come first.
 pub(crate) const KEYWORDS: &[&str] = &[
+    "@id",
+    "@type",
+    "@value",
+    "@context",
+    "@graph",
+    "@list",
+    "@language",
+    "@set",
     "@base",
     "@container",
-    "@context",
     "@default",
     "@direction",
     "@embed",
     "@explicit",
-    "@graph",
-    "@id",
     "@import",
     "@included",
     "@index",
     "@json",
-    "@language",
-    "@list",
     "@nest",
     "@none",
     "@omitDefault",
@@ -30,9 +34,6 @@ pub(crate) const KEYWORDS: &[&str] = &[
     "@protected",
     "@requireAll",
     "@reverse",
-    "@set",
-    "@type",
-    "@value",
     "@version",
     "@vocab",
 ];

@@ -1,6 +1,7 @@
 //! What a document looks like.
 
-use rdf_jsonld_codec::{DocumentError, ReadLimits};
+use rdf_canonical_form::OrderingLimits;
+use rdf_jsonld_codec::DocumentError;
 
 use super::support::Document;
 
@@ -216,24 +217,16 @@ async fn a_triple_term_is_refused() {
     assert_eq!(error, DocumentError::TripleTerm { predicate });
 }
 
-/// No document is written that the reader cannot be told to accept.
+/// As deep as a graph can be ordered. That is less than what the reader can be
+/// told to accept.
 #[tokio::test]
-async fn nesting_is_bounded_by_what_a_reader_accepts() {
-    let limit = ReadLimits::MAX_DEPTH;
-    let nested = |depth: usize| {
-        let (open, close) = (r#"{"urn:p":"#.repeat(depth), "}".repeat(depth));
-        format!("{open}1{close}")
-    };
-    // The document and its graph take two levels.
-    let mut deep = Document::read(&nested(limit - 2)).await;
+async fn the_deepest_graph_reads_back() {
+    let depth = OrderingLimits::MAX_DEPTH;
+    let (open, close) = (r#"{"urn:p":"#.repeat(depth), "}".repeat(depth));
+    let deep = Document::read(&format!("{open}1{close}")).await;
     let written = deep.write().await;
     assert_eq!(
         Document::read(&written).await.fingerprint(),
         deep.fingerprint()
-    );
-    deep = Document::read(&nested(limit - 1)).await;
-    assert_eq!(
-        deep.try_write().await,
-        Err(DocumentError::Nesting { limit })
     );
 }

@@ -11,7 +11,7 @@ use rdf_structural_model::{
 use super::Node;
 use super::number::{canonical_double, canonical_integer, is_double};
 use crate::jcs::JsonLiteralForm;
-use crate::json::{JsonObject, JsonValue, MemberOrder};
+use crate::json::{JsonObject, JsonValue};
 use crate::loss::{DataLoss, LossKind, LostData};
 use crate::writer::RdfDirection;
 
@@ -203,6 +203,32 @@ impl Converted {
     }
 }
 
+/// The members of a value object that make its literal.
+#[derive(Default)]
+struct ValueParts {
+    raw: Option<JsonValue>,
+    datatype: Option<String>,
+    language: Option<String>,
+    direction: Option<String>,
+}
+
+impl ValueParts {
+    /// Take `value` apart in one pass, without a search for each member.
+    fn of(value: JsonObject) -> Self {
+        let mut parts = Self::default();
+        for (key, value) in value {
+            match (key.as_str(), value) {
+                ("@value", raw) => parts.raw = Some(raw),
+                ("@type", JsonValue::String(text)) => parts.datatype = Some(text),
+                ("@language", JsonValue::String(text)) => parts.language = Some(text),
+                ("@direction", JsonValue::String(text)) => parts.direction = Some(text),
+                _ => {}
+            }
+        }
+        parts
+    }
+}
+
 impl LiteralPolicy {
     /// A policy using the constant terms of an earlier one, if any.
     pub(super) fn new(
@@ -225,11 +251,17 @@ impl LiteralPolicy {
         self.constants
     }
 
-    pub(crate) fn convert(&mut self, mut value: JsonObject) -> Converted {
-        let Some(raw) = value.remove("@value") else {
+    pub(crate) fn convert(&mut self, value: JsonObject) -> Converted {
+        let ValueParts {
+            raw,
+            datatype,
+            language,
+            direction,
+        } = ValueParts::of(value);
+        let Some(raw) = raw else {
             return Converted::Lost(LostData::new(LossKind::FreeFloating, "@value"));
         };
-        let datatype = value.get("@type").and_then(JsonValue::as_str);
+        let datatype = datatype.as_deref();
         if datatype == Some("@json") {
             if self.json == JsonLiteralForm::Jcs
                 && self.data_loss == DataLoss::Refuse
@@ -237,11 +269,11 @@ impl LiteralPolicy {
             {
                 return Converted::Lost(LostData::new(LossKind::RoundedInteger, digits));
             }
-            let lexical = raw.canonical(MemberOrder::Utf8);
+            let lexical = raw.canonical();
             let lexical = self.json.apply(&lexical).unwrap_or(lexical);
             return self.typed(lexical, RDF_JSON, DatatypeOrigin::Written);
         }
-        let language = value.get("@language").and_then(JsonValue::as_str);
+        let language = language.as_deref();
         let (lexical, default_type) = match raw {
             JsonValue::Boolean(flag) => (flag.to_string(), NativeType::Boolean),
             JsonValue::Number(number) if is_double(number) || datatype == Some(XSD_DOUBLE) => {
@@ -262,7 +294,7 @@ impl LiteralPolicy {
         if let Some(datatype) = datatype {
             return self.typed(lexical, datatype, DatatypeOrigin::Written);
         }
-        if let Some(direction) = value.get("@direction").and_then(JsonValue::as_str) {
+        if let Some(direction) = direction.as_deref() {
             match self.rdf_direction {
                 Some(RdfDirection::I18nDatatype) => {
                     let language = language.unwrap_or_default().to_ascii_lowercase();

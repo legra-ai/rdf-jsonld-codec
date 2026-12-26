@@ -12,6 +12,7 @@ use crate::expand::halt::{Expanded, Halt};
 use crate::expand::iri::{ends_with_gen_delim, has_keyword_form, is_absolute, is_blank};
 use crate::json::{JsonObject, JsonValue};
 use crate::loss::LossKind;
+use crate::stack::Stack;
 
 /// The local context being defined and the per-term progress markers.
 pub(crate) struct DefineScope<'a> {
@@ -72,17 +73,28 @@ impl ContextProcessor<'_> {
     ) -> Expanded<Option<String>> {
         if !active.is_keyword(value) && !has_keyword_form(value) {
             if scope.pending(value) {
-                self.define(active, scope, value)?;
+                self.define_first(active, scope, value)?;
             }
             if let Some((prefix, suffix)) = split_compact(value)
                 && prefix != "_"
                 && !suffix.starts_with("//")
                 && scope.pending(prefix)
             {
-                self.define(active, scope, prefix)?;
+                self.define_first(active, scope, prefix)?;
             }
         }
         Ok(active.expand_iri(value, false, vocab))
+    }
+
+    /// Define a term that the one being defined builds on. Each term can
+    /// build on another, so this takes room on the stack.
+    fn define_first(
+        &self,
+        active: &mut ActiveContext,
+        scope: &mut DefineScope<'_>,
+        term: &str,
+    ) -> Expanded<()> {
+        Stack::with_room(|| self.define(active, scope, term))
     }
 
     pub(crate) fn define(
@@ -100,7 +112,8 @@ impl ContextProcessor<'_> {
             return Err(Halt::code(Code::InvalidTermDefinition, "empty term"));
         }
         scope.defined.insert(term.to_owned(), false);
-        let value = scope.local.get(term).cloned().unwrap_or(JsonValue::Null);
+        let local = scope.local;
+        let value = local.get(term).unwrap_or(&JsonValue::Null);
         if active.is_keyword(term) {
             let allowed = term == "@type"
                 && !active.is_1_0()
@@ -121,16 +134,16 @@ impl ContextProcessor<'_> {
             return Ok(());
         }
         let previous = Arc::make_mut(&mut active.terms).remove(term);
-        let (map, simple) = match &value {
-            JsonValue::Null => (JsonObject::from([("@id".into(), JsonValue::Null)]), false),
-            JsonValue::String(text) => (
-                JsonObject::from([("@id".into(), JsonValue::String(text.clone()))]),
-                true,
-            ),
-            JsonValue::Object(map) => (map.clone(), false),
+        let expanded;
+        let (map, simple) = match value {
+            JsonValue::Object(map) => (map, false),
+            JsonValue::Null | JsonValue::String(_) => {
+                expanded = JsonObject::from([("@id".into(), value.clone())]);
+                (&expanded, *value != JsonValue::Null)
+            }
             _ => return Err(Halt::code(Code::InvalidTermDefinition, term)),
         };
-        let Some(definition) = self.build(active, scope, term, &map, simple)? else {
+        let Some(definition) = self.build(active, scope, term, map, simple)? else {
             // A keyword-like IRI mapping: ignore the term entirely.
             scope.defined.insert(term.to_owned(), true);
             return Ok(());
@@ -222,7 +235,8 @@ impl ContextProcessor<'_> {
             let mut remote = scope.remote.clone();
             match self.process_with(active, context, scope.base_url, &mut remote, flags) {
                 Ok(_) => {}
-                Err(Halt::Error(error)) => {
+                // One such error around the cause says it, however deep it is.
+                Err(Halt::Error(error)) if error.code() != Code::InvalidScopedContext => {
                     return Err(Halt::code(Code::InvalidScopedContext, error.to_string()));
                 }
                 Err(other) => return Err(other),
@@ -358,7 +372,7 @@ impl ContextProcessor<'_> {
     ) -> Expanded<String> {
         if let Some((prefix, suffix)) = split_compact(term) {
             if prefix != "_" && !suffix.starts_with("//") && scope.pending(prefix) {
-                self.define(active, scope, prefix)?;
+                self.define_first(active, scope, prefix)?;
             }
             if let Some(iri) = active.term(prefix).and_then(|def| def.iri.as_ref()) {
                 return Ok(format!("{iri}{suffix}"));

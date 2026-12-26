@@ -6,7 +6,7 @@ use super::context::{ActiveContext, Container, ContextProcessor, NameMemo, Proce
 use super::halt::{Expanded, Halt};
 use crate::error::JsonLdErrorCode as Code;
 use crate::indexes::IndexTally;
-use crate::json::{JsonValue, Key, MemberOrder};
+use crate::json::{JsonValue, Key};
 use crate::loss::{DataLoss, LossKind};
 use crate::stack::Stack;
 
@@ -49,7 +49,7 @@ impl Expander<'_> {
             scalar => {
                 if property.is_none() || property == Some("@graph") {
                     if active.data_loss == DataLoss::Refuse {
-                        let text = scalar.canonical(MemberOrder::Utf8);
+                        let text = scalar.canonical();
                         active.lose(LossKind::FreeFloating, &text)?;
                     }
                     return Ok(JsonValue::Null);
@@ -72,7 +72,7 @@ impl Expander<'_> {
         }
     }
 
-    fn array(
+    pub(super) fn array(
         &self,
         active: &ActiveContext,
         property: Option<&str>,
@@ -80,11 +80,34 @@ impl Expander<'_> {
         base_url: Option<&Iri<String>>,
         from_map: bool,
     ) -> Expanded<JsonValue> {
+        let mut result = Vec::new();
+        self.extend(&mut result, active, property, items, base_url, from_map)?;
+        Ok(JsonValue::array(result))
+    }
+
+    /// Add the expanded `items` to `result`. Items of arrays in arrays go
+    /// straight to the outermost one, unless these are lists of lists.
+    fn extend(
+        &self,
+        result: &mut Vec<JsonValue>,
+        active: &ActiveContext,
+        property: Option<&str>,
+        items: &[JsonValue],
+        base_url: Option<&Iri<String>>,
+        from_map: bool,
+    ) -> Expanded<()> {
         let list = property
             .and_then(|name| active.term(name))
             .is_some_and(|definition| definition.container.has(Container::LIST));
-        let mut result = Vec::new();
         for item in items {
+            if let JsonValue::Array(inner) = item
+                && !list
+            {
+                Stack::with_room(|| {
+                    self.extend(result, active, property, inner, base_url, from_map)
+                })?;
+                continue;
+            }
             let mut expanded = self.expand(active, property, item, base_url, from_map)?;
             if list
                 && active.is_1_0()
@@ -94,13 +117,11 @@ impl Expander<'_> {
             {
                 return Err(Halt::code(Code::ListOfLists, property.unwrap_or_default()));
             }
-            if let JsonValue::Array(inner) = &expanded
-                && list
-            {
+            if list && matches!(expanded, JsonValue::Array(_)) {
                 if active.is_1_0() {
                     return Err(Halt::code(Code::ListOfLists, property.unwrap_or_default()));
                 }
-                expanded = list_object(inner.clone());
+                expanded = list_object(expanded.into_array());
             }
             match expanded {
                 JsonValue::Array(inner) => result.extend(inner),
@@ -108,10 +129,10 @@ impl Expander<'_> {
                 other => result.push(other),
             }
         }
-        Ok(JsonValue::Array(result))
+        Ok(())
     }
 }
 
 pub(crate) fn list_object(items: Vec<JsonValue>) -> JsonValue {
-    JsonValue::Object([(Key::from("@list"), JsonValue::Array(items))].into())
+    JsonValue::Object([(Key::from("@list"), JsonValue::array(items))].into())
 }

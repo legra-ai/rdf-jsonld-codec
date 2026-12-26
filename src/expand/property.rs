@@ -8,6 +8,7 @@ use super::object::Entries;
 use crate::error::JsonLdErrorCode as Code;
 use crate::expand::iri::TRIPLE;
 use crate::json::{JsonObject, JsonValue, Key};
+use crate::stack::Stack;
 
 impl Expander<'_> {
     pub(super) fn property_entry(
@@ -52,7 +53,7 @@ impl Expander<'_> {
             && !container.has(Container::ID)
             && !container.has(Container::INDEX)
         {
-            expanded = JsonValue::Array(
+            expanded = JsonValue::array(
                 expanded
                     .into_array()
                     .into_iter()
@@ -116,7 +117,7 @@ impl Expander<'_> {
                 result.push(JsonValue::Object(value));
             }
         }
-        Ok(JsonValue::Array(result))
+        Ok(JsonValue::array(result))
     }
 
     fn index_map(
@@ -153,10 +154,16 @@ impl Expander<'_> {
             }
             let expanded_index = active.expand_iri(index, false, true);
             let none = expanded_index.as_deref() == Some("@none");
-            let items = JsonValue::Array(values.items().to_vec());
-            let items = self
-                .expand(&map_context, Some(key), &items, entries.base_url, true)?
-                .into_array();
+            let items = Stack::with_room(|| {
+                self.array(
+                    &map_context,
+                    Some(key),
+                    values.items(),
+                    entries.base_url,
+                    true,
+                )
+            })?
+            .into_array();
             let is_kept = index_key != "@index" && !items.is_empty();
             if container.has(Container::INDEX) && !none && !is_kept {
                 self.ignore_index(index);
@@ -166,7 +173,7 @@ impl Expander<'_> {
                 result.push(item);
             }
         }
-        Ok(JsonValue::Array(result))
+        Ok(JsonValue::array(result))
     }
 
     fn index_item(
@@ -204,7 +211,7 @@ impl Expander<'_> {
             if let Some(existing) = object.remove(property.as_str()) {
                 values.extend(existing.into_array());
             }
-            object.insert(property.into(), JsonValue::Array(values));
+            object.insert(property.into(), JsonValue::array(values));
         } else if container.has(Container::INDEX) && !object.contains_key("@index") && !none {
             object.insert("@index".into(), JsonValue::String(index.as_str().into()));
         } else if container.has(Container::ID) && !object.contains_key("@id") && !none {
@@ -217,7 +224,7 @@ impl Expander<'_> {
             if let Some(existing) = object.remove("@type") {
                 types.extend(existing.into_array());
             }
-            object.insert("@type".into(), JsonValue::Array(types));
+            object.insert("@type".into(), JsonValue::array(types));
         }
         Ok(item)
     }
@@ -266,20 +273,20 @@ impl Expander<'_> {
         nest: &str,
         values: &JsonValue,
     ) -> Expanded<()> {
-        {
-            for value in values.items() {
-                let JsonValue::Object(nested) = value else {
-                    return Err(Halt::code(Code::InvalidNestValue, nest));
-                };
-                if nested
-                    .keys()
-                    .any(|key| entries.active.is_alias_of(key, "@value"))
-                {
-                    return Err(Halt::code(Code::InvalidNestValue, nest));
-                }
-                self.entries(entries, nested)?;
-                self.nested(entries, nested)?;
+        for value in values.items() {
+            let JsonValue::Object(nested) = value else {
+                return Err(Halt::code(Code::InvalidNestValue, nest));
+            };
+            if nested
+                .keys()
+                .any(|key| entries.active.is_alias_of(key, "@value"))
+            {
+                return Err(Halt::code(Code::InvalidNestValue, nest));
             }
+            Stack::with_room(|| {
+                self.entries(entries, nested)?;
+                self.nested(entries, nested)
+            })?;
         }
         Ok(())
     }
@@ -298,6 +305,6 @@ fn is_graph_object(value: &JsonValue) -> bool {
 fn graph_object(value: JsonValue, name: &Key) -> JsonValue {
     JsonValue::Object(JsonObject::from([(
         Key::from("@graph").in_place_of(name),
-        JsonValue::Array(value.into_array()),
+        JsonValue::array(value.into_array()),
     )]))
 }

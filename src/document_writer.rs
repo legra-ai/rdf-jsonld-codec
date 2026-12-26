@@ -318,3 +318,24 @@ impl DocumentWriter {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use iri_namespace::PrefixMap;
+
+    use super::*;
+
+    /// No document is written that the reader cannot be told to accept.
+    #[test]
+    fn nesting_is_bounded_by_what_a_reader_accepts() {
+        let limit = ReadLimits::MAX_DEPTH;
+        let mut writer = DocumentWriter::new(&DocumentPrefixes::new(&PrefixMap::default()));
+        for _ in DocumentWriter::OUTER..limit {
+            writer.put(Token::Start(Container::Array)).unwrap();
+        }
+        assert_eq!(
+            writer.put(Token::Start(Container::Array)),
+            Err(DocumentError::Nesting { limit })
+        );
+    }
+}

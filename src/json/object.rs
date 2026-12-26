@@ -2,8 +2,9 @@
 
 use std::collections::BTreeMap;
 use std::collections::btree_map;
-use std::fmt;
+use std::sync::Arc;
 
+use super::release::Release;
 use super::{JsonValue, Key};
 use crate::expand::iri::TRIPLE;
 
@@ -20,18 +21,33 @@ const LINEAR: usize = 8;
 /// JSON-LD node and value objects have a handful of members. A sorted
 /// vector holds them in one exact allocation, where a B-tree node costs a
 /// fixed several hundred bytes even for a one-member value object.
+///
+/// An object can be shared: copying it then takes a reference count, however
+/// deep it nests. The first change to a copy gives it members of its own.
 #[derive(Clone, Default)]
 pub(crate) struct JsonObject(Repr);
 
 #[derive(Clone)]
 enum Repr {
+    Own(Members),
+    Shared(Arc<Members>),
+}
+
+impl Default for Repr {
+    fn default() -> Self {
+        Self::Own(Members::default())
+    }
+}
+
+#[derive(Clone)]
+enum Members {
     // bounded: at most SMALL members.
     Small(Vec<(Key, JsonValue)>),
     // bounded: by the item byte limit of the tree it belongs to.
     Large(BTreeMap<Key, JsonValue>),
 }
 
-impl Default for Repr {
+impl Default for Members {
     fn default() -> Self {
         Self::Small(Vec::new())
     }
@@ -42,16 +58,20 @@ impl JsonObject {
         Self::default()
     }
 
+    const fn own(members: Members) -> Self {
+        Self(Repr::Own(members))
+    }
+
     /// An empty object with room for `capacity` members.
     pub(crate) fn with_capacity(capacity: usize) -> Self {
-        Self(Repr::Small(Vec::with_capacity(capacity.min(SMALL))))
+        Self::own(Members::Small(Vec::with_capacity(capacity.min(SMALL))))
     }
 
     /// An object from members in document order; the last of repeated keys
     /// wins.
     pub(crate) fn from_members(mut members: Vec<(Key, JsonValue)>) -> Self {
         if members.len() > SMALL {
-            return Self(Repr::Large(members.into_iter().collect()));
+            return Self::own(Members::Large(members.into_iter().collect()));
         }
         // A stable sort keeps repeated keys in document order; keep the last.
         members.sort_by(|(left, _), (right, _)| left.cmp(right));
@@ -63,7 +83,73 @@ impl JsonObject {
                 index += 1;
             }
         }
-        Self(Repr::Small(members))
+        Self::own(Members::Small(members))
+    }
+
+    /// An object from members that are in key order and have no repeats.
+    pub(super) fn from_sorted(members: Vec<(Key, JsonValue)>) -> Self {
+        Self::own(if members.len() > SMALL {
+            Members::Large(members.into_iter().collect())
+        } else {
+            Members::Small(members)
+        })
+    }
+
+    /// This object, made cheap to copy.
+    pub(super) fn into_shared(mut self) -> Self {
+        Self(match std::mem::take(&mut self.0) {
+            Repr::Own(members) => Repr::Shared(Arc::new(members)),
+            shared => shared,
+        })
+    }
+
+    pub(super) fn is_shared(&self) -> bool {
+        matches!(self.0, Repr::Shared(_))
+    }
+
+    /// Whether both share their members.
+    pub(super) fn is_same(&self, other: &Self) -> bool {
+        match (&self.0, &other.0) {
+            (Repr::Shared(left), Repr::Shared(right)) => Arc::ptr_eq(left, right),
+            _ => false,
+        }
+    }
+
+    /// Move what nests in this object to `release`, and drop the rest.
+    pub(super) fn detach(&mut self, release: &mut Release) {
+        let members = match std::mem::take(&mut self.0) {
+            Repr::Own(members) => members,
+            // Another object that shares them drops them.
+            Repr::Shared(members) => match Arc::into_inner(members) {
+                Some(members) => members,
+                None => return,
+            },
+        };
+        match members {
+            Members::Small(mut list) => release.detach(list.iter_mut().map(|(_, value)| value)),
+            Members::Large(mut map) => release.detach(map.values_mut()),
+        }
+    }
+
+    #[inline]
+    fn members(&self) -> &Members {
+        match &self.0 {
+            Repr::Own(members) => members,
+            Repr::Shared(members) => members,
+        }
+    }
+
+    /// The members, which this object then no longer shares.
+    #[inline]
+    fn members_mut(&mut self) -> &mut Members {
+        if let Repr::Shared(members) = &mut self.0 {
+            let own = std::mem::take(Arc::make_mut(members));
+            self.0 = Repr::Own(own);
+        }
+        match &mut self.0 {
+            Repr::Own(members) => members,
+            Repr::Shared(_) => unreachable!("the members were just made its own"),
+        }
     }
 
     /// The first name that `members`, in document order, repeat.
@@ -93,16 +179,16 @@ impl JsonObject {
     }
 
     pub(crate) fn get(&self, key: &str) -> Option<&JsonValue> {
-        match &self.0 {
-            Repr::Small(members) => Self::position(members, key).map(|at| &members[at].1),
-            Repr::Large(map) => map.get(key),
+        match self.members() {
+            Members::Small(members) => Self::position(members, key).map(|at| &members[at].1),
+            Members::Large(map) => map.get(key),
         }
     }
 
     pub(crate) fn get_mut(&mut self, key: &str) -> Option<&mut JsonValue> {
-        match &mut self.0 {
-            Repr::Small(members) => Self::position(members, key).map(|at| &mut members[at].1),
-            Repr::Large(map) => map.get_mut(key),
+        match self.members_mut() {
+            Members::Small(members) => Self::position(members, key).map(|at| &mut members[at].1),
+            Members::Large(map) => map.get_mut(key),
         }
     }
 
@@ -118,13 +204,15 @@ impl JsonObject {
             .any(|keyword| self.contains_key(keyword))
     }
 
+    #[inline]
     pub(crate) fn len(&self) -> usize {
-        match &self.0 {
-            Repr::Small(members) => members.len(),
-            Repr::Large(map) => map.len(),
+        match self.members() {
+            Members::Small(members) => members.len(),
+            Members::Large(map) => map.len(),
         }
     }
 
+    #[inline]
     pub(crate) fn is_empty(&self) -> bool {
         self.len() == 0
     }
@@ -138,23 +226,23 @@ impl JsonObject {
     }
 
     pub(crate) fn remove(&mut self, key: &str) -> Option<JsonValue> {
-        match &mut self.0 {
-            Repr::Small(members) => Self::position(members, key).map(|at| members.remove(at).1),
-            Repr::Large(map) => map.remove(key),
+        match self.members_mut() {
+            Members::Small(members) => Self::position(members, key).map(|at| members.remove(at).1),
+            Members::Large(map) => map.remove(key),
         }
     }
 
     /// The value of `key`, inserting `default()` when absent.
     pub(crate) fn slot(&mut self, key: Key, default: impl FnOnce() -> JsonValue) -> &mut JsonValue {
-        if let Repr::Small(members) = &mut self.0
+        if let Members::Small(members) = self.members_mut()
             && members.len() == SMALL
             && Self::find(members, &key).is_err()
         {
             let map = std::mem::take(members).into_iter().collect();
-            self.0 = Repr::Large(map);
+            self.0 = Repr::Own(Members::Large(map));
         }
-        match &mut self.0 {
-            Repr::Small(members) => {
+        match self.members_mut() {
+            Members::Small(members) => {
                 let at = match Self::find(members, &key) {
                     Ok(at) => at,
                     Err(at) => {
@@ -164,14 +252,15 @@ impl JsonObject {
                 };
                 &mut members[at].1
             }
-            Repr::Large(map) => map.entry(key).or_insert_with(default),
+            Members::Large(map) => map.entry(key).or_insert_with(default),
         }
     }
 
+    #[inline]
     pub(crate) fn iter(&self) -> Iter<'_> {
-        match &self.0 {
-            Repr::Small(members) => Iter::Small(members.iter()),
-            Repr::Large(map) => Iter::Large(map.iter()),
+        match self.members() {
+            Members::Small(members) => Iter::Small(members.iter()),
+            Members::Large(map) => Iter::Large(map.iter()),
         }
     }
 
@@ -227,10 +316,14 @@ impl IntoIterator for JsonObject {
     type Item = (Key, JsonValue);
     type IntoIter = IntoIter;
 
-    fn into_iter(self) -> IntoIter {
-        match self.0 {
-            Repr::Small(members) => IntoIter::Small(members.into_iter()),
-            Repr::Large(map) => IntoIter::Large(map.into_iter()),
+    fn into_iter(mut self) -> IntoIter {
+        let members = match std::mem::take(&mut self.0) {
+            Repr::Own(members) => members,
+            Repr::Shared(members) => Arc::unwrap_or_clone(members),
+        };
+        match members {
+            Members::Small(members) => IntoIter::Small(members.into_iter()),
+            Members::Large(map) => IntoIter::Large(map.into_iter()),
         }
     }
 }
@@ -250,14 +343,11 @@ impl<const N: usize> From<[(Key, JsonValue); N]> for JsonObject {
     }
 }
 
-impl PartialEq for JsonObject {
-    fn eq(&self, other: &Self) -> bool {
-        self.len() == other.len() && self.iter().eq(other.iter())
-    }
-}
-
-impl fmt::Debug for JsonObject {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.debug_map().entries(self.iter()).finish()
+impl Drop for JsonObject {
+    #[inline]
+    fn drop(&mut self) {
+        if self.iter().any(|(_, value)| value.is_container()) {
+            Release::if_due(|release| self.detach(release));
+        }
     }
 }

@@ -192,15 +192,13 @@ impl TreeBuilder {
                             key: key.as_str().to_owned(),
                         });
                     }
-                    JsonValue::Object(JsonObject::from_members(
-                        self.scratch.members.drain(start..).collect(),
-                    ))
+                    JsonValue::object(self.scratch.members.drain(start..).collect())
                 }
                 _ => JsonValue::Null,
             },
             JsonEvent::EndArray => match self.scratch.stack.pop() {
                 Some(Frame::Array { start }) => {
-                    JsonValue::Array(self.scratch.items.drain(start..).collect())
+                    JsonValue::array(self.scratch.items.drain(start..).collect())
                 }
                 _ => JsonValue::Null,
             },
@@ -226,6 +224,11 @@ impl TreeBuilder {
             }
             Some(Frame::Object { pending, .. }) => {
                 if let Some(key) = pending.take() {
+                    let value = if value.is_container() && key == "@context" {
+                        value.into_shared_context()
+                    } else {
+                        value
+                    };
                     self.scratch.members.push((key, value));
                 }
                 None

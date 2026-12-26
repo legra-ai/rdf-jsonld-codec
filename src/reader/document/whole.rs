@@ -87,7 +87,11 @@ impl Document {
                         self.builder.count_first(members.bytes);
                         let value = self.tree(source, first, None).await?;
                         members.bytes = self.builder.last_bytes();
-                        value
+                        if key.as_str() == "@context" {
+                            value.into_shared_context()
+                        } else {
+                            value
+                        }
                     };
                     members.list.push((key, value));
                 }
@@ -109,7 +113,7 @@ impl Document {
                 key.as_str(),
             )));
         }
-        Ok(JsonValue::Object(JsonObject::from_members(members.list)))
+        Ok(JsonValue::object(members.list))
     }
 
     async fn graph_array<R: AsyncRead + Unpin>(
@@ -124,7 +128,7 @@ impl Document {
         loop {
             let first = Self::event(source).await?;
             if first == JsonEvent::EndArray {
-                return Ok(Graph::Whole(JsonValue::Array(items)));
+                return Ok(Graph::Whole(JsonValue::array(items)));
             }
             // An item of an array that may stream has the whole limit to
             // itself, as it will have once the array streams.

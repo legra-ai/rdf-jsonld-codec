@@ -111,6 +111,9 @@ pub(crate) struct RdfWalker {
 }
 
 impl RdfWalker {
+    /// How deep nodes nest in most documents.
+    const FEW_FRAMES: usize = 8;
+
     pub(crate) fn new(
         rdf_direction: Option<RdfDirection>,
         json: JsonLiteralForm,
@@ -238,9 +241,11 @@ impl RdfWalker {
 
     /// Walk the node of `frame` next.
     pub(super) fn open(&mut self, frame: NodeFrame) {
-        // Frames are few and large: grow one at a time, kept across items.
         self.unlabelled += usize::from(frame.unlabelled);
-        self.frames.reserve_exact(1);
+        if self.frames.len() < Self::FEW_FRAMES {
+            // Frames are large: grow one at a time, kept across items.
+            self.frames.reserve_exact(1);
+        }
         self.frames.push(frame);
         self.tasks.push(Task::Node);
     }

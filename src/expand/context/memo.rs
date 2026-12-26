@@ -138,17 +138,10 @@ impl JsonValue {
     /// What is left of `budget` after this value's text and nodes, or
     /// `None` when they exceed it.
     fn text_within(&self, budget: usize) -> Option<usize> {
-        let text = self.as_str().map_or(0, str::len);
-        let budget = budget.checked_sub(Self::weight(text))?;
-        match self {
-            Self::Array(items) => items
-                .iter()
-                .try_fold(budget, |rest, item| item.text_within(rest)),
-            Self::Object(object) => object.iter().try_fold(budget, |rest, (key, value)| {
-                value.text_within(rest.checked_sub(key.len())?)
-            }),
-            _ => Some(budget),
-        }
+        self.descendants().try_fold(budget, |rest, (key, value)| {
+            let text = value.as_str().map_or(0, str::len) + key.map_or(0, |key| key.len());
+            rest.checked_sub(Self::weight(text))
+        })
     }
 }
 

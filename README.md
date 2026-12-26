@@ -12,9 +12,9 @@ processing mode, a byte cap and a maximum number of output quads.
 A bounded incremental tokenizer feeds the reader. `ReadLimits` bounds
 nesting depth, the size of one JSON token, the size of one retained item,
 the term definitions of an active context and the chain of remote contexts.
-Nesting depth is 256 by default and at most 512. Reading takes no more than
-2 MiB of a thread's stack; where contexts and nodes nest deeper than fits, the
-stack grows on the heap.
+Nesting depth is 256 by default; `with_max_depth` takes up to 10,000. Reading
+takes no more than 2 MiB of a thread's stack at any depth; see
+[what deep nesting costs](#deep-nesting).
 Blank nodes take no memory. JSON-LD cannot always expand a
 member before later members of its object are known, for example when
 `@context` follows data, so the reader retains one item at a time: one
@@ -380,9 +380,41 @@ document and come on top:
 | Active and remembered contexts | `with_max_context_terms`, 4096 terms by default |
 | Remote contexts loaded for the document | the `ContextLimits` of the resolver, which also has a cache of its own |
 | Member names, vocabulary expansions and predicate IRIs seen | 1024 entries in each of three tables, fixed |
+| Stack for nodes, lists and contexts that nest deeper than the thread's stack | `with_max_depth`; see below |
 
 The source has its own memory: `tokio::fs::File` buffers as much as the
 reader asks for.
+
+### Deep nesting
+
+Expansion and context processing call themselves for each level of the
+document. When 128 KiB of the thread's stack are left, the stack goes on in
+4 MiB segments on the heap, which are released as the calls return. What
+copies, compares, writes and drops values needs no such segments.
+
+Measured at 10,000 levels on an Apple Silicon laptop, optimized, with the
+memory of the whole process, which is 1.5 MiB before it reads:
+
+| Each level is | Time | Peak memory |
+| --- | ---: | ---: |
+| an array in an array, or in an `@json` value | 1 ms | 8 MiB |
+| a context in a term of the context before it | 5 ms | 21 MiB |
+| a `@list` in a `@list` | 5 ms | 28 MiB |
+| a node object in a property of the one before it | 8 ms | 100 MiB |
+
+The stack is about 5 KiB of that for each nested node object. A build without
+optimization takes about three times as much stack.
+
+This stack is not part of the item limit: only the depth limit bounds it. A
+chain of remote contexts continues the nesting from one document into the
+next, so for contexts the bound is the depth limit times
+`with_max_remote_context_depth`.
+
+Time grows with the size of a document, not with its depth, with one
+exception. JSON-LD validates all contexts inside a term's context each time
+the term is used. So a document that nests contexts and also uses every one of
+them takes time with the square of the depth: 50 ms for 1,000 levels, 10 s
+for 10,000. Keep the default depth for input that you do not trust.
 
 ## Performance
 
