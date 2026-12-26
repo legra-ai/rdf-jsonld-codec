@@ -151,9 +151,13 @@ pub(crate) struct LossTally<'a> {
     data_loss: DataLoss,
     /// Whether the contexts come from the caller and not from the document.
     is_callers: bool,
+    /// Whether a term without a valid IRI is a loss and not an error.
+    ignores_terms: bool,
     known: &'a LossLog,
     noted: RefCell<LossLog>,
-    bases: Cell<usize>,
+    /// Losses that each place in the document tells, also where the context
+    /// is one that was processed before.
+    placed: Cell<usize>,
     in_contexts: Cell<usize>,
 }
 
@@ -162,11 +166,22 @@ impl<'a> LossTally<'a> {
         Self {
             data_loss,
             is_callers,
+            ignores_terms: false,
             known,
             noted: RefCell::default(),
-            bases: Cell::new(0),
+            placed: Cell::new(0),
             in_contexts: Cell::new(0),
         }
+    }
+
+    /// Ignore terms without a valid IRI if `ignores`.
+    pub(crate) const fn ignoring_terms(mut self, ignores: bool) -> Self {
+        self.ignores_terms = ignores;
+        self
+    }
+
+    pub(crate) const fn ignores_terms(&self) -> bool {
+        self.ignores_terms
     }
 
     pub(crate) fn finish(self) -> LossLog {
@@ -198,7 +213,17 @@ impl<'a> LossTally<'a> {
     /// matter how often the context is processed.
     #[cold]
     pub(crate) fn lose_in_context(&self, kind: LossKind, text: &str) -> Expanded<()> {
-        let lost = LostData::new(kind, text);
+        self.lose_once(LostData::new(kind, text))
+    }
+
+    /// Leave out `term`, which its context has as `name`.
+    #[cold]
+    pub(crate) fn ignore_term(&self, term: &str, name: Option<&Key>) -> Expanded<()> {
+        self.placed.set(self.placed.get() + 1);
+        self.lose_once(LostData::new(LossKind::InvalidTerm, term).of(name))
+    }
+
+    fn lose_once(&self, lost: LostData) -> Expanded<()> {
         match self.data_loss {
             DataLoss::Allow => self.note_once(lost),
             DataLoss::Refuse => return Err(Halt::Lost(lost)),
@@ -216,12 +241,8 @@ impl<'a> LossTally<'a> {
         if self.is_callers || self.data_loss == DataLoss::Refuse {
             return Err(Halt::code(Code::InvalidBaseIri, text));
         }
-        let lost = LostData::new(LossKind::InvalidBase, text);
-        self.bases.set(self.bases.get() + 1);
-        self.note_once(match name {
-            Some(name) => lost.of_member(name),
-            None => lost,
-        });
+        self.placed.set(self.placed.get() + 1);
+        self.note_once(LostData::new(LossKind::InvalidBase, text).of(name));
         Ok(())
     }
 
@@ -230,10 +251,10 @@ impl<'a> LossTally<'a> {
         self.noted.borrow_mut().note_once(self.known, lost);
     }
 
-    /// How many invalid base IRIs, and how many parts of contexts in all,
-    /// contexts have lost so far, also those that were noted before.
+    /// How many losses that each place tells, and how many in all, contexts
+    /// have had so far, also those that were noted before.
     pub(crate) const fn of_contexts(&self) -> (usize, usize) {
-        (self.bases.get(), self.in_contexts.get())
+        (self.placed.get(), self.in_contexts.get())
     }
 }
 

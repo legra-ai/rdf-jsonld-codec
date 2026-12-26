@@ -13,6 +13,9 @@ pub(crate) enum Halt {
     Load(Iri<String>),
     /// A configured resource bound was reached.
     Limit(ResourceLimit),
+    /// The definition of a term has no valid IRI where it needs one. Whoever
+    /// defines the term makes it an error, or ignores the term.
+    Term(JsonLdError),
     /// Part of the document would be left out, which the caller refuses.
     Lost(LostData),
 }
@@ -20,6 +23,10 @@ pub(crate) enum Halt {
 impl Halt {
     pub(crate) fn code(code: JsonLdErrorCode, detail: impl Into<String>) -> Self {
         Self::Error(JsonLdError::new(code, detail))
+    }
+
+    pub(crate) fn term(code: JsonLdErrorCode, term: &str) -> Self {
+        Self::Term(JsonLdError::new(code, term))
     }
 }
 

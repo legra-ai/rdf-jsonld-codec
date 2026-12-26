@@ -287,7 +287,9 @@ impl<R: AsyncRead + Unpin, L: DocumentLoader> JsonLdReader<R, L> {
                 options.limits.memory,
                 options.data_loss,
                 options.integers,
-                options.data_loss == DataLoss::Refuse || options.ignored_indexes,
+                options.data_loss == DataLoss::Refuse
+                    || options.ignored_indexes
+                    || options.ignore_invalid_terms,
                 buffers.lexer,
             ),
             document,
@@ -450,7 +452,7 @@ impl<R: AsyncRead + Unpin, L: DocumentLoader> JsonLdReader<R, L> {
                 self.walker.walk(expanded);
                 self.walking = true;
             }
-            Err(Halt::Error(error)) => return Err(DecodeError::Syntax(error)),
+            Err(Halt::Error(error) | Halt::Term(error)) => return Err(DecodeError::Syntax(error)),
             Err(Halt::Lost(lost)) => return Err(DecodeError::DataLoss(lost)),
             Err(Halt::Limit(limit)) => return Err(DecodeError::ResourceLimit(limit)),
             Err(Halt::Load(url)) => {
@@ -466,7 +468,8 @@ impl<R: AsyncRead + Unpin, L: DocumentLoader> JsonLdReader<R, L> {
     #[inline(never)]
     fn run(&mut self, unit: &Unit) -> Result<Outcome, Halt> {
         let known = &self.identities.losses;
-        let losses = LossTally::new(self.options.data_loss, unit.is_callers(), known);
+        let losses = LossTally::new(self.options.data_loss, unit.is_callers(), known)
+            .ignoring_terms(self.options.ignore_invalid_terms);
         let result = self.document.run(unit, self.source.bytes_read(), &losses);
         if !matches!(result, Err(Halt::Load(_))) {
             let noted = losses.finish();
