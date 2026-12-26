@@ -18,9 +18,13 @@ pub(crate) enum MemberOrder {
 }
 
 impl JsonValue {
-    /// Parse one complete JSON text. Nonfinite numbers are rejected.
-    pub(crate) fn parse_slice(bytes: &[u8], limits: LexerLimits) -> Result<Self, JsonSyntaxError> {
-        let mut lexer = JsonLexer::for_slice(bytes, limits);
+    /// Parse one complete JSON document, which may start with a byte order
+    /// mark. Nonfinite numbers are rejected.
+    pub(crate) fn parse_document(
+        bytes: &[u8],
+        limits: LexerLimits,
+    ) -> Result<Self, JsonSyntaxError> {
+        let mut lexer = JsonLexer::for_slice(bytes, limits).of_document();
         let mut builder = TreeBuilder::new(
             TreeLimits {
                 max_bytes: usize::MAX,

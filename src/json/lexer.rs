@@ -1,6 +1,7 @@
 //! A push lexer: callers feed byte chunks and pull complete events.
 
 use rdf_structural_model::DocumentPosition;
+use rdf_winnow::ByteOrderMark;
 
 use super::error::{JsonSyntaxError, JsonSyntaxReason};
 use super::scan::{self, Literal, Scan, StringToken};
@@ -47,6 +48,9 @@ pub(crate) struct JsonLexer {
     /// leaves the window is counted on the way.
     front: DocumentPosition,
     complete: bool,
+    /// `false` until the start of a document was seen, with its byte order
+    /// mark if it has one.
+    begun: bool,
     stack: Vec<Container>,
     expect: Expect,
     limits: LexerLimits,
@@ -70,6 +74,7 @@ impl JsonLexer {
             position: 0,
             front: DocumentPosition::START,
             complete: false,
+            begun: true,
             stack: buffers.stack,
             expect: Expect::Value,
             limits,
@@ -77,6 +82,13 @@ impl JsonLexer {
             rounded: None,
             keeps_integers: false,
         }
+    }
+
+    /// Skip a byte order mark at the very start of the input, which is a
+    /// document of its own and not a text inside one.
+    pub(crate) fn of_document(mut self) -> Self {
+        self.begun = false;
+        self
     }
 
     /// Give integers that a double may not equal as [`JsonEvent::Integer`].
@@ -174,6 +186,9 @@ impl JsonLexer {
     /// After the top-level value, returns `Ok(None)` until input is
     /// complete, then reports trailing content or [`Step::End`].
     pub(crate) fn next(&mut self) -> Result<Step, JsonSyntaxError> {
+        if !self.begun && !self.begin() {
+            return Ok(Step::NeedInput);
+        }
         loop {
             self.skip_whitespace();
             let Some(&byte) = self.input().get(self.position) else {
@@ -213,6 +228,16 @@ impl JsonLexer {
                 Expect::FirstValueOrEnd | Expect::Value => return self.value(byte),
             }
         }
+    }
+
+    /// Start after a byte order mark if the input has one. `false` when more
+    /// input is needed to tell. The mark counts in positions.
+    #[cold]
+    fn begin(&mut self) -> bool {
+        let skip = ByteOrderMark::skip(self.input(), self.complete);
+        self.position = skip.unwrap_or(0);
+        self.begun = skip.is_some();
+        self.begun
     }
 
     fn exhausted(&self) -> Result<Step, JsonSyntaxError> {
