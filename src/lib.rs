@@ -6,6 +6,7 @@ mod context;
 mod document_writer;
 mod error;
 mod expand;
+mod indexes;
 mod jcs;
 mod json;
 mod limit;
@@ -23,6 +24,7 @@ pub use context::{
 #[cfg(feature = "document-writer")]
 pub use document_writer::{DocumentError, DocumentPrefixes, DocumentWriter, NameRole};
 pub use error::{JsonLdError, JsonLdErrorCode};
+pub use indexes::IgnoredIndexes;
 pub use jcs::JsonLiteralForm;
 pub use json::{JsonSyntaxError, JsonSyntaxReason};
 pub use limits::ReadLimits;

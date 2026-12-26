@@ -109,7 +109,10 @@ impl Expander<'_> {
                 }
             }
             "@index" => match value {
-                JsonValue::String(_) => value.clone(),
+                JsonValue::String(_) => {
+                    self.ignore_index(key);
+                    value.clone()
+                }
                 _ => return Err(Halt::code(Code::InvalidIndexValue, key)),
             },
             "@list" => {

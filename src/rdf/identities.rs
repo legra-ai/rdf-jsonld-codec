@@ -4,6 +4,7 @@ use iri_rfc3987::Iri;
 
 use super::Node;
 use super::blank::BlankNodes;
+use super::named_graphs::NamedGraphs;
 use crate::expand::iri::is_blank;
 use crate::json::{Key, NameTable};
 use crate::loss::LostData;
@@ -13,6 +14,7 @@ use crate::loss::LostData;
 #[derive(Debug)]
 pub(crate) struct Identities {
     pub(crate) blanks: BlankNodes,
+    pub(crate) graphs: NamedGraphs,
     // bounded: by the table.
     predicates: Predicates,
     /// The first reference that was not a node since the last look.
@@ -32,6 +34,7 @@ impl Identities {
     pub(crate) fn new(scope: Iri<String>, tables: IdentityTables) -> Self {
         Self {
             blanks: BlankNodes::new(scope),
+            graphs: NamedGraphs::default(),
             predicates: tables.predicates,
             lost: None,
         }

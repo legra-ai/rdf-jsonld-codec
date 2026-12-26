@@ -258,8 +258,8 @@ async fn a_named_graph_without_statements_is_refused_where_it_is() {
         ),
         (
             r#"{"@id":"ex:g","@graph":[{"@id":"_:h","@graph":{}}]}"#,
-            "@graph\":{",
-            "_:h",
+            "@graph\":[",
+            "ex:g",
         ),
         (r#"[{"@graph":null}]"#, "@graph", "@graph"),
         (
@@ -280,6 +280,52 @@ async fn a_named_graph_without_statements_is_refused_where_it_is() {
         assert_eq!(position.byte_offset(), start as u64, "{json}");
         assert_eq!(lost.position(), Some(position), "{json}");
     }
+}
+
+/// The parts of a named graph can be anywhere in the document.
+#[tokio::test]
+async fn an_empty_part_of_a_named_graph_is_no_loss() {
+    let full = |name: &str| format!(r#"{{"@id":"{name}","@graph":{{"@id":"ex:s","ex:p":"o"}}}}"#);
+    let empty = |name: &str| format!(r#"{{"@id":"{name}","@graph":[]}}"#);
+    for name in ["ex:g", "_:g"] {
+        for parts in [
+            [empty(name), full(name), empty(name)],
+            [full(name), empty(name), full("ex:other")],
+            [full("ex:other"), empty(name), full(name)],
+        ] {
+            for json in [
+                format!("[{}]", parts.join(",")),
+                format!(r#"{{"@graph":[{}]}}"#, parts.join(",")),
+            ] {
+                for form in [InputForm::General, InputForm::Streaming] {
+                    let mut settings = options(DataLoss::Refuse);
+                    settings.form = form;
+                    let allowed = read(&json, options(DataLoss::Allow)).await.unwrap();
+                    assert_eq!(read(&json, settings).await.unwrap(), allowed, "{json}");
+                }
+            }
+        }
+    }
+    // A blank node is no IRI, and the first of two empty graphs is reported.
+    let json = format!("[{},{},{}]", full("_:g"), empty("ex:g"), empty("ex:h"));
+    let (lost, position) = lost_at(&json, options(DataLoss::Refuse)).await;
+    assert_eq!((lost.kind(), lost.text()), (LossKind::EmptyGraph, "ex:g"));
+    let start = full("_:g").len() + 2 + empty("ex:g").find("\"@graph").unwrap();
+    assert_eq!(position.byte_offset(), start as u64);
+}
+
+/// So many empty graphs that the reader does not wait for the end.
+#[tokio::test]
+async fn many_empty_graphs_are_refused_early() {
+    let empty: Vec<_> = (0..2000)
+        .map(|number| format!(r#"{{"@id":"ex:g{number}","@graph":[]}}"#))
+        .collect();
+    let json = format!(
+        r#"[{},{{"@id":"ex:g0","@graph":{{"ex:p":1}}}}]"#,
+        empty.join(",")
+    );
+    let lost = lost(&json, options(DataLoss::Refuse)).await;
+    assert_eq!((lost.kind(), lost.text()), (LossKind::EmptyGraph, "ex:g0"));
 }
 
 /// Places stay right when the window moves over a document that is larger.

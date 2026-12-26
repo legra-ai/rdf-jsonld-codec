@@ -20,6 +20,7 @@ use crate::error::{JsonLdError, JsonLdErrorCode};
 use crate::expand::Halt;
 use crate::expand::context::{ActiveContext, RemoteDocumentBody};
 use crate::expand::iri::KeywordSet;
+use crate::indexes::IgnoredIndexes;
 use crate::json::{JsonValue, LexerLimits};
 use crate::limit::LimitedInput;
 use crate::loss::{DataLoss, LossKind, LostData};
@@ -145,6 +146,14 @@ impl<R: AsyncRead + Unpin, L> JsonLdReader<R, L> {
         self.walker.datatype_origin()
     }
 
+    /// The indexes that were left out so far; all of them once the reader has
+    /// returned `None`. `None` unless [`ReadOptions::ignored_indexes`] asked
+    /// for it.
+    #[must_use]
+    pub const fn ignored_indexes(&self) -> Option<IgnoredIndexes> {
+        self.document.indexes()
+    }
+
     /// Which node object of the document the last statement came from.
     ///
     /// A blank node without a label is mentioned only in statements of one
@@ -254,6 +263,18 @@ impl<R: AsyncRead + Unpin, L: DocumentLoader> JsonLdReader<R, L> {
                 Some(Unit::Context(context))
             }
         };
+        let mut document = Document::new(
+            options.form,
+            options.limits,
+            options.rdf_direction == Some(RdfDirection::CompoundLiteral),
+            active,
+            buffers.contexts,
+            buffers.names,
+            buffers.tree,
+        );
+        if options.ignored_indexes {
+            document = document.counting_indexes();
+        }
         Ok(Self {
             source: EventSource::new(
                 LimitedInput::new(input, options.max_bytes),
@@ -261,17 +282,10 @@ impl<R: AsyncRead + Unpin, L: DocumentLoader> JsonLdReader<R, L> {
                 options.limits.memory,
                 options.data_loss,
                 options.integers,
+                options.data_loss == DataLoss::Refuse || options.ignored_indexes,
                 buffers.lexer,
             ),
-            document: Document::new(
-                options.form,
-                options.limits,
-                options.rdf_direction == Some(RdfDirection::CompoundLiteral),
-                active,
-                buffers.contexts,
-                buffers.names,
-                buffers.tree,
-            ),
+            document,
             resolver,
             identities: Identities::new(options.scope.clone(), buffers.identities),
             walker: RdfWalker::new(
@@ -415,7 +429,12 @@ impl<R: AsyncRead + Unpin, L: DocumentLoader> JsonLdReader<R, L> {
             Some(unit) => unit,
             None => match self.document.next_unit(&mut self.source).await? {
                 Next::Unit(unit) => unit,
-                Next::End => return Ok(false),
+                Next::End => {
+                    return match self.identities.graphs.take_first_empty() {
+                        Some(lost) => Err(DecodeError::DataLoss(lost)),
+                        None => Ok(false),
+                    };
+                }
             },
         };
         match self.document.run(&unit) {

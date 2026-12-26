@@ -218,6 +218,7 @@ async fn decode(
         triple_terms: false,
         expanded_term_prefixes: false,
         data_loss: DataLoss::Allow,
+        ignored_indexes: false,
         limits: ReadLimits::default(),
     };
     let mut reader = JsonLdReader::with_resolver(bytes, options, resolver.clone())?;

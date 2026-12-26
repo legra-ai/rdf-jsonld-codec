@@ -215,10 +215,8 @@ impl RdfWalker {
                         self.tasks.pop();
                         let frame = self.frames.pop().expect("the frame of the task");
                         self.unlabelled -= usize::from(frame.unlabelled);
-                        if self.data_loss == DataLoss::Refuse
-                            && let Some(lost) = frame.empty_graph()
-                        {
-                            ids.lose(lost);
+                        if self.data_loss == DataLoss::Refuse {
+                            frame.note_graph(ids);
                         }
                     }
                 }
@@ -351,18 +349,33 @@ impl NodeFrame {
         self.types.take().map(Part::Types)
     }
 
-    /// The loss of the graph that this node names, if it has no statement.
-    fn empty_graph(&self) -> Option<LostData> {
-        let named = self.rare.as_ref()?.named.as_ref()?;
+    /// Note whether the graph that this node names, if any, has statements.
+    fn note_graph(&self, ids: &mut Identities) {
+        let member = self.rare.as_ref().and_then(|rare| rare.named.as_ref());
+        let (Some(member), Some(name)) = (member, &self.subject) else {
+            return;
+        };
         if self.has_statements {
-            return None;
+            // No other node object can mention an unlabelled graph.
+            if !self.unlabelled {
+                ids.graphs.fill(name);
+            }
+            return;
         }
-        let text = match self.subject.as_ref()? {
+        let text = match name {
             Node::Iri(name) => Cow::Borrowed(name.as_str()),
             Node::Blank(name) => BlankNodes::document_label(name.label())
                 .map_or(Cow::Borrowed("@graph"), |label| format!("_:{label}").into()),
         };
-        Some(LostData::new(LossKind::EmptyGraph, text).of_member(named))
+        let lost = LostData::new(LossKind::EmptyGraph, text).of_member(member);
+        let lost = if self.unlabelled {
+            Some(lost)
+        } else {
+            ids.graphs.leave_empty(name, lost)
+        };
+        if let Some(lost) = lost {
+            ids.lose(lost);
+        }
     }
 
     pub(super) fn graph(&self) -> GraphRef {

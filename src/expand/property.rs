@@ -154,8 +154,14 @@ impl Expander<'_> {
             let expanded_index = active.expand_iri(index, false, true);
             let none = expanded_index.as_deref() == Some("@none");
             let items = JsonValue::Array(values.items().to_vec());
-            let items = self.expand(&map_context, Some(key), &items, entries.base_url, true)?;
-            for item in items.into_array() {
+            let items = self
+                .expand(&map_context, Some(key), &items, entries.base_url, true)?
+                .into_array();
+            let is_kept = index_key != "@index" && !items.is_empty();
+            if container.has(Container::INDEX) && !none && !is_kept {
+                self.ignore_index(index);
+            }
+            for item in items {
                 let item = self.index_item(active, container, &index_key, index, none, item)?;
                 result.push(item);
             }

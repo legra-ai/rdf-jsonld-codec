@@ -5,6 +5,7 @@ use iri_rfc3987::Iri;
 use super::context::{ActiveContext, Container, ContextProcessor, NameMemo, ProcessFlags};
 use super::halt::{Expanded, Halt};
 use crate::error::JsonLdErrorCode as Code;
+use crate::indexes::IndexTally;
 use crate::json::{JsonValue, Key, MemberOrder};
 use crate::loss::{DataLoss, LossKind};
 use crate::stack::Stack;
@@ -16,9 +17,18 @@ pub(crate) struct Expander<'a> {
     pub(crate) names: &'a NameMemo,
     /// Whether a value with a base direction becomes a node of its own.
     pub(crate) compound_literals: bool,
+    /// Counts the indexes, if that was asked for.
+    pub(crate) indexes: Option<&'a IndexTally>,
 }
 
 impl Expander<'_> {
+    /// Note the index `name`, which no statement will have.
+    pub(super) fn ignore_index(&self, name: &Key) {
+        if let Some(indexes) = self.indexes {
+            indexes.add(name);
+        }
+    }
+
     /// Expand one element. A `Null` result means the element vanished.
     pub(crate) fn expand(
         &self,
