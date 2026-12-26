@@ -1980,7 +1980,7 @@ dependencies = [
 
 [[package]]
 name = "rdf-jsonld-codec"
-version = "0.0.25"
+version = "0.0.26"
 dependencies = [
  "borrow-or-share",
  "iri-namespace",
