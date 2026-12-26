@@ -8,10 +8,11 @@ use super::define_scope::DefineScope;
 use super::previous::Previous;
 use super::{ActiveContext, ContextMemo, Direction, RemoteStore};
 use crate::error::JsonLdErrorCode as Code;
-use crate::expand::halt::{Expanded, Halt, LimitKind};
+use crate::expand::halt::{Expanded, Halt};
 use crate::expand::iri::{is_absolute, is_blank, resolve, resolve_absolute};
 use crate::json::{JsonObject, JsonValue};
 use crate::limits::ReadLimits;
+use crate::reader::ResourceLimit;
 use crate::stack::Stack;
 
 /// Flags of one context processing invocation.
@@ -36,6 +37,8 @@ pub(crate) struct ContextProcessor<'a> {
     pub(crate) store: &'a RemoteStore,
     pub(crate) memo: &'a ContextMemo,
     pub(crate) limits: &'a ReadLimits,
+    /// Most memory of the active contexts in use, by now.
+    pub(crate) max_bytes: usize,
 }
 
 impl ContextProcessor<'_> {
@@ -47,7 +50,11 @@ impl ContextProcessor<'_> {
         flags: ProcessFlags,
     ) -> Expanded<ActiveContext> {
         let memoizable = flags.propagate && flags.validate_scoped && !flags.override_protected;
-        if memoizable && let Some(output) = self.memo.get(active, local, base_url, self.limits) {
+        if memoizable
+            && let Some(output) =
+                self.memo
+                    .get(active, local, base_url, self.limits, self.max_bytes)
+        {
             return Ok(output);
         }
         let output = self.process_with(active, local, base_url, &mut Vec::new(), flags)?;
@@ -60,8 +67,10 @@ impl ContextProcessor<'_> {
     /// Count `bytes` that `active` keeps and the contexts around it do not.
     pub(super) fn keep(&self, active: &mut ActiveContext, bytes: usize) -> Expanded<()> {
         active.bytes = active.bytes.saturating_add(bytes);
-        if active.bytes > self.limits.max_context_bytes {
-            return Err(Halt::Limit(LimitKind::ContextBytes));
+        if active.bytes > self.max_bytes {
+            return Err(Halt::Limit(ResourceLimit::ContextBytes {
+                limit: self.max_bytes,
+            }));
         }
         Ok(())
     }
@@ -296,7 +305,9 @@ impl ContextProcessor<'_> {
             (result.terms, result.bytes) = before;
         }
         if result.terms.len() > self.limits.max_context_terms {
-            return Err(Halt::Limit(LimitKind::ContextTerms));
+            return Err(Halt::Limit(ResourceLimit::ContextTerms {
+                limit: self.limits.max_context_terms,
+            }));
         }
         Ok(())
     }

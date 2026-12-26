@@ -2,7 +2,8 @@
 
 use std::cell::Cell;
 
-use super::halt::{Expanded, Halt, LimitKind};
+use super::halt::{Expanded, Halt};
+use crate::reader::ResourceLimit;
 
 /// Counts the text that one attempt to expand an item adds to it.
 #[derive(Debug)]
@@ -31,7 +32,9 @@ impl AddedText {
     #[inline]
     pub(super) fn check(&self) -> Expanded<()> {
         if self.bytes.get() > self.limit {
-            return Err(Halt::Limit(LimitKind::ExpandedBytes));
+            return Err(Halt::Limit(ResourceLimit::ExpandedBytes {
+                limit: self.limit,
+            }));
         }
         Ok(())
     }

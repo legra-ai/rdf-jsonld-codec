@@ -9,7 +9,7 @@ use rdf_structural_model::{
 };
 use tokio::io::AsyncRead;
 
-use super::document::{Document, Next, limit_error};
+use super::document::{Document, Next};
 use super::input::EventSource;
 use super::lent::LentQuad;
 use super::unit::{Outcome, Unit};
@@ -273,6 +273,9 @@ impl<R: AsyncRead + Unpin, L: DocumentLoader> JsonLdReader<R, L> {
             buffers.names,
             buffers.tree,
         );
+        if let Some(ExpandContext::Json(text)) = &options.expand_context {
+            document.count_loaded(text.len());
+        }
         if options.ignored_indexes {
             document = document.counting_indexes();
         }
@@ -438,7 +441,7 @@ impl<R: AsyncRead + Unpin, L: DocumentLoader> JsonLdReader<R, L> {
                 }
             },
         };
-        match self.document.run(&unit) {
+        match self.document.run(&unit, self.source.bytes_read()) {
             Ok(Outcome::Context(active)) => self.document.active = active,
             Ok(Outcome::Expanded(expanded)) => {
                 self.walker.walk(expanded);
@@ -446,7 +449,7 @@ impl<R: AsyncRead + Unpin, L: DocumentLoader> JsonLdReader<R, L> {
             }
             Err(Halt::Error(error)) => return Err(DecodeError::Syntax(error)),
             Err(Halt::Lost(lost)) => return Err(DecodeError::DataLoss(lost)),
-            Err(Halt::Limit(kind)) => return Err(limit_error(kind, &self.options.limits)),
+            Err(Halt::Limit(limit)) => return Err(DecodeError::ResourceLimit(limit)),
             Err(Halt::Load(url)) => {
                 self.load(url).await?;
                 self.pending = Some(unit);
@@ -480,8 +483,9 @@ impl<R: AsyncRead + Unpin, L: DocumentLoader> JsonLdReader<R, L> {
             max_depth: self.options.limits.max_depth,
         };
         let body = JsonValue::parse_document(resolved.body(), lexer).ok();
-        self.document.store.insert(
-            url.as_str().to_owned(),
+        self.document.load(
+            &url,
+            resolved.body().len(),
             RemoteDocumentBody {
                 document_url: Arc::new(resolved.document_url().clone()),
                 body,

@@ -47,11 +47,6 @@ fn terms(name: &str, number: usize) -> String {
     format!("{{{}}}", terms.join(","))
 }
 
-#[test]
-fn the_default_is_16_mib() {
-    assert_eq!(ReadLimits::default().max_context_bytes(), 16 * MIB);
-}
-
 /// Each `@vocab` continues the one around it, so all of them together have
 /// the square of the text of the document.
 #[tokio::test]

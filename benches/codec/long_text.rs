@@ -27,7 +27,7 @@ impl Heap {
     const fn most(self, document: usize) -> usize {
         match self {
             Self::Shared | Self::Streamed => 9 * document + MIB,
-            Self::Limited => 64 * MIB + 9 * document + MIB,
+            Self::Limited => 16 * MIB + (32 + 9) * document + MIB,
         }
     }
 }

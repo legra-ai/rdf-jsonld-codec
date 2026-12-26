@@ -4,6 +4,7 @@ use std::num::NonZeroUsize;
 
 use memory_budget::reader::{MemoryBudget, MemoryBudgetError};
 
+use crate::allowance::Allowance;
 use crate::budget::MemoryPlan;
 
 /// Resource bounds applied while reading one document.
@@ -16,8 +17,8 @@ pub struct ReadLimits {
     pub(crate) max_value_bytes: usize,
     pub(crate) max_item_bytes: usize,
     pub(crate) max_context_terms: usize,
-    pub(crate) max_context_bytes: usize,
-    pub(crate) max_expanded_bytes: usize,
+    pub(crate) max_context_bytes: Allowance,
+    pub(crate) max_expanded_bytes: Allowance,
     pub(crate) max_remote_context_depth: usize,
     pub(crate) memory: MemoryPlan,
 }
@@ -29,8 +30,8 @@ impl Default for ReadLimits {
             max_value_bytes: 1024 * 1024,
             max_item_bytes: 16 * 1024 * 1024,
             max_context_terms: 4096,
-            max_context_bytes: 16 * 1024 * 1024,
-            max_expanded_bytes: 64 * 1024 * 1024,
+            max_context_bytes: Allowance::Growing,
+            max_expanded_bytes: Allowance::Growing,
             max_remote_context_depth: 32,
             memory: MemoryPlan::DEFAULT_PLAN,
         }
@@ -100,8 +101,12 @@ impl ReadLimits {
     }
 
     /// Most memory of the active contexts that are in use at the same time: a
-    /// context and all those that it is nested in or made from. The default is
-    /// 16 MiB.
+    /// context and all those that it is nested in or made from.
+    ///
+    /// The default is 16 MiB and 32 bytes for each byte read so far, of the
+    /// document and of the contexts loaded for it. Bytes beyond
+    /// [`Self::with_max_item_bytes`] do not count, so that a long stream does
+    /// not raise it without end.
     ///
     /// A context shares with the ones around it whatever it does not change.
     /// What it adds counts: about 256 bytes for each term it defines, and all
@@ -109,13 +114,13 @@ impl ReadLimits {
     /// level.
     #[must_use]
     pub fn with_max_context_bytes(mut self, value: NonZeroUsize) -> Self {
-        self.max_context_bytes = value.get();
+        self.max_context_bytes = Allowance::Fixed(value.get());
         self
     }
 
     /// Most text that expansion may add to one item, which is measured as in
-    /// [`Self::with_max_item_bytes`]. The default is 64 MiB, four times the
-    /// default for the item.
+    /// [`Self::with_max_item_bytes`]. The default is as for
+    /// [`Self::with_max_context_bytes`].
     ///
     /// Expansion joins what the document writes to a `@vocab`, a prefix or a
     /// base IRI: `name` can become `http://schema.org/name`, and here adds 18
@@ -124,7 +129,7 @@ impl ReadLimits {
     /// language, a datatype, and a property that nodes repeat.
     #[must_use]
     pub fn with_max_expanded_bytes(mut self, value: NonZeroUsize) -> Self {
-        self.max_expanded_bytes = value.get();
+        self.max_expanded_bytes = Allowance::Fixed(value.get());
         self
     }
 
@@ -133,6 +138,12 @@ impl ReadLimits {
     pub fn with_max_remote_context_depth(mut self, value: NonZeroUsize) -> Self {
         self.max_remote_context_depth = value.get();
         self
+    }
+
+    /// The bytes that raise a growing limit after `read` bytes of JSON: an item
+    /// has no more.
+    pub(crate) fn growth(&self, read: usize) -> usize {
+        read.min(self.max_item_bytes)
     }
 
     pub fn max_depth(&self) -> usize {
@@ -151,12 +162,14 @@ impl ReadLimits {
         self.max_context_terms
     }
 
-    pub fn max_context_bytes(&self) -> usize {
-        self.max_context_bytes
+    /// `None` for the default, which grows with the document.
+    pub fn max_context_bytes(&self) -> Option<usize> {
+        self.max_context_bytes.fixed()
     }
 
-    pub fn max_expanded_bytes(&self) -> usize {
-        self.max_expanded_bytes
+    /// `None` for the default, which grows with the document.
+    pub fn max_expanded_bytes(&self) -> Option<usize> {
+        self.max_expanded_bytes.fixed()
     }
 
     pub fn max_remote_context_depth(&self) -> usize {

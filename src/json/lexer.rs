@@ -199,6 +199,11 @@ impl JsonLexer {
         self.front.byte_offset() + (index - self.counted) as u64
     }
 
+    /// The bytes of the document up to the end of the last event.
+    pub(crate) fn bytes_read(&self) -> u64 {
+        self.offset(self.position)
+    }
+
     fn input(&self) -> &[u8] {
         &self.window[..self.end]
     }

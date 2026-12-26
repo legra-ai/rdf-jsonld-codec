@@ -72,6 +72,11 @@ impl<R: AsyncRead + Unpin> EventSource<R> {
         self.lexer.position_of(None)
     }
 
+    /// How much of the document the events so far came from.
+    pub(super) fn bytes_read(&self) -> usize {
+        usize::try_from(self.lexer.bytes_read()).unwrap_or(usize::MAX)
+    }
+
     /// The next event, or `None` after the complete top-level value.
     pub(super) async fn next(&mut self) -> Result<Option<JsonEvent>, DecodeError> {
         loop {

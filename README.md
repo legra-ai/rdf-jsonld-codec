@@ -378,14 +378,30 @@ document and come on top:
 | --- | --- |
 | A JSON token longer than the window, which grows to hold it | `with_max_value_bytes`, 1 MiB by default |
 | The item being read | `with_max_item_bytes`, 16 MiB by default: its text and 16 bytes for each token |
-| Its expansion, and the statements walked from it | the item, and `with_max_expanded_bytes`, 64 MiB by default, for the text that expansion adds; see [long names](#long-names) |
-| Active contexts in use, with those they nest in, and one remembered | `with_max_context_bytes`, 16 MiB by default, and `with_max_context_terms`, 4096 terms by default for each |
+| Its expansion, and the statements walked from it | the item, and `with_max_expanded_bytes` for the text that expansion adds, which [grows](#limits-that-grow) by default |
+| Active contexts in use, with those they nest in, and one remembered | `with_max_context_bytes`, which [grows](#limits-that-grow) by default, and `with_max_context_terms`, 4096 terms by default for each |
 | Remote contexts loaded for the document | the `ContextLimits` of the resolver, which also has a cache of its own |
 | Member names, vocabulary expansions and predicate IRIs seen | 1024 entries, and 1 MiB of names, in each of three tables, fixed |
 | Stack for nodes, lists and contexts that nest deeper than the thread's stack | `with_max_depth`; see below |
 
 The source has its own memory: `tokio::fs::File` buffers as much as the
 reader asks for.
+
+### Limits that grow
+
+A small document that takes much memory is an attack. A large one may need memory
+in proportion. So the default of `with_max_context_bytes` and of
+`with_max_expanded_bytes` is not a number: it is 16 MiB, and 32 bytes for each
+byte read so far. Bytes of contexts from a `ContextResolver` or
+`ReadOptions::expand_context` count like those of the document. Bytes beyond
+`with_max_item_bytes` do not count: only one item is held, and a long stream must
+not raise the limits without end. With all defaults, neither limit exceeds
+528 MiB. A limit that a program sets is exactly what it says.
+
+`with_max_context_terms` stays a number, because it limits time: a property with
+a context of its own processes that context each time a node uses it. With 4,000
+terms, 2,000 uses take seconds, in a document of 0.06 MB. A program that reads
+large contexts from sources that it trusts can raise it.
 
 ### Long names
 
@@ -405,12 +421,11 @@ or names use one text of 500 KB:
 | --- | ---: | --- |
 | a `@language`, a datatype, the IRI of a term, or the key of a map | 7 MiB | read |
 | a `@vocab` or prefix, with one name in 400 nodes | 6 MiB | read |
-| a `@vocab`, prefix or `@base`, with 400 different names in one item | 72 MiB | refused at 64 MiB |
+| a `@vocab`, prefix or `@base`, with 400 different names in one item | 39 MiB | refused at 31 MiB |
 
 Ordinary documents stay far below the limit. Expansion adds 0.5 MiB to the
 vocabulary of schema.org, a file of 1.5 MB, and 19 MiB to an item with 720,000
-short references to a namespace of 30 bytes. An application that raises
-`with_max_item_bytes` may have to raise this limit too.
+short references to a namespace of 30 bytes.
 
 ### Deep nesting
 
@@ -451,9 +466,21 @@ uses a term of its own context:
 A relative `@vocab` or `@base`, and a term whose IRI starts with that of
 another one, can still make the text itself longer at each level. The limit
 `with_max_context_bytes` counts it, with about 256 bytes for each term that a
-context defines or changes. A document that reaches the default of 16 MiB gets
+context defines or changes. A document that needs more gets
 `ResourceLimit::ContextBytes`. The whole schema.org context counts as 0.9 MiB,
 that of ActivityStreams as 45 KiB.
+
+The default limit is in proportion to the document. Contexts whose `@vocab`
+adds 1,000 bytes to the one around it need the square of that, and are refused:
+
+| Levels | Size | Peak heap |
+| --- | ---: | ---: |
+| 250 | 0.26 MB | 25 MiB |
+| 1,000 | 1.04 MB | 49 MiB |
+| 4,000 | 4.14 MB | 148 MiB |
+
+One context of 200,000 terms, 2.5 MB, takes 79 MiB and is read, if
+`with_max_context_terms` allows it.
 
 This limit is about contexts. What is read with them has
 [a limit of its own](#long-names).
