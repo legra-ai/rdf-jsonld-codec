@@ -16,7 +16,7 @@ borrow-or-share = "0.2"
 iri-rfc3987 = "0.3.22"
 memory-budget = { version = "0.1.35", default-features = false }
 rdf-structural-model = "0.7.39"
-rdf-winnow = "0.1.6"
+rdf-winnow = "0.1.7"
 ryu-js = "1"
 serde_json = "1"
 stacker = "0.1.25"

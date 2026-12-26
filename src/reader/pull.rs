@@ -41,6 +41,10 @@ enum State {
 /// expanded one at a time; a top-level object that is itself a node is
 /// retained whole within [`crate::ReadLimits::max_item_bytes`]. Statements
 /// of an expanded item are produced one per call, not collected.
+///
+/// One byte order mark at the very start of the source, or of a context
+/// document, is skipped. It counts in positions, which are those in the
+/// source.
 pub struct JsonLdReader<R: AsyncRead + Unpin, L = NoDocumentLoader> {
     source: EventSource<R>,
     document: Document,
@@ -239,7 +243,7 @@ impl<R: AsyncRead + Unpin, L: DocumentLoader> JsonLdReader<R, L> {
             }
             Some(ExpandContext::Json(text)) => {
                 let value =
-                    JsonValue::parse_slice(text.as_bytes(), lexer).map_err(DecodeError::Json)?;
+                    JsonValue::parse_document(text.as_bytes(), lexer).map_err(DecodeError::Json)?;
                 let context = match value {
                     JsonValue::Object(mut object) if object.contains_key("@context") => {
                         object.remove("@context").unwrap_or(JsonValue::Null)
@@ -454,7 +458,7 @@ impl<R: AsyncRead + Unpin, L: DocumentLoader> JsonLdReader<R, L> {
             max_value_bytes: self.options.limits.max_value_bytes,
             max_depth: self.options.limits.max_depth,
         };
-        let body = JsonValue::parse_slice(resolved.body(), lexer).ok();
+        let body = JsonValue::parse_document(resolved.body(), lexer).ok();
         self.document.store.insert(
             url.as_str().to_owned(),
             RemoteDocumentBody {
