@@ -1,0 +1,282 @@
+//! [`LossLog`] — what a reader left out and has not told yet.
+
+use std::cell::{Cell, RefCell};
+use std::collections::hash_map::RandomState;
+use std::collections::{HashSet, VecDeque};
+use std::hash::BuildHasher;
+
+use crate::error::JsonLdErrorCode as Code;
+use crate::expand::{Expanded, Halt};
+use crate::json::Key;
+use crate::loss::{DataLoss, LossKind, LostData};
+
+/// The losses that wait for the caller to ask. One that never asks pays for
+/// a bounded number of them, and a document without losses for none.
+#[derive(Debug, Default)]
+pub(crate) struct LossLog(Option<Box<Waiting>>);
+
+#[derive(Debug, Default)]
+struct Waiting {
+    // bounded: by `LossLog::MOST`.
+    bases: VecDeque<LostData>,
+    /// All kinds but [`LossKind::InvalidBase`].
+    // bounded: by `LossLog::MOST`.
+    others: VecDeque<LostData>,
+    omitted: u64,
+    /// Losses of contexts, which are processed more than once.
+    seen: Option<Seen>,
+}
+
+impl LossLog {
+    /// How many losses of each sort may wait.
+    const MOST: usize = 1024;
+
+    /// Note that `text` is left out. Without room it is only counted.
+    pub(crate) fn note(&mut self, kind: LossKind, text: impl AsRef<str>) {
+        self.note_with(kind, || LostData::new(kind, text));
+    }
+
+    /// Note the loss of a reference that is not an absolute IRI.
+    pub(crate) fn note_reference(&mut self, text: &str) {
+        self.note_with(LossKind::InvalidIri, || LostData::reference(text));
+    }
+
+    pub(crate) fn push(&mut self, lost: LostData) {
+        self.note_with(lost.kind(), || lost);
+    }
+
+    fn note_with(&mut self, kind: LossKind, lost: impl FnOnce() -> LostData) {
+        let waiting = self.0.get_or_insert_default();
+        let list = match kind {
+            LossKind::InvalidBase => &mut waiting.bases,
+            _ => &mut waiting.others,
+        };
+        if list.len() < Self::MOST {
+            list.push_back(lost());
+        } else {
+            waiting.omitted += 1;
+        }
+    }
+
+    /// The next loss to tell: an invalid base IRI first, as it can be the
+    /// cause of others.
+    pub(crate) fn take(&mut self) -> Option<LostData> {
+        let waiting = self.0.as_mut()?;
+        let base = waiting.bases.pop_front();
+        base.or_else(|| waiting.others.pop_front())
+    }
+
+    /// How many losses there was no room for.
+    pub(crate) const fn omitted(&self) -> u64 {
+        match &self.0 {
+            Some(waiting) => waiting.omitted,
+            None => 0,
+        }
+    }
+
+    /// Add what `attempt` noted.
+    pub(crate) fn absorb(&mut self, attempt: Self) {
+        if let Some(attempt) = attempt.0 {
+            self.add(*attempt);
+        }
+    }
+
+    #[cold]
+    fn add(&mut self, attempt: Waiting) {
+        for lost in attempt.bases.into_iter().chain(attempt.others) {
+            self.push(lost);
+        }
+        let waiting = self.0.get_or_insert_default();
+        waiting.omitted += attempt.omitted;
+        match (&mut waiting.seen, attempt.seen) {
+            (Some(seen), Some(more)) => more.hashes.into_iter().for_each(|hash| {
+                seen.add(hash);
+            }),
+            (seen @ None, more) => *seen = more,
+            (Some(_), None) => {}
+        }
+    }
+
+    fn seen(&self) -> Option<&Seen> {
+        self.0.as_ref()?.seen.as_ref()
+    }
+
+    /// Note a loss of a context that `self` and `known` have not seen.
+    fn note_once(&mut self, known: &Self, lost: LostData) {
+        let known = known.seen();
+        let seen = &mut self.0.get_or_insert_default().seen;
+        let seen = seen.get_or_insert_with(|| known.map(Seen::empty).unwrap_or_default());
+        let hash = seen.hash(&lost);
+        if !known.is_some_and(|known| known.hashes.contains(&hash)) && seen.add(hash) {
+            self.push(lost);
+        }
+    }
+}
+
+/// Keyed hashes of losses.
+#[derive(Debug, Default)]
+struct Seen {
+    hasher: RandomState,
+    // bounded: by `LossLog::MOST`.
+    hashes: HashSet<u64>,
+}
+
+impl Seen {
+    /// Another one that gives the same hashes.
+    fn empty(&self) -> Self {
+        Self {
+            hasher: self.hasher.clone(),
+            hashes: HashSet::new(),
+        }
+    }
+
+    fn hash(&self, lost: &LostData) -> u64 {
+        let place = lost.position().map(|place| place.byte_offset());
+        self.hasher.hash_one((lost.kind(), lost.text(), place))
+    }
+
+    /// Whether `hash` is new, as far as there was room to remember.
+    fn add(&mut self, hash: u64) -> bool {
+        if self.hashes.len() < LossLog::MOST {
+            return self.hashes.insert(hash);
+        }
+        !self.hashes.contains(&hash)
+    }
+}
+
+/// Takes the losses of one attempt to expand a part of the document. A part
+/// that has to wait for a remote context is expanded again, so they count
+/// only once an attempt is the last.
+pub(crate) struct LossTally<'a> {
+    data_loss: DataLoss,
+    /// Whether the contexts come from the caller and not from the document.
+    is_callers: bool,
+    known: &'a LossLog,
+    noted: RefCell<LossLog>,
+    bases: Cell<usize>,
+    in_contexts: Cell<usize>,
+}
+
+impl<'a> LossTally<'a> {
+    pub(crate) fn new(data_loss: DataLoss, is_callers: bool, known: &'a LossLog) -> Self {
+        Self {
+            data_loss,
+            is_callers,
+            known,
+            noted: RefCell::default(),
+            bases: Cell::new(0),
+            in_contexts: Cell::new(0),
+        }
+    }
+
+    pub(crate) fn finish(self) -> LossLog {
+        self.noted.into_inner()
+    }
+
+    /// Note that `text` is left out, or stop if that is not allowed.
+    #[cold]
+    pub(crate) fn lose(&self, kind: LossKind, text: &str) -> Expanded<()> {
+        match self.data_loss {
+            DataLoss::Allow => self.noted.borrow_mut().note(kind, text),
+            DataLoss::Refuse => return Err(Halt::Lost(LostData::new(kind, text))),
+        }
+        Ok(())
+    }
+
+    /// As [`Self::lose`], because of the member `name`.
+    #[cold]
+    pub(crate) fn lose_member(&self, kind: LossKind, text: &str, name: &Key) -> Expanded<()> {
+        let lost = || LostData::new(kind, text).of_member(name);
+        match self.data_loss {
+            DataLoss::Allow => self.noted.borrow_mut().note_with(kind, lost),
+            DataLoss::Refuse => return Err(Halt::Lost(lost())),
+        }
+        Ok(())
+    }
+
+    /// As [`Self::lose`], for a part of a context. That is noted once, no
+    /// matter how often the context is processed.
+    #[cold]
+    pub(crate) fn lose_in_context(&self, kind: LossKind, text: &str) -> Expanded<()> {
+        let lost = LostData::new(kind, text);
+        match self.data_loss {
+            DataLoss::Allow => self.note_once(lost),
+            DataLoss::Refuse => return Err(Halt::Lost(lost)),
+        }
+        Ok(())
+    }
+
+    /// The `@base` called `name` does not give an IRI with `text`.
+    ///
+    /// The specification has an error for it, and its test suite reads such a
+    /// document. So it is a loss where losses are allowed, unless the caller
+    /// gave the context.
+    #[cold]
+    pub(crate) fn invalid_base(&self, text: &str, name: Option<&Key>) -> Expanded<()> {
+        if self.is_callers || self.data_loss == DataLoss::Refuse {
+            return Err(Halt::code(Code::InvalidBaseIri, text));
+        }
+        let lost = LostData::new(LossKind::InvalidBase, text);
+        self.bases.set(self.bases.get() + 1);
+        self.note_once(match name {
+            Some(name) => lost.of_member(name),
+            None => lost,
+        });
+        Ok(())
+    }
+
+    fn note_once(&self, lost: LostData) {
+        self.in_contexts.set(self.in_contexts.get() + 1);
+        self.noted.borrow_mut().note_once(self.known, lost);
+    }
+
+    /// How many invalid base IRIs, and how many parts of contexts in all,
+    /// contexts have lost so far, also those that were noted before.
+    pub(crate) const fn of_contexts(&self) -> (usize, usize) {
+        (self.bases.get(), self.in_contexts.get())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_full_log_counts_and_keeps_room_for_an_invalid_base() {
+        let mut log = LossLog::default();
+        for _ in 0..LossLog::MOST + 3 {
+            log.note(LossKind::Keyword, "@x");
+        }
+        log.note(LossKind::InvalidBase, "a b");
+        assert_eq!(log.omitted(), 3);
+        assert_eq!(log.take().unwrap().kind(), LossKind::InvalidBase);
+        let rest = std::iter::from_fn(|| log.take()).count();
+        assert_eq!(rest, LossLog::MOST);
+    }
+
+    #[test]
+    fn a_context_loses_something_once() {
+        let mut log = LossLog::default();
+        for _ in 0..3 {
+            let tally = LossTally::new(DataLoss::Allow, false, &log);
+            for _ in 0..2 {
+                tally.lose_in_context(LossKind::Keyword, "@x").unwrap();
+                tally.invalid_base("a b", None).unwrap();
+            }
+            assert_eq!(tally.of_contexts(), (2, 4));
+            let noted = tally.finish();
+            log.absorb(noted);
+        }
+        assert_eq!(std::iter::from_fn(|| log.take()).count(), 2);
+    }
+
+    #[test]
+    fn a_base_from_the_caller_is_never_a_loss() {
+        let log = LossLog::default();
+        let tally = LossTally::new(DataLoss::Allow, true, &log);
+        assert!(matches!(
+            tally.invalid_base("a b", None),
+            Err(Halt::Error(_))
+        ));
+    }
+}

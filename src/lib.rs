@@ -13,6 +13,7 @@ mod json;
 mod limit;
 mod limits;
 mod loss;
+mod losses;
 mod rdf;
 mod reader;
 mod stack;

@@ -190,7 +190,7 @@ impl RdfWalker {
             }
             self.step(ids);
             if self.data_loss == DataLoss::Refuse
-                && let Some(lost) = ids.take_lost()
+                && let Some(lost) = ids.losses.take()
             {
                 return Err(lost);
             }
@@ -386,7 +386,7 @@ impl NodeFrame {
             ids.graphs.leave_empty(name, lost)
         };
         if let Some(lost) = lost {
-            ids.lose(lost);
+            ids.losses.push(lost);
         }
     }
 

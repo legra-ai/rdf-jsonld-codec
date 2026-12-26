@@ -18,6 +18,7 @@ use crate::indexes::{IgnoredIndexes, IndexTally};
 use crate::json::{JsonEvent, Key, KeyOrder, TreeBuilder, TreeError, TreeLimits, TreeScratch};
 use crate::limits::ReadLimits;
 use crate::loss::{LossKind, LostData};
+use crate::losses::LossTally;
 use whole::Backlog;
 
 /// Where the driver is in the top-level structure.
@@ -146,7 +147,12 @@ impl Document {
 
     /// Run one unit against the current context and loaded documents, after
     /// `read` bytes of this one.
-    pub(super) fn run(&mut self, unit: &Unit, read: usize) -> Result<Outcome, Halt> {
+    pub(super) fn run(
+        &mut self,
+        unit: &Unit,
+        read: usize,
+        losses: &LossTally<'_>,
+    ) -> Result<Outcome, Halt> {
         let growth = self.limits.growth(read.saturating_add(self.loaded_bytes));
         let indexes = self.indexes.map(IndexTally::new);
         let max_context_bytes = self.limits.max_context_bytes.after(growth);
@@ -157,6 +163,7 @@ impl Document {
                 memo: &self.memo,
                 limits: &self.limits,
                 max_bytes: max_context_bytes,
+                losses,
             },
             names: &self.names,
             added: &added,

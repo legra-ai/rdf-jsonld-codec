@@ -67,7 +67,7 @@ impl RdfWalker {
             return self.triple_term(node, ids).map(ObjectTerm::Triple);
         }
         if object.contains_key("@value") {
-            return match self.policy.convert(object) {
+            return match self.policy.convert(object, &mut ids.losses) {
                 Converted::Literal(literal) => {
                     let origin = literal.datatype_origin();
                     Some(ObjectTerm::Literal(self.policy.own(literal), origin))
@@ -75,7 +75,7 @@ impl RdfWalker {
                 // Expansion refuses a compound literal here.
                 Converted::Compound { .. } => None,
                 Converted::Lost(lost) => {
-                    ids.lose(lost);
+                    ids.losses.push(lost);
                     None
                 }
             };

@@ -95,7 +95,7 @@ impl ContextProcessor<'_> {
                 return Err(Halt::code(Code::KeywordRedefinition, term));
             }
         } else if has_keyword_form(term) {
-            active.lose(LossKind::Keyword, term)?;
+            self.losses.lose_in_context(LossKind::Keyword, term)?;
             scope.defined.insert(term.to_owned(), true);
             return Ok(());
         }
@@ -269,7 +269,7 @@ impl ContextProcessor<'_> {
             return Err(Halt::code(Code::InvalidIriMapping, term));
         };
         if has_keyword_form(reverse) {
-            active.lose(LossKind::Keyword, reverse)?;
+            self.losses.lose_in_context(LossKind::Keyword, reverse)?;
             return Ok(false);
         }
         match self.expand_defining(active, scope, reverse, true)? {
@@ -307,7 +307,7 @@ impl ContextProcessor<'_> {
                     return Err(Halt::code(Code::InvalidIriMapping, term));
                 };
                 if !active.is_keyword(id) && has_keyword_form(id) {
-                    active.lose(LossKind::Keyword, id)?;
+                    self.losses.lose_in_context(LossKind::Keyword, id)?;
                     return Ok(false);
                 }
                 let iri = self

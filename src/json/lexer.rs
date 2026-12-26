@@ -61,6 +61,7 @@ pub(crate) struct JsonLexer {
     rounded: Option<LostData>,
     keeps_integers: bool,
     places_names: bool,
+    places_bases: bool,
 }
 
 impl JsonLexer {
@@ -86,6 +87,7 @@ impl JsonLexer {
             rounded: None,
             keeps_integers: false,
             places_names: false,
+            places_bases: false,
         }
     }
 
@@ -105,6 +107,12 @@ impl JsonLexer {
     /// Let every member name tell where it is in the document.
     pub(crate) fn placing_names(mut self) -> Self {
         self.places_names = true;
+        self
+    }
+
+    /// As [`Self::placing_names`], for the name `@base` alone.
+    pub(crate) fn placing_bases(mut self) -> Self {
+        self.places_bases = true;
         self
     }
 
@@ -343,17 +351,22 @@ impl JsonLexer {
         let Some(token) = self.token(scan::string)? else {
             return Ok(Step::NeedInput);
         };
+        let is_base;
         let key = match token {
             StringToken::Plain { length } => {
                 let body = &self.window[start + 1..start + 1 + length];
+                is_base = body == b"@base";
                 let name = std::str::from_utf8(body).map_err(|_| {
                     self.invalid_at_offset(JsonSyntaxReason::InvalidUtf8, start + 1)
                 })?;
                 self.names.key(name)
             }
-            StringToken::Decoded(name) => Key::from(name),
+            StringToken::Decoded(name) => {
+                is_base = name == "@base";
+                Key::from(name)
+            }
         };
-        let key = if self.places_names {
+        let key = if self.places_names || (is_base && self.places_bases) {
             key.placed(self.count_to(start))
         } else {
             key

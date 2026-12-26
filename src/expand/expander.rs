@@ -10,7 +10,7 @@ use super::halt::{Expanded, Halt};
 use crate::error::JsonLdErrorCode as Code;
 use crate::indexes::IndexTally;
 use crate::json::{JsonValue, Key};
-use crate::loss::{DataLoss, LossKind};
+use crate::loss::LossKind;
 use crate::stack::Stack;
 
 /// Expands elements against active contexts and loaded remote documents.
@@ -53,10 +53,8 @@ impl Expander<'_> {
             }
             scalar => {
                 if property.is_none() || property == Some("@graph") {
-                    if active.data_loss == DataLoss::Refuse {
-                        let text = scalar.canonical();
-                        active.lose(LossKind::FreeFloating, &text)?;
-                    }
+                    let text = scalar.canonical();
+                    self.contexts.losses.lose(LossKind::FreeFloating, &text)?;
                     return Ok(JsonValue::Null);
                 }
                 let scoped;

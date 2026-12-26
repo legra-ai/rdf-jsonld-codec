@@ -6,7 +6,7 @@ use super::object::Entries;
 use crate::error::JsonLdErrorCode as Code;
 use crate::expand::iri::{TRIPLE, has_keyword_form};
 use crate::json::{JsonObject, JsonValue, Key};
-use crate::loss::{DataLoss, LossKind};
+use crate::loss::LossKind;
 
 impl Expander<'_> {
     pub(super) fn entries(&self, entries: &mut Entries<'_>, element: &JsonObject) -> Expanded<()> {
@@ -16,7 +16,9 @@ impl Expander<'_> {
             }
             let Some(expanded) = entries.active.expand_key(key, self.names, self.added) else {
                 if has_keyword_form(key) {
-                    entries.active.lose_member(LossKind::Keyword, key, key)?;
+                    self.contexts
+                        .losses
+                        .lose_member(LossKind::Keyword, key, key)?;
                 }
                 continue;
             };
@@ -26,12 +28,12 @@ impl Expander<'_> {
             } else if expanded.contains(':') {
                 self.property_entry(entries, key, expanded, value)?;
             } else if entries.active.vocab.is_some() {
-                entries
-                    .active
+                self.contexts
+                    .losses
                     .lose_member(LossKind::RelativeIri, &expanded, key)?;
             } else {
-                entries
-                    .active
+                self.contexts
+                    .losses
                     .lose_member(LossKind::UnmappedMember, key, key)?;
             }
         }
@@ -61,7 +63,7 @@ impl Expander<'_> {
                 let reference = id;
                 let id = active.expand_value(id, true, false, self.added)?;
                 if id.is_none() {
-                    active.lose(LossKind::Keyword, reference)?;
+                    self.contexts.losses.lose(LossKind::Keyword, reference)?;
                 }
                 entries
                     .result
@@ -118,7 +120,7 @@ impl Expander<'_> {
             },
             "@list" => {
                 if entries.property.is_none() || entries.property == Some("@graph") {
-                    return active.lose(LossKind::FreeFloating, key);
+                    return self.contexts.losses.lose(LossKind::FreeFloating, key);
                 }
                 let items = self
                     .expand(active, entries.property, value, entries.base_url, false)?
@@ -143,7 +145,12 @@ impl Expander<'_> {
                 entries.result.insert(TRIPLE.into(), node);
                 return Ok(());
             }
-            _ => return active.lose_member(LossKind::Keyword, key, key),
+            _ => {
+                return self
+                    .contexts
+                    .losses
+                    .lose_member(LossKind::Keyword, key, key);
+            }
         };
         if expanded != JsonValue::Null {
             let name = Key::new(keyword).in_place_of(key);
@@ -168,14 +175,10 @@ impl Expander<'_> {
         if !strings {
             return Err(Halt::code(Code::InvalidTypeValue, key));
         }
-        if entries.active.data_loss == DataLoss::Refuse
-            && let Some(ignored) = value
-                .items()
-                .iter()
-                .filter_map(JsonValue::as_str)
-                .find(|text| has_keyword_form(text) && !entries.type_scoped.is_keyword(text))
-        {
-            entries.active.lose(LossKind::Keyword, ignored)?;
+        for text in value.items().iter().filter_map(JsonValue::as_str) {
+            if has_keyword_form(text) && !entries.type_scoped.is_keyword(text) {
+                self.contexts.losses.lose(LossKind::Keyword, text)?;
+            }
         }
         let expand = |text: &str| {
             entries

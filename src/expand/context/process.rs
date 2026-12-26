@@ -9,9 +9,10 @@ use super::previous::Previous;
 use super::{ActiveContext, ContextMemo, Direction, RemoteStore};
 use crate::error::JsonLdErrorCode as Code;
 use crate::expand::halt::{Expanded, Halt};
-use crate::expand::iri::{is_absolute, is_blank, resolve, resolve_absolute};
+use crate::expand::iri::{has_scheme, is_absolute, is_blank, resolve, resolve_absolute};
 use crate::json::{JsonObject, JsonValue};
 use crate::limits::ReadLimits;
+use crate::losses::LossTally;
 use crate::reader::ResourceLimit;
 use crate::stack::Stack;
 
@@ -39,6 +40,7 @@ pub(crate) struct ContextProcessor<'a> {
     pub(crate) limits: &'a ReadLimits,
     /// Most memory of the active contexts in use, by now.
     pub(crate) max_bytes: usize,
+    pub(crate) losses: &'a LossTally<'a>,
 }
 
 impl ContextProcessor<'_> {
@@ -58,9 +60,14 @@ impl ContextProcessor<'_> {
             self.memo.leave_room_for(output.bytes, self.max_bytes);
             return Ok(output);
         }
+        let (bases, lost) = self.losses.of_contexts();
         let output = self.process_with(active, local, base_url, &mut Vec::new(), flags)?;
-        if memoizable {
-            self.memo.put(active, local, base_url, &output, self.limits);
+        let (bases_now, lost_now) = self.losses.of_contexts();
+        // The same context elsewhere has an invalid base of its own to tell.
+        if memoizable && bases == bases_now {
+            let is_whole = lost == lost_now;
+            self.memo
+                .put(active, local, base_url, &output, self.limits, is_whole);
         }
         Ok(output)
     }
@@ -225,10 +232,18 @@ impl ContextProcessor<'_> {
                 JsonValue::String(text) if is_absolute(text) => {
                     Iri::parse_owned(text.clone()).ok().map(Arc::new)
                 }
-                JsonValue::String(text) => match &result.base {
-                    Some(current) => resolve_absolute(text, Some(current)).map(Arc::new),
-                    None => return Err(Halt::code(Code::InvalidBaseIri, text.as_str())),
-                },
+                JsonValue::String(text) => {
+                    let base = match &result.base {
+                        Some(current) => resolve_absolute(text, Some(current)),
+                        None if has_scheme(text) => None,
+                        None => return Err(Halt::code(Code::InvalidBaseIri, text.as_str())),
+                    };
+                    if base.is_none() {
+                        let name = object.keys().find(|key| *key == "@base");
+                        self.losses.invalid_base(text, name)?;
+                    }
+                    base.map(Arc::new)
+                }
                 _ => return Err(Halt::code(Code::InvalidBaseIri, "@base")),
             };
             let bytes = result.base.as_ref().map_or(0, |base| base.as_str().len());

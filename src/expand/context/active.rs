@@ -7,10 +7,8 @@ use iri_rfc3987::Iri;
 use super::previous::Previous;
 use super::term::{Direction, TermDefinition};
 use super::terms::Terms;
-use crate::expand::halt::{Expanded, Halt};
 use crate::expand::iri::{KeywordSet, is_blank};
-use crate::json::Key;
-use crate::loss::{DataLoss, LossKind, LostData};
+use crate::loss::DataLoss;
 use crate::reader::ProcessingMode;
 
 /// Mapping state for expansion of one document.
@@ -78,22 +76,6 @@ impl ActiveContext {
     /// Whether `value` is a keyword in this document.
     pub(crate) fn is_keyword(&self, value: &str) -> bool {
         self.keywords.contains(value)
-    }
-
-    /// Stop because `text` would be left out, unless that is allowed.
-    pub(crate) fn lose(&self, kind: LossKind, text: &str) -> Expanded<()> {
-        match self.data_loss {
-            DataLoss::Allow => Ok(()),
-            DataLoss::Refuse => Err(Halt::Lost(LostData::new(kind, text))),
-        }
-    }
-
-    /// As [`Self::lose`], because of the member `name`.
-    pub(crate) fn lose_member(&self, kind: LossKind, text: &str, name: &Key) -> Expanded<()> {
-        match self.data_loss {
-            DataLoss::Allow => Ok(()),
-            DataLoss::Refuse => Err(Halt::Lost(LostData::new(kind, text).of_member(name))),
-        }
     }
 
     pub(crate) fn is_1_0(&self) -> bool {
