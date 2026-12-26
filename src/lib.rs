@@ -2,6 +2,8 @@
 
 mod budget;
 mod context;
+#[cfg(feature = "document-writer")]
+mod document_writer;
 mod error;
 mod expand;
 mod jcs;
@@ -18,6 +20,8 @@ pub use context::{
     ContextCacheLimits, ContextLimits, ContextLoadError, ContextResolver, DocumentLoader,
     DocumentRequest, LoadRefusal, NoDocumentLoader, RemoteDocument, RequestProfile,
 };
+#[cfg(feature = "document-writer")]
+pub use document_writer::{DocumentError, DocumentPrefixes, DocumentWriter, NameRole};
 pub use error::{JsonLdError, JsonLdErrorCode};
 pub use jcs::JsonLiteralForm;
 pub use json::{JsonSyntaxError, JsonSyntaxReason};

@@ -11,10 +11,19 @@ keywords = ["rdf", "json-ld", "jsonld", "semantic-web", "linked-data"]
 categories = ["parser-implementations", "encoding"]
 include = ["/src", "/tests", "/docs", "/Cargo.toml", "/Cargo.lock", "/README.md", "/LICENSE"]
 
+[package.metadata.docs.rs]
+all-features = true
+
+[features]
+# Whole documents in one canonical layout.
+document-writer = ["dep:iri-namespace", "dep:rdf-canonical-form"]
+
 [dependencies]
 borrow-or-share = "0.2"
+iri-namespace = { version = "0.2.45", optional = true }
 iri-rfc3987 = "0.3.22"
 memory-budget = { version = "0.1.35", default-features = false }
+rdf-canonical-form = { version = "0.0.8", optional = true }
 rdf-structural-model = "0.7.39"
 rdf-winnow = "0.1.7"
 ryu-js = "1"
@@ -31,10 +40,16 @@ sophia_jsonld = "0.10.0"
 sophia_api = "0.10.0"
 oxrdf = "0.3.6"
 rdf-line-codec = "0.0.29"
+sort-governor = "0.4.24"
 tokio = { version = "1", features = ["macros", "rt", "rt-multi-thread", "sync", "time"] }
 oxixml-jsonld = { version = "0.1.3", features = ["async-tokio"] }
 jsonld = "0.30.1"
 oxixml-model = "0.1.3"
+
+[[test]]
+name = "document_writer"
+path = "tests/document_writer/main.rs"
+required-features = ["document-writer"]
 
 [[bench]]
 name = "codec"

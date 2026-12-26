@@ -226,6 +226,60 @@ manifest option enabled. All 468 pass.
 
 Full W3C suite qualification, compaction, flattening, and additional RDF conversion modes remain ahead.
 
+## Whole documents in one canonical layout
+
+With the feature `document-writer`, `DocumentWriter` writes a graph as JSON-LD
+that people can read and compare: the same graph with the same prefixes always
+gives the same text, and a small change to the graph is a small change to the
+text.
+
+```json
+{
+  "@context": {
+    "ex": "http://example.com/shop#",
+    "xsd": "http://www.w3.org/2001/XMLSchema#"
+  },
+  "@graph": [
+    {
+      "@id": "ex:order-7",
+      "@type": "ex:Order",
+      "ex:customer": { "@id": "ex:ada" },
+      "ex:date": { "@value": "2026-05-01", "@type": "xsd:date" },
+      "ex:item": {
+        "@type": "ex:OrderItem",
+        "ex:quantity": 2
+      }
+    }
+  ]
+}
+```
+
+It takes the subjects of an `OrderedGraph` of
+[rdf-canonical-form](https://crates.io/crates/rdf-canonical-form), which puts
+the statements in order and nests a blank node that is used once. The writer does
+no I/O: it hands over its buffer after each subject, and the header at the end,
+because the context has only the prefixes that the text uses.
+
+- The members of a node are `@id`, `@type` and then the others by code point; in a
+  literal `@value` comes first. One value stands alone, several are an array.
+- An array of plain values, or an object with only keywords that have plain values
+  or arrays of them, stays on one line of up to 120 characters. Every other array
+  and object has a line for each member.
+- Integers below 2^53 and Booleans are JSON values if they are spelt the canonical
+  way. All other numbers are typed strings, and so is `rdf:JSON`, which keeps its
+  text.
+- A base direction is `@direction`. Read it with `RdfDirection::DirLangString`; many
+  processors ignore it.
+- JSON-LD has no empty prefix, so that becomes `ns`. A prefix that is also the
+  scheme of an IRI in the graph gets a number: `geo` becomes `geo1` beside
+  `geo:52.1,4.9`. `DocumentPrefixes::observe` finds these IRIs.
+- `DocumentError` refuses a triple term, which JSON-LD 1.1 cannot write, and
+  nesting beyond `ReadLimits::MAX_DEPTH`. JSON has no comments, so those of the
+  graph are left out.
+
+`DocumentWriter::names` tells which IRIs of a statement need a prefix. Named graphs
+are not supported: `JsonLdWriter` writes datasets.
+
 ## Memory
 
 `ReadLimits::with_memory_budget` sets the size of the reader's input window.

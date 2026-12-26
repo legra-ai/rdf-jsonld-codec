@@ -1,0 +1,31 @@
+//! What the document writer cannot say.
+
+/// The graph says something that the document has no way to say.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum DocumentError {
+    /// JSON-LD 1.1 has no triple terms.
+    #[error("JSON-LD 1.1 cannot write a triple term, here as a value of <{predicate}>")]
+    TripleTerm {
+        /// The property that has it.
+        predicate: String,
+    },
+    /// An IRI whose scheme is the label of a prefix would be read as a name
+    /// with that prefix. [`DocumentPrefixes::observe`] prevents it, unless the
+    /// new label of a prefix is the scheme of yet another IRI.
+    ///
+    /// [`DocumentPrefixes::observe`]: crate::DocumentPrefixes::observe
+    #[error("<{iri}> would be read as a name with the prefix {prefix:?}")]
+    SchemeIsPrefix {
+        /// The IRI.
+        iri: String,
+        /// The label of the prefix.
+        prefix: String,
+    },
+    /// Blank nodes or lists nest deeper than a reader can be told to accept.
+    #[error("the JSON nests deeper than {limit} levels")]
+    Nesting {
+        /// [`ReadLimits::MAX_DEPTH`](crate::ReadLimits::MAX_DEPTH).
+        limit: usize,
+    },
+}
