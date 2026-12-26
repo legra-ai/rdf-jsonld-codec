@@ -20,5 +20,7 @@ pub(crate) use lexer::{JsonLexer, LexerBuffers, LexerLimits, Step};
 pub(crate) use name_table::NameTable;
 pub(crate) use object::{IntoIter as ObjectIntoIter, JsonObject};
 pub(crate) use serialize::MemberOrder;
+#[cfg(feature = "document-writer")]
+pub(crate) use serialize::write_string;
 pub(crate) use tree::{KeyOrder, TreeBuilder, TreeError, TreeLimits, TreeScratch};
 pub(crate) use value::JsonValue;
