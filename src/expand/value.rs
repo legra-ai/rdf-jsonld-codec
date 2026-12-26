@@ -24,9 +24,9 @@ impl Expander<'_> {
         let (language, direction) = match (typed, value) {
             (None, JsonValue::String(_)) => (
                 match definition.map(|def| &def.language) {
-                    Some(Mapping::Value(language)) => Some(language),
+                    Some(Mapping::Value(language)) => Some(language.as_str()),
                     Some(Mapping::Null) => None,
-                    _ => active.language.as_ref(),
+                    _ => active.language.as_deref(),
                 },
                 match definition.map(|def| &def.direction) {
                     Some(Mapping::Value(direction)) => Some(*direction),
@@ -46,7 +46,10 @@ impl Expander<'_> {
             members.push((Key::from("@type"), JsonValue::String(kind.to_owned())));
         }
         if let Some(language) = language {
-            members.push((Key::from("@language"), JsonValue::String(language.clone())));
+            members.push((
+                Key::from("@language"),
+                JsonValue::String(language.to_owned()),
+            ));
         }
         if let Some(direction) = direction {
             members.push((

@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use iri_rfc3987::Iri;
 
-use super::define::DefineScope;
+use super::define_scope::DefineScope;
 use super::previous::Previous;
 use super::{ActiveContext, ContextMemo, Direction, RemoteStore};
 use crate::error::JsonLdErrorCode as Code;
@@ -43,28 +43,27 @@ impl ContextProcessor<'_> {
         &self,
         active: &ActiveContext,
         local: &JsonValue,
-        base_url: Option<&Iri<String>>,
+        base_url: Option<&Arc<Iri<String>>>,
         flags: ProcessFlags,
     ) -> Expanded<ActiveContext> {
         let memoizable = flags.propagate && flags.validate_scoped && !flags.override_protected;
-        if memoizable
-            && let Some(output) =
-                self.memo
-                    .get(active, local, base_url, self.limits.max_context_terms)
-        {
+        if memoizable && let Some(output) = self.memo.get(active, local, base_url, self.limits) {
             return Ok(output);
         }
         let output = self.process_with(active, local, base_url, &mut Vec::new(), flags)?;
         if memoizable {
-            self.memo.put(
-                active,
-                local,
-                base_url,
-                &output,
-                self.limits.max_context_terms,
-            );
+            self.memo.put(active, local, base_url, &output, self.limits);
         }
         Ok(output)
+    }
+
+    /// Count `bytes` that `active` keeps and the contexts around it do not.
+    pub(super) fn keep(&self, active: &mut ActiveContext, bytes: usize) -> Expanded<()> {
+        active.bytes = active.bytes.saturating_add(bytes);
+        if active.bytes > self.limits.max_context_bytes {
+            return Err(Halt::Limit(LimitKind::ContextBytes));
+        }
+        Ok(())
     }
 
     /// Process `local` as part of a definition or of another context.
@@ -72,7 +71,7 @@ impl ContextProcessor<'_> {
         &self,
         active: &ActiveContext,
         local: &JsonValue,
-        base_url: Option<&Iri<String>>,
+        base_url: Option<&Arc<Iri<String>>>,
         remote: &mut Vec<String>,
         flags: ProcessFlags,
     ) -> Expanded<ActiveContext> {
@@ -84,7 +83,7 @@ impl ContextProcessor<'_> {
         &self,
         active: &ActiveContext,
         local: &JsonValue,
-        base_url: Option<&Iri<String>>,
+        base_url: Option<&Arc<Iri<String>>>,
         remote: &mut Vec<String>,
         mut flags: ProcessFlags,
     ) -> Expanded<ActiveContext> {
@@ -98,17 +97,21 @@ impl ContextProcessor<'_> {
             flags.propagate = *propagate;
         }
         if !flags.propagate && result.previous.get().is_none() {
+            self.keep(&mut result, size_of::<ActiveContext>())?;
             result.previous = Previous::new(active.clone());
         }
         for context in local.items() {
             match context {
                 JsonValue::Null => {
-                    if !flags.override_protected && result.has_protected_terms() {
+                    if !flags.override_protected && result.terms.has_protected() {
                         return Err(Halt::code(Code::InvalidContextNullification, "null"));
                     }
                     let previous = result.clone();
                     result = active.reset();
+                    result.bytes = active.bytes;
                     if !flags.propagate {
+                        result.bytes = previous.bytes;
+                        self.keep(&mut result, size_of::<ActiveContext>())?;
                         result.previous = Previous::new(previous);
                     }
                 }
@@ -128,11 +131,11 @@ impl ContextProcessor<'_> {
         &self,
         result: ActiveContext,
         reference: &str,
-        base_url: Option<&Iri<String>>,
+        base_url: Option<&Arc<Iri<String>>>,
         remote: &mut Vec<String>,
         flags: ProcessFlags,
     ) -> Expanded<ActiveContext> {
-        let Some(url) = resolve_absolute(reference, base_url) else {
+        let Some(url) = resolve_absolute(reference, base_url.map(Arc::as_ref)) else {
             return Err(Halt::code(Code::LoadingRemoteContextFailed, reference));
         };
         if !flags.validate_scoped && remote.iter().any(|seen| seen == url.as_str()) {
@@ -177,7 +180,7 @@ impl ContextProcessor<'_> {
         &self,
         result: &mut ActiveContext,
         object: &JsonObject,
-        base_url: Option<&Iri<String>>,
+        base_url: Option<&Arc<Iri<String>>>,
         remote: &mut [String],
         flags: ProcessFlags,
     ) -> Expanded<()> {
@@ -207,13 +210,17 @@ impl ContextProcessor<'_> {
         {
             result.base = match base {
                 JsonValue::Null => None,
-                JsonValue::String(text) if is_absolute(text) => Iri::parse_owned(text.clone()).ok(),
+                JsonValue::String(text) if is_absolute(text) => {
+                    Iri::parse_owned(text.clone()).ok().map(Arc::new)
+                }
                 JsonValue::String(text) => match &result.base {
-                    Some(current) => resolve_absolute(text, Some(current)),
+                    Some(current) => resolve_absolute(text, Some(current)).map(Arc::new),
                     None => return Err(Halt::code(Code::InvalidBaseIri, text.as_str())),
                 },
                 _ => return Err(Halt::code(Code::InvalidBaseIri, "@base")),
             };
+            let bytes = result.base.as_ref().map_or(0, |base| base.as_str().len());
+            self.keep(result, bytes)?;
         }
         if let Some(vocab) = object.get("@vocab") {
             result.vocab = match vocab {
@@ -221,20 +228,30 @@ impl ContextProcessor<'_> {
                 JsonValue::String(text)
                     if result.is_1_0() && (is_blank(text) || is_absolute(text)) =>
                 {
-                    Some(text.clone())
+                    Some(text.as_str().into())
                 }
-                JsonValue::String(text) if !result.is_1_0() => {
-                    Some(result.expand_iri(text, true, true).unwrap_or_default())
-                }
+                JsonValue::String(text) if !result.is_1_0() => Some(
+                    result
+                        .expand_iri(text, true, true)
+                        .unwrap_or_default()
+                        .into(),
+                ),
                 _ => return Err(Halt::code(Code::InvalidVocabMapping, "@vocab")),
             };
+            let bytes = result.vocab.as_ref().map_or(0, |vocab| vocab.len());
+            self.keep(result, bytes)?;
         }
         if let Some(language) = object.get("@language") {
             result.language = match language {
                 JsonValue::Null => None,
-                JsonValue::String(text) => Some(text.to_ascii_lowercase()),
+                JsonValue::String(text) => Some(text.to_ascii_lowercase().into()),
                 _ => return Err(Halt::code(Code::InvalidDefaultLanguage, "@language")),
             };
+            let bytes = result
+                .language
+                .as_ref()
+                .map_or(0, |language| language.len());
+            self.keep(result, bytes)?;
         }
         if let Some(direction) = object.get("@direction") {
             result.direction = match direction {
@@ -257,6 +274,7 @@ impl ContextProcessor<'_> {
             Some(_) => return Err(Halt::code(Code::InvalidProtectedValue, "@protected")),
         };
         let mut scope = DefineScope::new(object, base_url, protected, flags, remote);
+        let before = (result.terms.clone(), result.bytes);
         for key in object.keys() {
             if matches!(
                 key.as_str(),
@@ -273,6 +291,10 @@ impl ContextProcessor<'_> {
             }
             self.define(result, &mut scope, key)?;
         }
+        if !scope.has_changes {
+            // The same context again takes no memory.
+            (result.terms, result.bytes) = before;
+        }
         if result.terms.len() > self.limits.max_context_terms {
             return Err(Halt::Limit(LimitKind::ContextTerms));
         }
@@ -283,15 +305,15 @@ impl ContextProcessor<'_> {
         &self,
         import: &JsonValue,
         object: &JsonObject,
-        base_url: Option<&Iri<String>>,
+        base_url: Option<&Arc<Iri<String>>>,
     ) -> Expanded<JsonObject> {
         let JsonValue::String(reference) = import else {
             return Err(Halt::code(Code::InvalidImportValue, "@import"));
         };
-        let url = resolve_absolute(reference, base_url).ok_or_else(|| {
+        let url = resolve_absolute(reference, base_url.map(Arc::as_ref)).ok_or_else(|| {
             Halt::code(
                 Code::LoadingRemoteContextFailed,
-                resolve(reference, base_url),
+                resolve(reference, base_url.map(Arc::as_ref)),
             )
         })?;
         let document = self.load(&url)?;

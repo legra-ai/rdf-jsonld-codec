@@ -1,6 +1,7 @@
 //! The public Tokio pull reader.
 
 use std::borrow::Cow;
+use std::sync::Arc;
 
 use borrow_or_share::Bos;
 use rdf_structural_model::{
@@ -236,7 +237,7 @@ impl<R: AsyncRead + Unpin, L: DocumentLoader> JsonLdReader<R, L> {
             max_depth: options.limits.max_depth,
         };
         let active = ActiveContext::new(
-            options.base.clone(),
+            options.base.clone().map(Arc::new),
             options.processing_mode,
             if options.triple_terms {
                 KeywordSet::WithTriple
@@ -482,7 +483,7 @@ impl<R: AsyncRead + Unpin, L: DocumentLoader> JsonLdReader<R, L> {
         self.document.store.insert(
             url.as_str().to_owned(),
             RemoteDocumentBody {
-                document_url: resolved.document_url().clone(),
+                document_url: Arc::new(resolved.document_url().clone()),
                 body,
             },
         );

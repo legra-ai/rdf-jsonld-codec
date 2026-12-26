@@ -1,13 +1,15 @@
 //! Memoized vocabulary expansion of object member names.
 
 use std::cell::RefCell;
+use std::sync::Arc;
 
 use super::iri_expand::concat;
 use crate::json::{Key, NameTable};
 
 /// One remembered expansion: the vocabulary it used and its result.
 struct Expanded {
-    vocab: Key,
+    /// Shared with the active context.
+    vocab: Arc<str>,
     iri: Key,
 }
 
@@ -21,10 +23,10 @@ pub(crate) struct NameMemo {
 
 impl NameMemo {
     /// `vocab` followed by `name`, shared with earlier expansions.
-    pub(super) fn vocab(&self, vocab: &str, name: &Key) -> Key {
+    pub(super) fn vocab(&self, vocab: &Arc<str>, name: &Key) -> Key {
         let mut names = self.names.borrow_mut();
         if let Some((_, expanded)) = names.get(name.as_str())
-            && expanded.vocab.as_str() == vocab
+            && expanded.vocab == *vocab
         {
             return expanded.iri.clone();
         }
@@ -32,7 +34,7 @@ impl NameMemo {
         names.insert(
             name.clone(),
             Expanded {
-                vocab: Key::new(vocab),
+                vocab: Arc::clone(vocab),
                 iri: iri.clone(),
             },
             // The name, the vocabulary and the result.

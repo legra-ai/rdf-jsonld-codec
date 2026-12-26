@@ -1,6 +1,8 @@
 //! Contexts nested as deep as the limits allow.
 
-use rdf_jsonld_codec::{ExpandContext, ReadLimits};
+use std::num::NonZeroUsize;
+
+use rdf_jsonld_codec::{DecodeError, ExpandContext, ReadLimits, ResourceLimit};
 
 use crate::harness::{Contexts, count, nest, options, quads_with, read};
 
@@ -87,12 +89,22 @@ fn terms_that_build_on_one_another() {
     assert_eq!(count(document).unwrap(), 1);
 }
 
-/// Every `null` in a type-scoped context links to the context before it.
+/// Every `null` in a type-scoped context links to the context before it, which
+/// takes memory for each.
 #[test]
 fn a_long_list_of_null_contexts() {
     let document = format!(
         r#"{{"@context":{{"T":{{"@id":"urn:T","@context":[{}null]}}}},"@id":"urn:s","@type":"T"}}"#,
         "null,".repeat(200_000)
     );
-    assert_eq!(count(document).unwrap(), 1);
+    assert!(matches!(
+        count(document.clone()),
+        Err(DecodeError::ResourceLimit(
+            ResourceLimit::ContextBytes { .. }
+        ))
+    ));
+    let mut options = options();
+    options.limits = options.limits.with_max_context_bytes(NonZeroUsize::MAX);
+    let quads = quads_with(document, Contexts::default(), options);
+    assert_eq!(quads.unwrap().len(), 1);
 }

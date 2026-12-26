@@ -20,6 +20,7 @@ pub(crate) enum Halt {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum LimitKind {
     ContextTerms,
+    ContextBytes,
 }
 
 impl Halt {

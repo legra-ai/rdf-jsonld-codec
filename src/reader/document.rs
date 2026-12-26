@@ -42,7 +42,7 @@ pub(super) struct Document {
     compound_literals: bool,
     /// Present if they are counted.
     indexes: Option<IgnoredIndexes>,
-    base: Option<Iri<String>>,
+    base: Option<Arc<Iri<String>>>,
     pub(super) active: Arc<ActiveContext>,
     /// The context of a top-level object expanded whole, once processed.
     whole: Option<Arc<ActiveContext>>,
@@ -297,6 +297,9 @@ pub(super) fn limit_error(kind: LimitKind, limits: &ReadLimits) -> DecodeError {
     match kind {
         LimitKind::ContextTerms => DecodeError::ResourceLimit(ResourceLimit::ContextTerms {
             limit: limits.max_context_terms,
+        }),
+        LimitKind::ContextBytes => DecodeError::ResourceLimit(ResourceLimit::ContextBytes {
+            limit: limits.max_context_bytes,
         }),
     }
 }

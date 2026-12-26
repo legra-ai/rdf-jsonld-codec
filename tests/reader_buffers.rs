@@ -224,9 +224,15 @@ async fn a_remembered_context_still_meets_the_limits_and_mode_of_its_reader() {
     let first = options("first", InputForm::General);
     let mut limited = first.clone();
     limited.limits = ReadLimits::default().with_max_context_terms(NonZeroUsize::MIN);
+    let mut small = first.clone();
+    small.limits = ReadLimits::default().with_max_context_bytes(NonZeroUsize::MIN);
     let mut old = first.clone();
     old.processing_mode = ProcessingMode::JsonLd1_0;
-    for (later, expected) in [(limited, "ContextTerms"), (old, "ProcessingModeConflict")] {
+    for (later, expected) in [
+        (limited, "ContextTerms"),
+        (small, "ContextBytes"),
+        (old, "ProcessingModeConflict"),
+    ] {
         let (_, buffers) =
             Reading::take(document.as_bytes(), &first, NO_LOADER, ReaderBuffers::new()).await;
         let (reused, _) = Reading::take(document.as_bytes(), &later, NO_LOADER, buffers).await;

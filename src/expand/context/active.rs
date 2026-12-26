@@ -1,12 +1,12 @@
 //! The active context threaded through expansion.
 
-use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use iri_rfc3987::Iri;
 
 use super::previous::Previous;
 use super::term::{Direction, TermDefinition};
+use super::terms::Terms;
 use crate::expand::halt::{Expanded, Halt};
 use crate::expand::iri::{KeywordSet, is_blank};
 use crate::json::Key;
@@ -14,17 +14,21 @@ use crate::loss::{DataLoss, LossKind, LostData};
 use crate::reader::ProcessingMode;
 
 /// Mapping state for expansion of one document.
+///
+/// There is one for each context that nests in another, so everything that can
+/// be long is shared with the context it was copied from.
 #[derive(Debug, Clone)]
 pub(crate) struct ActiveContext {
-    pub(crate) base: Option<Iri<String>>,
-    pub(crate) original_base: Option<Iri<String>>,
-    pub(crate) vocab: Option<String>,
-    pub(crate) language: Option<String>,
+    pub(crate) base: Option<Arc<Iri<String>>>,
+    pub(crate) original_base: Option<Arc<Iri<String>>>,
+    pub(crate) vocab: Option<Arc<str>>,
+    pub(crate) language: Option<Arc<str>>,
     pub(crate) direction: Option<Direction>,
     // bounded: by `ReadLimits::max_context_terms`.
-    // Definitions are shared, so a B-tree node holds pointers, not the
-    // definitions themselves.
-    pub(crate) terms: Arc<BTreeMap<String, Arc<TermDefinition>>>,
+    pub(crate) terms: Terms,
+    /// About the memory of this context and of those it was made from.
+    // bounded: by `ReadLimits::max_context_bytes`.
+    pub(super) bytes: usize,
     pub(crate) previous: Previous,
     pub(crate) mode: ProcessingMode,
     pub(crate) keywords: KeywordSet,
@@ -35,7 +39,7 @@ pub(crate) struct ActiveContext {
 
 impl ActiveContext {
     pub(crate) fn new(
-        base: Option<Iri<String>>,
+        base: Option<Arc<Iri<String>>>,
         mode: ProcessingMode,
         keywords: KeywordSet,
         data_loss: DataLoss,
@@ -47,7 +51,8 @@ impl ActiveContext {
             vocab: None,
             language: None,
             direction: None,
-            terms: Arc::default(),
+            terms: Terms::default(),
+            bytes: 0,
             previous: Previous::default(),
             mode,
             keywords,
@@ -57,7 +62,7 @@ impl ActiveContext {
     }
 
     pub(crate) fn term(&self, name: &str) -> Option<&TermDefinition> {
-        self.terms.get(name).map(|definition| &**definition)
+        self.terms.get(name)
     }
 
     /// The terms that may be the prefix of a compact IRI, with their IRIs,
@@ -66,7 +71,7 @@ impl ActiveContext {
         self.terms
             .iter()
             .filter(|(_, definition)| definition.prefix)
-            .filter_map(|(label, definition)| Some((label.as_str(), definition.iri.as_deref()?)))
+            .filter_map(|(label, definition)| Some((label, definition.iri.as_deref()?)))
             .filter(|(_, iri)| !is_blank(iri))
     }
 
@@ -93,10 +98,6 @@ impl ActiveContext {
 
     pub(crate) fn is_1_0(&self) -> bool {
         self.mode == ProcessingMode::JsonLd1_0
-    }
-
-    pub(crate) fn has_protected_terms(&self) -> bool {
-        self.terms.values().any(|definition| definition.protected)
     }
 
     /// A fresh context that keeps only the original base.

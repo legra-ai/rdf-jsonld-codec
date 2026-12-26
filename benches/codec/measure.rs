@@ -34,6 +34,13 @@ impl PeakAllocator {
         self.peak.load(Ordering::SeqCst)
     }
 
+    /// How much more heap than before `run` takes.
+    pub fn peak_of(&self, run: impl FnOnce()) -> usize {
+        let base = self.reset_peak();
+        run();
+        self.peak().saturating_sub(base)
+    }
+
     fn grow(&self, bytes: usize) {
         let live = self.live.fetch_add(bytes, Ordering::Relaxed) + bytes;
         self.peak.fetch_max(live, Ordering::Relaxed);
