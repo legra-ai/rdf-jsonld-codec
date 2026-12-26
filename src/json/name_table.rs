@@ -39,6 +39,11 @@ impl<V> NameTable<V> {
     /// Most names; beyond it the table restarts empty.
     const MAX_NAMES: usize = 1024;
 
+    /// Most text; beyond it the table restarts empty, so that it holds no more
+    /// than this and the text of one entry. Names of ordinary length do not
+    /// reach it.
+    const MAX_TEXT: usize = 1024 * 1024;
+
     /// The most places a name is looked for in. In a table at most half
     /// full, names that were not chosen to collide practically always find
     /// a free place within them.
@@ -106,6 +111,9 @@ impl<V> NameTable<V> {
     /// Remember `value` for `name`, in place of an earlier value; the entry
     /// holds `text` bytes of text.
     pub(crate) fn insert(&mut self, name: Key, value: V, text: usize) {
+        if self.text.saturating_add(text) > Self::MAX_TEXT {
+            self.clear();
+        }
         let hash = Self::hash(&name);
         if let Some(place) = self.find(hash, |known| *known == name) {
             self.entries[place] = Some((name.unplaced(), value));

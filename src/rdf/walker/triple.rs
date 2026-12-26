@@ -1,7 +1,9 @@
 //! Triple terms, which add no statements.
 
+use std::sync::Arc;
+
 use super::RdfWalker;
-use crate::expand::iri::TRIPLE;
+use crate::expand::iri::{TRIPLE, is_blank};
 use crate::json::JsonValue;
 use crate::rdf::identities::Identities;
 use crate::rdf::literal::{Converted, Word};
@@ -32,7 +34,11 @@ impl RdfWalker {
                     }
                 }
                 keyword if keyword.starts_with('@') => {}
-                _ => edge = Some((ids.predicate(&key), value)),
+                blank if is_blank(blank) => edge = Some((ids.node(blank), value)),
+                _ => {
+                    let predicate = ids.predicate(&key).map(Arc::unwrap_or_clone);
+                    edge = Some((predicate, value));
+                }
             }
         }
         let subject = Self::identify(id, ids);
@@ -55,8 +61,7 @@ impl RdfWalker {
         let mut object = match value {
             JsonValue::Object(object) => object,
             // A type value: an IRI or blank node reference.
-            JsonValue::String(text) => return ids.owned_node(text).map(ObjectTerm::Node),
-            _ => return None,
+            text => return ids.owned_node(text.into_text()?).map(ObjectTerm::Node),
         };
         if let Some(node) = object.remove(TRIPLE) {
             return self.triple_term(node, ids).map(ObjectTerm::Triple);

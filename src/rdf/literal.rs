@@ -4,12 +4,13 @@ use std::sync::OnceLock;
 
 use iri_rfc3987::Iri;
 use rdf_structural_model::{
-    BaseDirection, DatatypeOrigin, LanguageTag, Literal, LiteralFacets, LiteralMetadata,
-    RDF_DIR_LANG_STRING, RDF_LANG_STRING,
+    BaseDirection, DatatypeOrigin, Literal, LiteralFacets, LiteralMetadata, RDF_DIR_LANG_STRING,
+    RDF_LANG_STRING,
 };
 
 use super::Node;
 use super::number::{canonical_double, canonical_integer, is_double};
+use super::recent::Recent;
 use crate::jcs::JsonLiteralForm;
 use crate::json::{JsonObject, JsonValue};
 use crate::loss::{DataLoss, LossKind, LostData};
@@ -27,46 +28,6 @@ pub(crate) struct LiteralPolicy {
     json: JsonLiteralForm,
     pub(super) constants: Constants,
     recent: Recent,
-}
-
-/// The most recent language tag and datatype, which value objects of one
-/// property repeat; reusing them skips parsing.
-#[derive(Debug, Clone, Default)]
-struct Recent {
-    tag: Option<(String, LanguageTag)>,
-    datatype: Option<Iri<String>>,
-}
-
-impl Recent {
-    /// Make the language tag `text` the most recent one, if it is well formed.
-    fn tag(&mut self, text: &str) -> bool {
-        if !matches!(&self.tag, Some((seen, _)) if seen == text) {
-            let Ok(tag) = LanguageTag::try_new(text.to_owned()) else {
-                return false;
-            };
-            self.tag = Some((text.to_owned(), tag));
-        }
-        true
-    }
-
-    /// Make the datatype `text` the most recent one, if it is an IRI.
-    fn datatype(&mut self, text: &str) -> bool {
-        if !matches!(&self.datatype, Some(seen) if seen.as_str() == text) {
-            let Ok(iri) = Iri::parse_owned(text.to_owned()) else {
-                return false;
-            };
-            self.datatype = Some(iri);
-        }
-        true
-    }
-
-    fn last_tag(&self) -> &LanguageTag {
-        &self.tag.as_ref().expect("a recent language").1
-    }
-
-    fn last_datatype(&self) -> &Iri<String> {
-        self.datatype.as_ref().expect("a recent datatype")
-    }
 }
 
 /// The terms every document uses, which depend on no document. Each is made
@@ -198,34 +159,36 @@ impl Converted {
         Self::Literal(LiteralDraft { lexical, kind })
     }
 
+    fn free_floating() -> Self {
+        Self::Lost(LostData::new(LossKind::FreeFloating, "@value"))
+    }
+
     fn language(text: &str) -> Self {
         Self::Lost(LostData::new(LossKind::InvalidLanguage, text))
     }
 }
 
-/// The members of a value object that make its literal.
+/// The members of a value object that qualify its value.
 #[derive(Default)]
-struct ValueParts {
-    raw: Option<JsonValue>,
-    datatype: Option<String>,
-    language: Option<String>,
-    direction: Option<String>,
+struct Qualifiers<'a> {
+    datatype: Option<&'a str>,
+    language: Option<&'a str>,
+    direction: Option<&'a str>,
 }
 
-impl ValueParts {
-    /// Take `value` apart in one pass, without a search for each member.
-    fn of(value: JsonObject) -> Self {
-        let mut parts = Self::default();
+impl<'a> Qualifiers<'a> {
+    /// Those of `value`, found in one pass, without a search for each member.
+    fn of(value: &'a JsonObject) -> Self {
+        let mut found = Self::default();
         for (key, value) in value {
-            match (key.as_str(), value) {
-                ("@value", raw) => parts.raw = Some(raw),
-                ("@type", JsonValue::String(text)) => parts.datatype = Some(text),
-                ("@language", JsonValue::String(text)) => parts.language = Some(text),
-                ("@direction", JsonValue::String(text)) => parts.direction = Some(text),
+            match key.as_str() {
+                "@type" => found.datatype = value.as_str(),
+                "@language" => found.language = value.as_str(),
+                "@direction" => found.direction = value.as_str(),
                 _ => {}
             }
         }
-        parts
+        found
     }
 }
 
@@ -251,17 +214,15 @@ impl LiteralPolicy {
         self.constants
     }
 
-    pub(crate) fn convert(&mut self, value: JsonObject) -> Converted {
-        let ValueParts {
-            raw,
+    pub(crate) fn convert(&mut self, mut value: JsonObject) -> Converted {
+        let Some(raw) = value.remove("@value") else {
+            return Converted::free_floating();
+        };
+        let Qualifiers {
             datatype,
             language,
             direction,
-        } = ValueParts::of(value);
-        let Some(raw) = raw else {
-            return Converted::Lost(LostData::new(LossKind::FreeFloating, "@value"));
-        };
-        let datatype = datatype.as_deref();
+        } = Qualifiers::of(&value);
         if datatype == Some("@json") {
             if self.json == JsonLiteralForm::Jcs
                 && self.data_loss == DataLoss::Refuse
@@ -273,7 +234,6 @@ impl LiteralPolicy {
             let lexical = self.json.apply(&lexical).unwrap_or(lexical);
             return self.typed(lexical, RDF_JSON, DatatypeOrigin::Written);
         }
-        let language = language.as_deref();
         let (lexical, default_type) = match raw {
             JsonValue::Boolean(flag) => (flag.to_string(), NativeType::Boolean),
             JsonValue::Number(number) if is_double(number) || datatype == Some(XSD_DOUBLE) => {
@@ -288,13 +248,15 @@ impl LiteralPolicy {
                 (canonical_double(number), NativeType::Double)
             }
             JsonValue::Integer(digits) => (digits, NativeType::Integer),
-            JsonValue::String(text) => (text, NativeType::String),
-            _ => return Converted::Lost(LostData::new(LossKind::FreeFloating, "@value")),
+            raw => match raw.into_text() {
+                Some(text) => (text, NativeType::String),
+                None => return Converted::free_floating(),
+            },
         };
         if let Some(datatype) = datatype {
             return self.typed(lexical, datatype, DatatypeOrigin::Written);
         }
-        if let Some(direction) = direction.as_deref() {
+        if let Some(direction) = direction {
             match self.rdf_direction {
                 Some(RdfDirection::I18nDatatype) => {
                     let language = language.unwrap_or_default().to_ascii_lowercase();

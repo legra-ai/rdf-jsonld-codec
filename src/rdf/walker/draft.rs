@@ -2,7 +2,7 @@
 
 use rdf_structural_model::{DatatypeOrigin, GraphName, Quad, Triple};
 
-use super::{GraphRef, RdfWalker, Task};
+use super::{GraphRef, Predicate, RdfWalker, Task};
 use crate::rdf::literal::{LiteralDraft, Word};
 use crate::rdf::{Node, ObjectTerm, Statement, TripleTerm};
 
@@ -12,7 +12,7 @@ pub(super) enum NodeDraft {
     Own(Node),
     /// The well-formed subject of the node frame at an index.
     Subject(usize),
-    /// The well-formed predicate of the edges task at an index.
+    /// The shared predicate of the edges task at an index.
     Predicate(usize),
     Word(Word),
 }
@@ -136,29 +136,18 @@ impl RdfWalker {
             NodeDraft::Subject(index) => self.subject(*index),
             NodeDraft::Predicate(index) => match &self.tasks[*index] {
                 Task::Edges {
-                    predicate: Some(predicate),
+                    predicate: Some(Predicate::Shared(predicate)),
                     ..
                 } => predicate,
-                _ => unreachable!("the task has a predicate"),
+                _ => unreachable!("the task has a shared predicate"),
             },
             NodeDraft::Word(word) => self.policy.constants.vocabulary.node(*word),
         }
     }
 
-    fn own(&mut self, draft: NodeDraft) -> Node {
+    fn own(&self, draft: NodeDraft) -> Node {
         match draft {
             NodeDraft::Own(node) => node,
-            // The last value takes the predicate; earlier ones copy it.
-            NodeDraft::Predicate(index) => match &mut self.tasks[index] {
-                Task::Edges {
-                    predicate, values, ..
-                } => match values.len() {
-                    0 => predicate.take(),
-                    _ => predicate.clone(),
-                }
-                .expect("a well-formed predicate"),
-                _ => unreachable!("the task has a predicate"),
-            },
             other => self.node(&other).clone(),
         }
     }

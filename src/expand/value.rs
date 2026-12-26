@@ -2,6 +2,7 @@
 
 use super::context::{ActiveContext, Mapping};
 use super::expander::Expander;
+use super::halt::Expanded;
 use crate::json::{JsonObject, JsonValue, Key};
 
 impl Expander<'_> {
@@ -10,31 +11,37 @@ impl Expander<'_> {
         active: &ActiveContext,
         property: Option<&str>,
         value: &JsonValue,
-    ) -> JsonValue {
+    ) -> Expanded<JsonValue> {
         let definition = property.and_then(|name| active.term(name));
-        let type_mapping = definition.and_then(|def| def.type_mapping.as_deref());
-        if let JsonValue::String(text) = value {
-            match type_mapping {
-                Some("@id") => return id_object(active.expand_iri(text, true, false)),
-                Some("@vocab") => return id_object(active.expand_iri(text, true, true)),
-                _ => {}
-            }
+        let type_mapping = definition.and_then(|def| def.type_mapping.as_ref());
+        let vocab = match type_mapping.map(Key::as_str) {
+            Some("@id") => Some(false),
+            Some("@vocab") => Some(true),
+            _ => None,
+        };
+        if let (Some(vocab), Some(text)) = (vocab, value.as_str()) {
+            let iri = active.expand_value(text, true, vocab, self.added)?;
+            let iri = iri.unwrap_or(JsonValue::Null);
+            let id = (Key::from("@id"), iri);
+            return Ok(JsonValue::Object(JsonObject::from([id])));
         }
-        let typed = type_mapping.filter(|kind| !matches!(*kind, "@id" | "@vocab" | "@none"));
-        let (language, direction) = match (typed, value) {
-            (None, JsonValue::String(_)) => (
+        let typed =
+            type_mapping.filter(|kind| !matches!(kind.as_str(), "@id" | "@vocab" | "@none"));
+        let (language, direction) = if typed.is_none() && value.is_string() {
+            (
                 match definition.map(|def| &def.language) {
-                    Some(Mapping::Value(language)) => Some(language.as_str()),
+                    Some(Mapping::Value(language)) => Some(language.clone()),
                     Some(Mapping::Null) => None,
-                    _ => active.language.as_deref(),
+                    _ => active.language.clone().map(Key::from),
                 },
                 match definition.map(|def| &def.direction) {
                     Some(Mapping::Value(direction)) => Some(*direction),
                     Some(Mapping::Null) => None,
                     _ => active.direction,
                 },
-            ),
-            _ => (None, None),
+            )
+        } else {
+            (None, None)
         };
         let count = 1
             + usize::from(typed.is_some())
@@ -43,28 +50,16 @@ impl Expander<'_> {
         // bounded: a value object has at most three of its four members.
         let mut members = Vec::with_capacity(count);
         if let Some(kind) = typed {
-            members.push((Key::from("@type"), JsonValue::String(kind.to_owned())));
+            members.push((Key::from("@type"), JsonValue::Shared(kind.clone())));
         }
         if let Some(language) = language {
-            members.push((
-                Key::from("@language"),
-                JsonValue::String(language.to_owned()),
-            ));
+            members.push((Key::from("@language"), JsonValue::Shared(language)));
         }
         if let Some(direction) = direction {
-            members.push((
-                Key::from("@direction"),
-                JsonValue::String(direction.as_str().into()),
-            ));
+            let direction = Key::from(direction.as_str());
+            members.push((Key::from("@direction"), JsonValue::Shared(direction)));
         }
         members.push((Key::from("@value"), value.clone()));
-        JsonValue::object(members)
+        Ok(JsonValue::object(members))
     }
-}
-
-fn id_object(iri: Option<String>) -> JsonValue {
-    JsonValue::Object(JsonObject::from([(
-        Key::from("@id"),
-        iri.map_or(JsonValue::Null, JsonValue::String),
-    )]))
 }

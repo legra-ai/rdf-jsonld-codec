@@ -1,6 +1,7 @@
 //! A pull walker that turns one expanded item into statements on demand.
 
 mod draft;
+mod predicate;
 mod terms;
 mod triple;
 
@@ -10,8 +11,9 @@ use std::collections::VecDeque;
 use rdf_structural_model::DatatypeOrigin;
 
 use self::draft::Draft;
+use self::predicate::Predicate;
 use super::identities::Identities;
-use super::literal::{Constants, LiteralPolicy, Word};
+use super::literal::{Constants, LiteralPolicy};
 use super::{BlankNodes, Node, NodeOrdinal};
 use crate::budget::Retained;
 use crate::jcs::JsonLiteralForm;
@@ -69,7 +71,7 @@ pub(super) enum Task {
     /// `owner`.
     Edges {
         owner: usize,
-        predicate: Reference,
+        predicate: Option<Predicate>,
         values: std::vec::IntoIter<JsonValue>,
         reverse: bool,
     },
@@ -261,17 +263,22 @@ impl RdfWalker {
                     .map(|member| Task::Member(member, graph)),
             ),
             Part::Edges(key, values, reverse) => {
-                let predicate = ids.predicate(&key);
+                let predicate = Predicate::of(key, ids);
                 self.edges(owner, predicate, values, reverse);
             }
             Part::Types(types) => {
-                let predicate = Some(self.policy.constants.vocabulary.node(Word::Type).clone());
-                self.edges(owner, predicate, types, false);
+                self.edges(owner, Some(Predicate::Type), types, false);
             }
         }
     }
 
-    fn edges(&mut self, owner: usize, predicate: Reference, values: JsonValue, reverse: bool) {
+    fn edges(
+        &mut self,
+        owner: usize,
+        predicate: Option<Predicate>,
+        values: JsonValue,
+        reverse: bool,
+    ) {
         self.tasks.push(Task::Edges {
             owner,
             predicate,

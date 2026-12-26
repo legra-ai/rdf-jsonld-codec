@@ -14,6 +14,8 @@ pub enum ResourceLimit {
     ContextTerms { limit: usize },
     #[error("the active contexts take more than {limit} bytes")]
     ContextBytes { limit: usize },
+    #[error("expansion adds more than {limit} bytes to the text of one JSON-LD item")]
+    ExpandedBytes { limit: usize },
 }
 
 /// Failure to produce the next complete RDF quad.

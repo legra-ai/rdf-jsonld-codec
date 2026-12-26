@@ -76,6 +76,7 @@ impl JsonValue {
             Self::Number(value) => Self::Number(*value),
             Self::Integer(digits) => Self::Integer(digits.clone()),
             Self::String(text) => Self::String(text.clone()),
+            Self::Shared(text) => Self::Shared(text.clone()),
             Self::Object(members) if members.is_shared() => Self::Object(members.clone()),
             Self::Array(_) | Self::Object(_) => return None,
         })

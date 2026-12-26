@@ -1,5 +1,7 @@
 //! Document-wide node identity: blank labels and validated predicates.
 
+use std::sync::Arc;
+
 use iri_rfc3987::Iri;
 
 use super::Node;
@@ -21,7 +23,7 @@ pub(crate) struct Identities {
     lost: Option<LostData>,
 }
 
-type Predicates = NameTable<Option<Iri<String>>>;
+type Predicates = NameTable<Option<Arc<Node>>>;
 
 /// The tables between two documents: predicates, whose validation
 /// depends on their text alone.
@@ -80,21 +82,19 @@ impl Identities {
         self.iri(text).map(Node::Iri)
     }
 
-    /// Like [`Self::node`], memoized for property keys.
-    pub(crate) fn predicate(&mut self, text: &Key) -> Option<Node> {
-        if is_blank(text) {
-            return self.node(text);
-        }
-        if let Some((_, iri)) = self.predicates.get(text.as_str()) {
-            let iri = iri.clone();
-            if iri.is_none() {
+    /// The node for a property key that is an IRI, shared by all its uses.
+    pub(super) fn predicate(&mut self, text: &Key) -> Option<Arc<Node>> {
+        if let Some((_, node)) = self.predicates.get(text.as_str()) {
+            let node = node.clone();
+            if node.is_none() {
                 self.lose(LostData::reference(text));
             }
-            return iri.map(Node::Iri);
+            return node;
         }
         let iri = self.iri(text.as_str().to_owned());
+        let node = iri.map(|iri| Arc::new(Node::Iri(iri)));
         self.predicates
-            .insert(text.clone(), iri.clone(), text.len());
-        iri.map(Node::Iri)
+            .insert(text.clone(), node.clone(), text.len());
+        node
     }
 }

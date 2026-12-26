@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use iri_rfc3987::Iri;
 
+use super::added::AddedText;
 use super::context::{ActiveContext, Container, ContextProcessor, NameMemo, ProcessFlags};
 use super::halt::{Expanded, Halt};
 use crate::error::JsonLdErrorCode as Code;
@@ -17,6 +18,8 @@ use crate::stack::Stack;
 pub(crate) struct Expander<'a> {
     pub(crate) contexts: ContextProcessor<'a>,
     pub(crate) names: &'a NameMemo,
+    /// Counts the text that this expansion adds.
+    pub(crate) added: &'a AddedText,
     /// Whether a value with a base direction becomes a node of its own.
     pub(crate) compound_literals: bool,
     /// Counts the indexes, if that was asked for.
@@ -69,7 +72,7 @@ impl Expander<'_> {
                     )?;
                     active = &scoped;
                 }
-                Ok(self.value(active, property, scalar))
+                self.value(active, property, scalar)
             }
         }
     }

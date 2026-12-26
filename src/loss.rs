@@ -93,12 +93,11 @@ impl LostData {
     /// Most bytes of the document that a message repeats.
     const MAX_TEXT: usize = 256;
 
-    pub(crate) fn new(kind: LossKind, text: impl Into<String>) -> Self {
-        let mut text = text.into();
-        text.truncate(text.floor_char_boundary(Self::MAX_TEXT));
+    pub(crate) fn new(kind: LossKind, text: impl AsRef<str>) -> Self {
+        let text = text.as_ref();
         Self {
             kind,
-            text,
+            text: text[..text.floor_char_boundary(Self::MAX_TEXT)].to_owned(),
             position: None,
         }
     }

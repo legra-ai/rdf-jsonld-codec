@@ -1,7 +1,7 @@
 //! Statements of edges and list cells, and object terms of values.
 
 use super::draft::{Draft, NodeDraft, ObjectDraft};
-use super::{GraphRef, NodeFrame, RdfWalker, Reference, Task};
+use super::{GraphRef, NodeFrame, Predicate, RdfWalker, Reference, Task};
 use crate::expand::iri::TRIPLE;
 use crate::json::JsonValue;
 use crate::loss::{LossKind, LostData};
@@ -26,7 +26,12 @@ impl RdfWalker {
         else {
             unreachable!("the task is an edges task");
         };
-        let predicate = predicate.as_ref().map(|_| NodeDraft::Predicate(index));
+        let predicate = match predicate {
+            Some(Predicate::Shared(_)) => Some(NodeDraft::Predicate(index)),
+            Some(Predicate::Blank(label)) => ids.node(label).map(NodeDraft::Own),
+            Some(Predicate::Type) => Some(NodeDraft::Word(Word::Type)),
+            None => None,
+        };
         let (owner, reverse) = (*owner, *reverse);
         let graph = self.frame(owner).graph();
         let object = self.object_term(value, graph, ids);
@@ -91,12 +96,12 @@ impl RdfWalker {
         let mut object = match value {
             JsonValue::Object(object) => object,
             // A type value: an IRI or blank node reference.
-            JsonValue::String(text) => {
-                return ids
-                    .owned_node(text)
+            text => {
+                return text
+                    .into_text()
+                    .and_then(|text| ids.owned_node(text))
                     .map(|node| ObjectDraft::Node(NodeDraft::Own(node)));
             }
-            _ => return None,
         };
         if object.contains_key("@value") {
             return match self.policy.convert(object) {
@@ -159,15 +164,15 @@ impl RdfWalker {
     }
 
     pub(super) fn identify(id: Option<JsonValue>, ids: &mut Identities) -> Reference {
-        match id {
-            Some(JsonValue::String(text)) => ids.owned_node(text),
+        let Some(id) = id else {
+            return Some(Node::Blank(ids.blanks.fresh()));
+        };
+        let Some(text) = id.into_text() else {
             // Expansion made it null: its text had the form of a keyword.
-            Some(_) => {
-                ids.lose(LostData::new(LossKind::Keyword, "@id"));
-                None
-            }
-            None => Some(Node::Blank(ids.blanks.fresh())),
-        }
+            ids.lose(LostData::new(LossKind::Keyword, "@id"));
+            return None;
+        };
+        ids.owned_node(text)
     }
 
     fn emit(

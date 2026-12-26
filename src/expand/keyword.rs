@@ -14,12 +14,13 @@ impl Expander<'_> {
             if key == "@context" {
                 continue;
             }
-            let Some(expanded) = entries.active.expand_key(key, true, self.names) else {
+            let Some(expanded) = entries.active.expand_key(key, self.names, self.added) else {
                 if has_keyword_form(key) {
                     entries.active.lose_member(LossKind::Keyword, key, key)?;
                 }
                 continue;
             };
+            self.added.check()?;
             if entries.active.is_keyword(&expanded) {
                 self.keyword(entries, key, &expanded, value)?;
             } else if expanded.contains(':') {
@@ -58,13 +59,13 @@ impl Expander<'_> {
                     return Err(Halt::code(Code::InvalidIdValue, key));
                 };
                 let reference = id;
-                let id = active.expand_iri(id, true, false);
+                let id = active.expand_value(id, true, false, self.added)?;
                 if id.is_none() {
                     active.lose(LossKind::Keyword, reference)?;
                 }
                 entries
                     .result
-                    .insert("@id".into(), id.map_or(JsonValue::Null, JsonValue::String));
+                    .insert("@id".into(), id.unwrap_or(JsonValue::Null));
                 return Ok(());
             }
             "@type" => self.types(entries, key, value)?,
@@ -179,18 +180,17 @@ impl Expander<'_> {
         let expand = |text: &str| {
             entries
                 .type_scoped
-                .expand_iri(text, true, true)
-                .map(JsonValue::String)
+                .expand_value(text, true, true, self.added)
         };
         let mut expanded = match value {
-            JsonValue::String(text) => expand(text).unwrap_or(JsonValue::Null),
+            JsonValue::String(text) => expand(text)?.unwrap_or(JsonValue::Null),
             items => JsonValue::array(
                 items
                     .items()
                     .iter()
                     .filter_map(JsonValue::as_str)
-                    .filter_map(expand)
-                    .collect(),
+                    .filter_map(|text| expand(text).transpose())
+                    .collect::<Expanded<_>>()?,
             ),
         };
         if let Some(existing) = entries.result.remove("@type") {

@@ -10,7 +10,7 @@ use super::{ActiveContext, ContextProcessor, ProcessFlags, split_compact};
 use crate::error::JsonLdErrorCode as Code;
 use crate::expand::halt::{Expanded, Halt};
 use crate::expand::iri::{ends_with_gen_delim, has_keyword_form, is_absolute, is_blank};
-use crate::json::{JsonObject, JsonValue};
+use crate::json::{JsonObject, JsonValue, Key};
 use crate::loss::LossKind;
 use crate::stack::Stack;
 
@@ -235,7 +235,7 @@ impl ContextProcessor<'_> {
         scope: &mut DefineScope<'_>,
         term: &str,
         kind: &JsonValue,
-    ) -> Expanded<String> {
+    ) -> Expanded<Key> {
         let JsonValue::String(kind) = kind else {
             return Err(Halt::code(Code::InvalidTypeMapping, term));
         };
@@ -250,7 +250,7 @@ impl ContextProcessor<'_> {
         if !valid {
             return Err(Halt::code(Code::InvalidTypeMapping, term));
         }
-        Ok(expanded)
+        Ok(expanded.into())
     }
 
     fn reverse(

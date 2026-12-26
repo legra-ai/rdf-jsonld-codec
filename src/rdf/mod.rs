@@ -6,6 +6,7 @@ mod literal;
 mod named_graphs;
 mod number;
 mod ordinal;
+mod recent;
 mod statement;
 mod walker;
 

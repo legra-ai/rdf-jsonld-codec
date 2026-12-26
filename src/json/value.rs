@@ -14,6 +14,9 @@ pub(crate) enum JsonValue {
     /// See [`super::JsonEvent::Integer`].
     Integer(String),
     String(String),
+    /// Text that other parts of an expanded value also use, such as the IRI of
+    /// a term. A parsed document has none.
+    Shared(Key),
     Array(JsonArray),
     Object(JsonObject),
 }
@@ -50,7 +53,29 @@ impl JsonValue {
     pub(crate) fn as_str(&self) -> Option<&str> {
         match self {
             Self::String(text) => Some(text),
+            Self::Shared(text) => Some(text),
             _ => None,
+        }
+    }
+
+    pub(crate) fn is_string(&self) -> bool {
+        matches!(self, Self::String(_) | Self::Shared(_))
+    }
+
+    /// The text of a string.
+    pub(crate) fn into_text(self) -> Option<String> {
+        match self {
+            Self::String(text) => Some(text),
+            Self::Shared(text) => Some(text.into()),
+            _ => None,
+        }
+    }
+
+    /// This value, whose text is cheap to copy if it is a string.
+    pub(crate) fn into_shared_text(self) -> Self {
+        match self {
+            Self::String(text) => Self::Shared(text.into()),
+            other => other,
         }
     }
 
@@ -69,7 +94,11 @@ impl JsonValue {
     pub(crate) fn is_scalar(&self) -> bool {
         matches!(
             self,
-            Self::Boolean(_) | Self::Number(_) | Self::Integer(_) | Self::String(_)
+            Self::Boolean(_)
+                | Self::Number(_)
+                | Self::Integer(_)
+                | Self::String(_)
+                | Self::Shared(_)
         )
     }
 
