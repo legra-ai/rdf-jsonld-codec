@@ -29,13 +29,14 @@ impl<R: AsyncRead + Unpin> EventSource<R> {
         memory: MemoryPlan,
         data_loss: DataLoss,
         integers: IntegerForm,
+        places_names: bool,
         mut buffers: LexerBuffers,
     ) -> Self {
         buffers.limit_window(memory.max_window);
         // A larger window left by an earlier document is used in full.
         let window = memory.first_window.max(buffers.window_size());
         let mut lexer = JsonLexer::with_buffers(limits, buffers).of_document();
-        if data_loss == DataLoss::Refuse {
+        if places_names {
             lexer = lexer.placing_names();
         }
         Self {

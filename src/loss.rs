@@ -17,7 +17,8 @@ pub enum DataLoss {
     ///
     /// A member that the context maps to `null` is not a loss: that is how a
     /// document marks what is not RDF. A member that the context does not
-    /// mention is one.
+    /// mention is one. An index is not data either;
+    /// [`crate::ReadOptions::ignored_indexes`] counts those.
     Refuse,
 }
 
@@ -51,6 +52,11 @@ pub enum LossKind {
     UnmappedMember,
     /// A named graph without a statement of its own. RDF quads name a graph
     /// only in its statements.
+    ///
+    /// The statements can be in any node object with the same `@id`, so this
+    /// is found at the end of the document. In one with more than 65,536 named
+    /// graphs an empty part is also refused if the reader no longer knows that
+    /// it has read statements of that graph.
     EmptyGraph,
 }
 

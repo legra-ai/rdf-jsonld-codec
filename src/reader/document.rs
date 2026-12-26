@@ -12,6 +12,7 @@ use super::unit::{Outcome, Unit};
 use super::{DecodeError, InputForm, ResourceLimit};
 use crate::expand::context::{ActiveContext, ContextMemo, ContextProcessor, NameMemo, RemoteStore};
 use crate::expand::{Expander, Halt, LimitKind};
+use crate::indexes::{IgnoredIndexes, IndexTally};
 use crate::json::{JsonEvent, Key, KeyOrder, TreeBuilder, TreeError, TreeLimits, TreeScratch};
 use crate::limits::ReadLimits;
 use crate::loss::{LossKind, LostData};
@@ -39,6 +40,8 @@ pub(super) struct Document {
     form: InputForm,
     limits: ReadLimits,
     compound_literals: bool,
+    /// Present if they are counted.
+    indexes: Option<IgnoredIndexes>,
     base: Option<Iri<String>>,
     pub(super) active: Arc<ActiveContext>,
     /// The context of a top-level object expanded whole, once processed.
@@ -75,6 +78,7 @@ impl Document {
             form,
             limits,
             compound_literals,
+            indexes: None,
             base: active.base.clone(),
             active: Arc::new(active),
             whole: None,
@@ -96,6 +100,17 @@ impl Document {
         }
     }
 
+    /// Count the indexes that are left out.
+    pub(super) fn counting_indexes(mut self) -> Self {
+        self.indexes = Some(IgnoredIndexes::default());
+        self
+    }
+
+    /// The indexes left out so far, if they are counted.
+    pub(super) const fn indexes(&self) -> Option<IgnoredIndexes> {
+        self.indexes
+    }
+
     /// What another document may use: nothing that depends on this one.
     pub(super) fn into_parts(self) -> (ContextMemo, NameMemo, TreeScratch) {
         (
@@ -112,6 +127,7 @@ impl Document {
 
     /// Run one unit against the current context and loaded documents.
     pub(super) fn run(&mut self, unit: &Unit) -> Result<Outcome, Halt> {
+        let indexes = self.indexes.map(IndexTally::new);
         let expander = Expander {
             contexts: ContextProcessor {
                 store: &self.store,
@@ -120,6 +136,7 @@ impl Document {
             },
             names: &self.names,
             compound_literals: self.compound_literals,
+            indexes: indexes.as_ref(),
         };
         let base = self.base.as_ref();
         if self.whole.is_none() {
@@ -127,7 +144,9 @@ impl Document {
                 .document_context(expander, &self.active, base)?
                 .map(Arc::new);
         }
-        unit.run(expander, &self.active, base)
+        let outcome = unit.run(expander, &self.active, base)?;
+        self.indexes = indexes.map(|indexes| indexes.total());
+        Ok(outcome)
     }
 
     /// Pull events until the next unit of work is complete.

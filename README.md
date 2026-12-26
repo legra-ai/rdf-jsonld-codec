@@ -77,14 +77,21 @@ instead, which holds the kind and the text of what would be lost:
 | `RoundedInteger` | an integer that a double cannot hold exactly, unless `ReadOptions::integers` keeps it |
 | `RepeatedMember` | the same member twice in one JSON object |
 | `UnmappedMember` | a member that the context does not map to an IRI, such as a misspelt term |
-| `EmptyGraph` | a named graph without a statement of its own |
+| `EmptyGraph` | a named graph without a statement in any node object with its `@id` |
 
 A member that is not data needs `null` in the context, as in
 `"@context": { "comment": null }`. That is not a loss.
 
 `LostData::position` and `JsonLdReader::error_position` tell where the name of
 the lost member starts, for a member that is not mapped, is an unknown keyword or
-stays relative, and for the `@graph` of an empty graph.
+stays relative, and for the first `@graph` of an empty graph. An
+empty graph is found at the end of the document, because a later node object can
+have its statements.
+
+An index is no loss, because JSON-LD gives it no meaning: neither an `@index` nor a key of
+an `@index` map becomes a statement, except for a property-valued index. A program that
+wants to say so sets `ReadOptions::ignored_indexes`; `JsonLdReader::ignored_indexes` then
+counts them and tells where the first one is.
 
 ## Triple terms
 

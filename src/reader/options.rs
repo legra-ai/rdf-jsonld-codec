@@ -113,6 +113,11 @@ pub struct ReadOptions {
     /// keyword of a later draft. The default follows JSON-LD 1.1, which
     /// leaves such parts out.
     pub data_loss: DataLoss,
+    /// Whether to count the indexes of the document for
+    /// [`crate::JsonLdReader::ignored_indexes`]. They are left out in any
+    /// case. The reader then keeps a position with each member name, which
+    /// costs an allocation.
+    pub ignored_indexes: bool,
     /// Bounds on retained state.
     pub limits: ReadLimits,
 }
@@ -137,6 +142,7 @@ impl ReadOptions {
             triple_terms: false,
             expanded_term_prefixes: false,
             data_loss: DataLoss::Allow,
+            ignored_indexes: false,
             limits: ReadLimits::default(),
         }
     }

@@ -3,6 +3,7 @@
 mod blank;
 mod identities;
 mod literal;
+mod named_graphs;
 mod number;
 mod ordinal;
 mod statement;
