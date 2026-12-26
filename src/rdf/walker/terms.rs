@@ -4,7 +4,6 @@ use super::draft::{Draft, NodeDraft, ObjectDraft};
 use super::{GraphRef, NodeFrame, Predicate, RdfWalker, Reference, Task};
 use crate::expand::iri::TRIPLE;
 use crate::json::JsonValue;
-use crate::loss::LossKind;
 use crate::rdf::Node;
 use crate::rdf::identities::Identities;
 use crate::rdf::literal::{Converted, LiteralDraft, Word};
@@ -167,12 +166,8 @@ impl RdfWalker {
         let Some(id) = id else {
             return Some(Node::Blank(ids.blanks.fresh()));
         };
-        let Some(text) = id.into_text() else {
-            // Expansion made it null: its text had the form of a keyword.
-            ids.losses.note(LossKind::Keyword, "@id");
-            return None;
-        };
-        ids.owned_node(text)
+        // Expansion makes text without a meaning null, and tells that.
+        id.into_text().and_then(|text| ids.owned_node(text))
     }
 
     fn emit(

@@ -118,10 +118,11 @@ or `ReadOptions::ignore_invalid_terms` is set.
 A context with a term whose IRI is relative or invalid, such as
 `{"t": "x", "name": "http://schema.org/name"}`, makes the whole document an error.
 With `ReadOptions::ignore_invalid_terms` the reader ignores the term and reads the
-rest as if it was not defined. Each such term is a loss with its position, and so is
-a member `t` that nothing else maps. With a `@vocab`, `t` becomes a property of that
-vocabulary, which may not be what the document means: check for `InvalidTerm` where
-that matters.
+rest. This can leave statements out, but never adds or changes one: the term is mapped
+to nothing, so everything that uses it is left out, also with a `@vocab`: a member or type
+`t`, a compact IRI such as `t:a`, and terms made from it. Each such term is a loss with
+its position, and each use is a loss too. An invalid `@type`, `@index` or `@reverse` stays an error,
+because the term would mean something else without it.
 
 An index is no loss, because JSON-LD gives it no meaning: neither an `@index` nor a key of
 an `@index` map becomes a statement, except for a property-valued index. A program that

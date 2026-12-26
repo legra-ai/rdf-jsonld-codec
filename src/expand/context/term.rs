@@ -86,6 +86,9 @@ pub(crate) enum Mapping<T> {
 #[derive(Debug, Clone, PartialEq, Default)]
 pub(crate) struct TermDefinition {
     pub(crate) iri: Option<Key>,
+    /// Whether `iri` is absent because the document has an invalid one. Then
+    /// `prefix` tells whether a compact IRI could mean this term.
+    pub(crate) is_ignored: bool,
     pub(crate) prefix: bool,
     pub(crate) protected: bool,
     pub(crate) reverse: bool,

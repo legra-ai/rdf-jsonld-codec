@@ -112,17 +112,25 @@ pub struct ReadOptions {
     /// IRI, instead of refusing the document as JSON-LD 1.1 prescribes: `t` in
     /// `{"@context": {"t": "x", "name": "http://schema.org/name"}}`.
     ///
-    /// This is for a definition whose `@id`, `@reverse`, `@type` or `@index`
-    /// does not give an IRI, or that has none of its own and no `@vocab`. Any
-    /// other mistake in a context stays an error, and so does such a term in the
-    /// place of a protected one.
+    /// This is for a definition whose `@id` does not give an IRI, or that has
+    /// none of its own and no `@vocab`. Any other mistake in a context stays
+    /// an error, such as an invalid `@type`, `@index` or `@reverse`: without it
+    /// the term would mean something else. So does such a term in the place of
+    /// a protected one.
     ///
-    /// The rest of the document is read as if the term was not defined, also
-    /// where the context around it defines it. So a member `t` is left out
-    /// ([`LossKind::UnmappedMember`](crate::LossKind::UnmappedMember)), but with
-    /// a `@vocab` it becomes a property of that vocabulary, which may not be
-    /// what the document means. JSON-LD 1.1 treats a term for `@unknown` in the
-    /// same way.
+    /// This can leave statements out, but never adds or changes one. The term
+    /// is mapped to nothing, also where the context around it defines it and
+    /// where a `@vocab` applies, until a later context defines it. Left out are:
+    ///
+    /// - a member or type `t`, with everything in the member;
+    /// - every statement with a compact IRI such as `t:a`, unless JSON-LD never
+    ///   takes the term for a prefix, whatever its IRI is;
+    /// - a value whose datatype is `t` or `t:a`;
+    /// - the terms made from it, such as `u` in `{"t": "x", "u": "t:a"}`, which
+    ///   are ignored in the same way.
+    ///
+    /// In a list, the place of an item that is left out stays, without its
+    /// `rdf:first`. The context of an ignored type still applies.
     ///
     /// Each ignored term is a loss of the kind
     /// [`LossKind::InvalidTerm`](crate::LossKind::InvalidTerm), with its

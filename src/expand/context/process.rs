@@ -279,12 +279,9 @@ impl ContextProcessor<'_> {
                 {
                     Some(text.as_str().into())
                 }
-                JsonValue::String(text) if !result.is_1_0() => Some(
-                    result
-                        .expand_iri(text, true, true)
-                        .unwrap_or_default()
-                        .into(),
-                ),
+                JsonValue::String(text) if !result.is_1_0() => {
+                    Some(self.vocabulary(result, text)?.into())
+                }
                 _ => return Err(Halt::code(Code::InvalidVocabMapping, "@vocab")),
             };
             let bytes = vocab.as_ref().map_or(0, |vocab| vocab.len());

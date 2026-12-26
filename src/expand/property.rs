@@ -145,11 +145,13 @@ impl Expander<'_> {
                     property: entries.property,
                     base_url: entries.base_url,
                     json_type: entries.json_type,
+                    is_type_lost: entries.is_type_lost,
                     result: std::mem::take(&mut entries.result),
                     nests: Default::default(),
                 };
                 let outcome = self.nest_values(&mut inner, &nest, values);
                 entries.result = inner.result;
+                entries.is_type_lost = inner.is_type_lost;
                 outcome?;
                 continue;
             }
