@@ -6,13 +6,15 @@ use rdf_structural_model::DocumentPosition;
 use tokio::io::{AsyncRead, AsyncReadExt};
 
 use super::{DecodeError, IntegerForm};
+#[cfg(feature = "document-writer")]
+use crate::ReadLimits;
 use crate::budget::MemoryPlan;
 use crate::json::{JsonEvent, JsonLexer, LexerBuffers, LexerLimits, Step};
 use crate::limit::{LimitReached, LimitedInput};
 use crate::loss::DataLoss;
 
 /// Reads bytes only when the lexer needs them, straight into its window.
-pub(super) struct EventSource<R> {
+pub(crate) struct EventSource<R> {
     input: LimitedInput<R>,
     lexer: JsonLexer,
     /// The window's planned size now.
@@ -53,6 +55,35 @@ impl<R: AsyncRead + Unpin> EventSource<R> {
         }
     }
 
+    /// The events of a JSON text of any length.
+    #[cfg(feature = "document-writer")]
+    pub(crate) fn of_text(source: R, limits: &ReadLimits) -> Self {
+        let token = LexerLimits {
+            max_value_bytes: limits.max_value_bytes,
+            max_depth: limits.max_depth,
+        };
+        Self {
+            input: LimitedInput::new(source, usize::MAX),
+            lexer: JsonLexer::new(token).of_document(),
+            window: limits.memory.first_window,
+            max_window: limits.memory.max_window,
+            data_loss: DataLoss::Allow,
+        }
+    }
+
+    /// Where the token of the last event starts. To be asked for each event
+    /// at most once, before the next one.
+    #[cfg(feature = "document-writer")]
+    pub(crate) fn last_start(&mut self) -> DocumentPosition {
+        self.lexer.last_start()
+    }
+
+    /// The last event as the document writes it.
+    #[cfg(feature = "document-writer")]
+    pub(crate) fn last_text(&self) -> String {
+        self.lexer.last_text()
+    }
+
     /// The lexer's buffers, without the source.
     pub(super) fn into_buffers(self) -> LexerBuffers {
         self.lexer.into_buffers(self.max_window)
@@ -60,7 +91,7 @@ impl<R: AsyncRead + Unpin> EventSource<R> {
 
     /// Where `error`, the last one, is in the document. `None` when it says
     /// nothing about the document.
-    pub(super) fn position_of(&self, error: &DecodeError) -> Option<DocumentPosition> {
+    pub(crate) fn position_of(&self, error: &DecodeError) -> Option<DocumentPosition> {
         match error {
             DecodeError::Io(_) | DecodeError::Interrupted | DecodeError::Stopped => None,
             DecodeError::Json(error) => Some(self.lexer.position_of(Some(error))),
@@ -80,7 +111,7 @@ impl<R: AsyncRead + Unpin> EventSource<R> {
     }
 
     /// The next event, or `None` after the complete top-level value.
-    pub(super) async fn next(&mut self) -> Result<Option<JsonEvent>, DecodeError> {
+    pub(crate) async fn next(&mut self) -> Result<Option<JsonEvent>, DecodeError> {
         loop {
             match self.lexer.next().map_err(DecodeError::Json)? {
                 Step::Event(event) => return self.exact(event).map(Some),

@@ -10,6 +10,8 @@ mod expand;
 mod indexes;
 mod jcs;
 mod json;
+#[cfg(feature = "document-writer")]
+mod json_text;
 mod limit;
 mod limits;
 mod loss;
@@ -29,6 +31,8 @@ pub use error::{JsonLdError, JsonLdErrorCode};
 pub use indexes::IgnoredIndexes;
 pub use jcs::JsonLiteralForm;
 pub use json::{JsonSyntaxError, JsonSyntaxReason};
+#[cfg(feature = "document-writer")]
+pub use json_text::{JsonLayout, JsonNumber, JsonToken, JsonTokenReader, PlacedToken};
 pub use limits::ReadLimits;
 pub use loss::{DataLoss, LossKind, LostData};
 pub use memory_budget::reader::{MemoryBudget, MemoryBudgetError};

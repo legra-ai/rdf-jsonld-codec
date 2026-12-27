@@ -131,3 +131,66 @@ fn each_byte_of_a_long_token_is_read_a_few_times() {
     assert_eq!(reading.error, Some(JsonSyntaxError::ValueLimit { limit }));
     assert!(reading.work.0 < 110_000);
 }
+
+/// A token as long as the limit is read, and one byte more is refused as too
+/// long, wherever the limit falls in it.
+#[test]
+fn the_limit_falls_between_two_bytes() {
+    let digits = "1".repeat(20);
+    let numbers = ["-1", "-1.5", "0.25", "1e5", "1.5e+10", "1E-7", &digits];
+    let strings = ["abc", "né€😀", r"a\nb", r"a\u00e9b", r"\ud83d\ude00"];
+    for token in numbers {
+        for text in [
+            token.to_owned(),
+            format!("[{token}]"),
+            format!("[{token},1]"),
+        ] {
+            is_limited(&text, token, token.len());
+        }
+    }
+    for token in strings {
+        for text in [format!(r#""{token}""#), format!(r#"{{"{token}":1}}"#)] {
+            is_limited(&text, &format!("\"{token}"), token.len());
+        }
+    }
+}
+
+/// `token` in `text` is `length` bytes long.
+fn is_limited(text: &str, token: &str, length: usize) {
+    let start = text.find(token).unwrap() as u64;
+    let whole = read(text.as_bytes(), usize::MAX, usize::MAX);
+    assert_eq!(whole.error, None, "{text}");
+    for block in [1, 3, usize::MAX] {
+        let reading = read(text.as_bytes(), block, length);
+        assert_eq!(reading.error, None, "{text}");
+        assert_eq!(reading.events, whole.events, "{text}");
+        for limit in 1..length {
+            let reading = read(text.as_bytes(), block, limit);
+            let expected = Some(JsonSyntaxError::ValueLimit { limit });
+            assert_eq!(reading.error, expected, "{text} to {limit} by {block}");
+            assert_eq!(reading.position.byte_offset(), start, "{text}");
+            // Only what is before the token.
+            let before = reading.events.len();
+            assert_eq!(before, usize::from(start > 0 && !text.starts_with('"')));
+        }
+    }
+}
+
+/// What is wrong within the limit is not called too long.
+#[test]
+fn another_error_comes_before_the_limit() {
+    for (text, offset) in [
+        (format!(r#"["a\x{}"]"#, "b".repeat(50)), 3),
+        (format!("[\"a\n{}\"]", "b".repeat(50)), 3),
+        (format!("[01,{}]", "1,".repeat(50)), 1),
+        (format!("[nul,{}]", "1,".repeat(50)), 1),
+    ] {
+        for block in [1, usize::MAX] {
+            let error = read(text.as_bytes(), block, 20).error;
+            assert!(
+                matches!(error, Some(JsonSyntaxError::Invalid { offset: at, .. }) if at == offset),
+                "{text}: {error:?}"
+            );
+        }
+    }
+}

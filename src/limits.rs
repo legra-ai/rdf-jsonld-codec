@@ -79,7 +79,8 @@ impl ReadLimits {
         self
     }
 
-    /// Largest single JSON token, such as one string, in bytes.
+    /// Largest single JSON token, such as one string without its quotes, in
+    /// bytes as the document has them.
     #[must_use]
     pub fn with_max_value_bytes(mut self, value: NonZeroUsize) -> Self {
         self.max_value_bytes = value.get();
