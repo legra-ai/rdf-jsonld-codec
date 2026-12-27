@@ -27,6 +27,25 @@ pub(super) struct Entries<'c> {
     pub(super) nests: BTreeSet<String>,
 }
 
+impl<'c> Entries<'c> {
+    /// These entries, for a map in `@nest` with the context `active`. The
+    /// caller moves the result back.
+    pub(super) fn within<'n>(&mut self, active: &'n ActiveContext) -> Entries<'n>
+    where
+        'c: 'n,
+    {
+        Entries {
+            active,
+            type_scoped: self.type_scoped,
+            property: self.property,
+            base_url: self.base_url,
+            json_type: self.json_type,
+            result: std::mem::take(&mut self.result),
+            nests: BTreeSet::new(),
+        }
+    }
+}
+
 impl Expander<'_> {
     pub(super) fn object(
         &self,
@@ -36,27 +55,12 @@ impl Expander<'_> {
         base_url: Option<&Arc<Iri<String>>>,
         from_map: bool,
     ) -> Expanded<JsonValue> {
-        let mut current = Cow::Borrowed(active);
-        if let Some(previous) = active.previous.get()
-            && !from_map
-            && !Self::keeps_scope(active, element)
-        {
-            current = Cow::Borrowed(&**previous);
-        }
-        if let Some(definition) = property.and_then(|name| active.term(name))
-            && let Some(context) = &definition.context
-        {
-            let flags = ProcessFlags {
-                override_protected: true,
-                ..ProcessFlags::DEFAULT
-            };
-            current = Cow::Owned(self.contexts.process_scoped(
-                &current,
-                context,
-                definition.base_url.as_ref(),
-                flags,
-            )?);
-        }
+        let mut current = self.scope(active, property, element, from_map)?;
+        let ended = match current {
+            // RDFLib finds the types where the node is, also if a context ends.
+            Cow::Borrowed(_) if self.rdflib_scoped_contexts => Some(active),
+            _ => None,
+        };
         if let Some(context) = element.get("@context") {
             current = Cow::Owned(self.contexts.process(
                 &current,
@@ -66,13 +70,17 @@ impl Expander<'_> {
             )?);
         }
         let type_scoped = current.clone();
+        let types = match ended {
+            Some(active) if !element.contains_key("@context") => active,
+            _ => &*type_scoped,
+        };
         let mut json_type = false;
         let mut first_type = true;
         for (key, value) in element {
             if !type_scoped.is_alias_of(key, "@type") {
                 continue;
             }
-            current = self.type_scoped(current, &type_scoped, value)?;
+            current = self.type_scoped(current, types, value)?;
             if first_type {
                 first_type = false;
                 json_type = value
@@ -95,6 +103,17 @@ impl Expander<'_> {
         self.entries(&mut entries, element)?;
         self.nested(&mut entries, element)?;
         let result = entries.result;
+        if result.contains_key("@value")
+            && result.get("@type") == Some(&JsonValue::Null)
+            && let Some(name) = Self::ignored_datatype(&type_scoped, element)
+        {
+            // Without its datatype it would be another value.
+            return if self.in_list {
+                Err(Self::lost_item(name))
+            } else {
+                Ok(JsonValue::Null)
+            };
+        }
         let finished = self.finish(&current, property, result)?;
         if self.in_list
             && finished == JsonValue::Null
@@ -118,9 +137,21 @@ impl Expander<'_> {
         })
     }
 
+    /// The datatype in the value object `element` that is a compact IRI with an
+    /// ignored prefix.
+    #[cold]
+    fn ignored_datatype<'e>(active: &ActiveContext, element: &'e JsonObject) -> Option<&'e str> {
+        let mut types = element
+            .iter()
+            .filter(|(key, _)| active.is_alias_of(key, "@type"));
+        types
+            .find_map(|(_, value)| value.as_str())
+            .filter(|name| active.has_ignored_prefix(name))
+    }
+
     /// Apply the scoped contexts of the type names in `value`, in
     /// lexicographic order of the names.
-    fn type_scoped<'c>(
+    pub(super) fn type_scoped<'c>(
         &self,
         mut current: Cow<'c, ActiveContext>,
         type_scoped: &ActiveContext,
@@ -155,12 +186,6 @@ impl Expander<'_> {
             }
         }
         Ok(current)
-    }
-
-    fn keeps_scope(active: &ActiveContext, element: &JsonObject) -> bool {
-        let expands_to = |key: &str, keyword: &str| active.is_alias_of(key, keyword);
-        element.keys().any(|key| expands_to(key, "@value"))
-            || (element.len() == 1 && element.keys().all(|key| expands_to(key, "@id")))
     }
 
     fn finish(

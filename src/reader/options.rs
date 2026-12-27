@@ -108,28 +108,47 @@ pub struct ReadOptions {
     /// expands a compact IRI with any term, so in
     /// [`ProcessingMode::JsonLd1_0`] this changes only the reported prefixes.
     pub expanded_term_prefixes: bool,
-    /// Whether the terms of a type apply to the members of `@reverse` too, which
-    /// deviates from JSON-LD 1.1: `t` in
+    /// Whether the context of a type and the context of a term apply where
+    /// RDFLib 7.6.0 applies them, which deviates from JSON-LD 1.1.
     ///
-    /// ```json
-    /// {
-    ///   "@context": {"Z": {"@id": "urn:Z", "@context": {"t": "urn:t"}}},
-    ///   "@id": "urn:s",
-    ///   "@type": "Z",
-    ///   "@reverse": {"t": {"@id": "urn:o"}}
-    /// }
-    /// ```
+    /// The context of a type does not propagate: it is for the node with the
+    /// type, not for the nodes in it. JSON-LD 1.1 and RDFLib agree on that, but
+    /// not on what a node in it is. With `A` a type whose context defines `n`,
+    /// `true` changes this for a node of the type `A`:
     ///
-    /// The context of a type does not propagate into other objects, and the
-    /// expansion algorithm takes the value of `@reverse` for one. So with
-    /// `false`, the default, the member `t` has no meaning there and is left
-    /// out, which is a loss of the kind
-    /// [`LossKind::UnmappedMember`](crate::LossKind::UnmappedMember). With
-    /// `true` it gives `<urn:o> <urn:t> <urn:s>`, as in RDFLib.
+    /// - a term with a context of its own, even an empty one, adds that to the
+    ///   context of `A`, and both then apply to all that is in its value: `n` in
+    ///   `{"@type": "A", "p": {"n": "v"}}`. By default the context of `A` ends
+    ///   there;
+    /// - `@reverse`, `@list` and `@set` objects keep the context of `A`. By
+    ///   default it ends there, and the members of `@reverse` that only `A`
+    ///   defines are left out;
+    /// - it ends at a node in an `@index` map, at an object with only an `@id`
+    ///   and at the object in `@nest`. By default these keep it;
+    /// - in `@nest`, a type counts for the members beside it, and the context of
+    ///   the nesting term does not.
     ///
-    /// The nodes in the `@reverse` map are still read without the context of
-    /// the type. The same holds for any other context that does not propagate.
-    pub type_context_in_reverse: bool,
+    /// The same holds for any other context that does not propagate, but if the
+    /// context of a term says `"@propagate": false`, it does not apply to nodes
+    /// at all.
+    ///
+    /// Differences from RDFLib that stay: all types with a context apply, not
+    /// only the first; `null` as or in the context of a type counts; a context in
+    /// a node that says `"@propagate": false` applies to that node; and the rules
+    /// for protected terms hold, where RDFLib keeps the first definition.
+    ///
+    /// The default is `false`. A member that is left out is a loss of the kind
+    /// [`LossKind::UnmappedMember`](crate::LossKind::UnmappedMember).
+    pub rdflib_scoped_contexts: bool,
+    /// Whether a value whose datatype is a term that the context maps to null
+    /// has no datatype, which deviates from JSON-LD 1.1:
+    /// `{"@value": "v", "@type": "t"}` with `"t": null` is then the string `"v"`,
+    /// as in RDFLib.
+    ///
+    /// With `false`, the default, it is an error
+    /// ([`InvalidTypedValue`](crate::JsonLdErrorCode::InvalidTypedValue)). It is
+    /// always one if [`Self::ignore_invalid_terms`] ignores the term.
+    pub ignore_null_datatypes: bool,
     /// Whether to ignore a term whose definition has a relative or invalid
     /// IRI, instead of refusing the document as JSON-LD 1.1 prescribes: `t` in
     /// `{"@context": {"t": "x", "name": "http://schema.org/name"}}`.
@@ -145,13 +164,22 @@ pub struct ReadOptions {
     /// and where a `@vocab` applies:
     ///
     /// - a member or type `t` is left out, with everything in the member;
-    /// - `t` is no prefix, so `t:a` is the IRI `t:a`, also in other terms, such
-    ///   as `u` in `{"t": "x", "u": "t:a"}`;
+    /// - `t:a` is the IRI `t:a`, also in other terms, such as `u` in
+    ///   `{"t": "x", "u": "t:a"}`;
     /// - a value with the datatype `t` is an error
     ///   ([`InvalidTypedValue`](crate::JsonLdErrorCode::InvalidTypedValue)).
     ///
-    /// Only a list is different: if `null` would take an item out of it, the
-    /// document is an error
+    /// If the term is meant for a prefix, `t:a` is not what the author meant.
+    /// That is so if its `@id` ends in one of `:/?#[]@`, as in
+    /// `{"t": "http://example.org/{x}#"}`, or if it has `"@prefix": true`, but not
+    /// if it has `"@prefix": false`. Then all that uses `t:a` is left out: a
+    /// member, a type, a node with that `@id`, a value with that datatype and a
+    /// term made from it, also by its `@type` or `@reverse`. A `@vocab` made from
+    /// it is an error
+    /// ([`InvalidVocabMapping`](crate::JsonLdErrorCode::InvalidVocabMapping)).
+    ///
+    /// A list never loses an item: where `null` or the prefix would take one out
+    /// of it, the document is an error
     /// ([`InvalidIriMapping`](crate::JsonLdErrorCode::InvalidIriMapping)).
     ///
     /// Each ignored term is a loss of the kind
@@ -196,7 +224,8 @@ impl ReadOptions {
             produce_generalized_rdf: false,
             triple_terms: false,
             expanded_term_prefixes: false,
-            type_context_in_reverse: false,
+            rdflib_scoped_contexts: false,
+            ignore_null_datatypes: false,
             ignore_invalid_terms: false,
             data_loss: DataLoss::Allow,
             ignored_indexes: false,

@@ -4,7 +4,8 @@ use std::sync::Arc;
 
 use iri_rfc3987::Iri;
 
-use crate::json::{JsonValue, Key};
+use crate::expand::iri::ends_with_gen_delim;
+use crate::json::{JsonObject, JsonValue, Key};
 
 /// Base direction of a string value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -89,6 +90,9 @@ pub(crate) struct TermDefinition {
     /// Whether this stands in for a definition without a valid IRI. It is
     /// the definition that `null` gives.
     pub(crate) is_ignored: bool,
+    /// Whether the document meant the ignored term for a prefix, so that its
+    /// compact IRIs are ignored too.
+    pub(crate) is_ignored_prefix: bool,
     pub(crate) prefix: bool,
     pub(crate) protected: bool,
     pub(crate) reverse: bool,
@@ -131,11 +135,37 @@ impl TermDefinition {
         Self::SIZE + term.len() + iri + language + context + text + kind
     }
 
+    /// Whether `map`, a definition of `term` without a valid IRI, is meant for
+    /// a prefix: what the document has for the IRI ends as one, or it says so.
+    fn means_prefix(term: &str, map: &JsonObject) -> bool {
+        let ends_as_prefix = || {
+            let id = map.get("@id").and_then(JsonValue::as_str);
+            id.is_some_and(ends_with_gen_delim)
+        };
+        !term.contains([':', '/'])
+            && match map.get("@prefix") {
+                Some(prefix) => *prefix == JsonValue::Boolean(true),
+                None => ends_as_prefix(),
+            }
+    }
+
+    /// What stands in for `map`, a definition of `term` without a valid IRI: as
+    /// if the document said null for the term.
+    pub(super) fn ignored(term: &str, map: &JsonObject, protected: bool) -> Self {
+        Self {
+            is_ignored: true,
+            is_ignored_prefix: Self::means_prefix(term, map),
+            protected,
+            ..Self::default()
+        }
+    }
+
     /// Equality ignoring the protected flag, for protected redefinition.
     pub(crate) fn same_except_protection(&self, other: &Self) -> bool {
         let mut left = self.clone();
         left.protected = other.protected;
         left.is_ignored = other.is_ignored;
+        left.is_ignored_prefix = other.is_ignored_prefix;
         left == *other
     }
 }

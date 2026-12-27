@@ -10,6 +10,7 @@ mod keyword;
 mod object;
 mod property;
 mod reference;
+mod scope;
 mod triple;
 mod value;
 

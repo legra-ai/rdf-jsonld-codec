@@ -90,6 +90,6 @@ pub(crate) const INVALID: [&str; 11] = [
     r#"{"@id":"x","@type":"@id","@container":"@set"}"#,
     r#"{"@type":"@id"}"#,
     r#"{"@id":"http://e.org/a b"}"#,
-    r#"{"@id":"http://e.org/a b/","@prefix":true}"#,
+    r#"{"@id":"http://e.org/a b/","@prefix":false}"#,
     r#"{"@id":"x","@context":{"@vocab":"urn:w:"}}"#,
 ];

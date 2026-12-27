@@ -44,7 +44,8 @@ pub(super) struct Document {
     form: InputForm,
     limits: ReadLimits,
     compound_literals: bool,
-    pub(super) type_context_in_reverse: bool,
+    pub(super) rdflib_scoped_contexts: bool,
+    pub(super) ignore_null_datatypes: bool,
     /// Present if they are counted.
     indexes: Option<IgnoredIndexes>,
     base: Option<Arc<Iri<String>>>,
@@ -90,7 +91,8 @@ impl Document {
             form,
             limits,
             compound_literals,
-            type_context_in_reverse: false,
+            rdflib_scoped_contexts: false,
+            ignore_null_datatypes: false,
             indexes: None,
             base: active.base.clone(),
             active: Arc::new(active),
@@ -181,7 +183,8 @@ impl Document {
             names: &self.names,
             added: &added,
             compound_literals: self.compound_literals,
-            type_context_in_reverse: self.type_context_in_reverse,
+            rdflib_scoped_contexts: self.rdflib_scoped_contexts,
+            ignore_null_datatypes: self.ignore_null_datatypes,
             indexes: indexes.as_ref(),
         };
         let base = self.base.as_ref();

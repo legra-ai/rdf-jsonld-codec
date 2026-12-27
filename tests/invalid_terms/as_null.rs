@@ -26,7 +26,7 @@ async fn read_as_null(document: &str, definition: &str, options: ReadOptions) ->
 /// Definitions of `t` that are invalid beside a vocabulary as well.
 const BROKEN: [&str; 4] = [
     r#""http://e.org/a b""#,
-    r#"{"@id":"http://e.org/a b/","@prefix":true}"#,
+    r#"{"@id":"http://e.org/a b/","@prefix":false}"#,
     r#"{"@id":"http://e.org/a b","@type":"@vocab","@container":["@list"]}"#,
     r#"{"@id":"http://e.org/a b","@context":{"@vocab":"urn:w:"},"@protected":true}"#,
 ];

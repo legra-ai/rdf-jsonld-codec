@@ -4,8 +4,9 @@ use std::borrow::Cow;
 use std::sync::Arc;
 
 use super::{ActiveContext, NameMemo};
+use crate::error::JsonLdErrorCode as Code;
 use crate::expand::added::AddedText;
-use crate::expand::halt::Expanded;
+use crate::expand::halt::{Expanded, Halt};
 use crate::expand::iri::{has_keyword_form, is_absolute, resolve};
 use crate::json::{JsonValue, Key};
 
@@ -54,11 +55,15 @@ impl ActiveContext {
             if prefix == "_" || suffix.starts_with("//") {
                 return Expansion::Itself;
             }
-            if let Some(definition) = self.term(prefix)
-                && let Some(iri) = &definition.iri
-                && (definition.prefix || self.is_1_0())
-            {
-                return Expansion::Compact(iri, suffix);
+            if let Some(definition) = self.term(prefix) {
+                if definition.is_ignored_prefix {
+                    return Expansion::Ignored;
+                }
+                if let Some(iri) = &definition.iri
+                    && (definition.prefix || self.is_1_0())
+                {
+                    return Expansion::Compact(iri, suffix);
+                }
             }
             if is_absolute(value) {
                 return Expansion::Itself;
@@ -152,10 +157,30 @@ pub(crate) fn concat(head: &str, tail: &str) -> String {
 }
 
 impl ActiveContext {
-    /// Whether `value` is a term that is ignored for want of a valid IRI.
+    /// Whether `value` is a term that is ignored for want of a valid IRI, or a
+    /// compact IRI with such a prefix.
     pub(crate) fn is_ignored(&self, value: &str) -> bool {
         self.term(value)
             .is_some_and(|definition| definition.is_ignored)
+            || self.has_ignored_prefix(value)
+    }
+
+    /// Whether `value` is a compact IRI with a prefix that is ignored.
+    pub(crate) fn has_ignored_prefix(&self, value: &str) -> bool {
+        split_compact(value).is_some_and(|(prefix, suffix)| {
+            let definition = self.term(prefix);
+            !suffix.starts_with("//")
+                && definition.is_some_and(|definition| definition.is_ignored_prefix)
+        })
+    }
+
+    /// The error `code` for `term`, whose definition uses `value`. If that has an
+    /// ignored prefix, the term can be ignored in turn.
+    pub(super) fn halt_in(&self, value: &str, code: Code, term: &str) -> Halt {
+        match self.has_ignored_prefix(value) {
+            true => Halt::term(code, term),
+            false => Halt::code(code, term),
+        }
     }
 
     /// Whether `key` expands to `keyword`, without allocating. Only a

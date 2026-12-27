@@ -58,11 +58,15 @@ wins. Some applications read contexts that way, RDFLib among them. JSON-LD 1.0
 expands a compact IRI with any term, so in that processing mode the option
 changes only what `prefixes` reports.
 
-The context of a type does not apply inside `@reverse`: the expansion algorithm takes the
-value of `@reverse` for an object of its own, and such a context does not propagate into
-one. A member that only this context defines is then left out, and is a loss. Set
-`ReadOptions::type_context_in_reverse` to read it with the context of the type, as RDFLib
-does. This deviates from JSON-LD 1.1.
+Two more options read a document as RDFLib does where that deviates from JSON-LD 1.1:
+
+- `ReadOptions::rdflib_scoped_contexts` applies the contexts of types and terms where
+  RDFLib 7.6.0 applies them. A node of a type with a context can then have a term with a
+  context of its own without losing the first one, and its terms also apply in `@reverse`,
+  but not in `@nest` and `@index` maps. The documentation of the option has the exact rules
+  and the differences that stay.
+- `ReadOptions::ignore_null_datatypes` reads `{"@value": "v", "@type": "t"}` with
+  `"t": null` in the context as the string `"v"` instead of an error.
 
 ## Losses
 
@@ -125,8 +129,9 @@ A context with a term whose IRI is relative or invalid, such as
 `{"t": "x", "name": "http://schema.org/name"}`, makes the whole document an error.
 With `ReadOptions::ignore_invalid_terms` the reader reads the document as if the context
 said `null` for the term, as in `{"t": null}`, also with a `@vocab`. A member or type `t` is
-then left out, `t:a` is the IRI `t:a`, and a value with the datatype `t` is an error. Only a
-list is different: if `null` would take an item out of it, the document is an error. Each
+then left out, `t:a` is the IRI `t:a`, and a value with the datatype `t` is an error. A term
+that is meant for a prefix, such as `{"t": "http://example.org/{x}#"}`, is different: all that
+uses `t:a` is then left out. A list never loses an item: the document is an error instead. Each
 such term is a loss with its position, and so is what is left out with it. An invalid
 `@type`, `@index` or `@reverse` stays an error, because the term would mean something else
 without it.

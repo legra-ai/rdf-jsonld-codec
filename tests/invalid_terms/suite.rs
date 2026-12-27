@@ -100,6 +100,10 @@ async fn every_term_of_the_suite_is_read_as_null() {
                         return None;
                     }
                     map.insert("@id".to_owned(), invalid());
+                    // Compact IRIs with a term meant for a prefix differ.
+                    if let Some(prefix) = map.get_mut("@prefix") {
+                        *prefix = false.into();
+                    }
                     Some(map.into())
                 });
                 for changed in [text, map].into_iter().flatten() {
