@@ -311,6 +311,27 @@ async fn a_line_has_at_most_120_characters() {
     }
 }
 
+/// The bytes around an escape are checked too.
+#[tokio::test]
+async fn bytes_that_are_not_utf8_are_an_error() {
+    for text in [
+        &b"[\"\xc3\\u00a9\"]"[..],
+        b"[\"\\n\xa9\"]",
+        b"{\"\xc3\\n\": 1}",
+        b"[\"\xff\"]",
+        b"[1\xff]",
+    ] {
+        let mut reader = JsonTokenReader::new(text, ReadLimits::default());
+        let error = loop {
+            match reader.next_token().await {
+                Ok(token) => assert!(token.is_some(), "{text:?} was read"),
+                Err(error) => break error,
+            }
+        };
+        assert!(matches!(error, DecodeError::Json { .. }), "{error:?}");
+    }
+}
+
 #[test]
 fn a_number_is_made_from_its_text() {
     for text in ["0", "-0", "1.50", "1E+400", "12345678901234567890"] {

@@ -43,7 +43,7 @@ impl JsonText {
     /// The value, without escapes.
     #[must_use]
     pub fn value(&self) -> Cow<'_, str> {
-        JsonSyntaxError::check_string(&self.0).unwrap_or_default()
+        JsonSyntaxError::check_string(&self.0).expect("a JSON string checked before")
     }
 
     pub(super) fn into_written(self) -> String {
