@@ -2089,9 +2089,9 @@ checksum = "3b2e6bd4c2f46d287eb8b449331d262bded5847fa1c5e08ff2ca534f24d9dc88"
 
 [[package]]
 name = "rdf-canonical-form"
-version = "0.0.11"
+version = "0.0.17"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d7ebefc8d33d2a11b83e5bd5b272ceb8edc6186751dd6fcbefe40fd6baf9639d"
+checksum = "63e4cb73eb3b84e38e6be8937c206afef9b30eb0ae032a52a60051232ce413ef"
 dependencies = [
  "blake3",
  "futures-util",
@@ -2572,9 +2572,9 @@ dependencies = [
 
 [[package]]
 name = "sort-governor"
-version = "0.4.24"
+version = "0.4.29"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "12efcf8787b05da7d74dd4f1f9ef183971fac6a9edfb2fcd0bd98182cfb4ed95"
+checksum = "348cd0d354b2cb859c34d07f3f5e9d6f9f32a989425e4714b831e2d20d57b860"
 dependencies = [
  "async-fs-io",
  "ciborium",
