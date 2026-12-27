@@ -303,6 +303,7 @@ pub async fn jsonld_dataset(bytes: &[u8]) -> Dataset {
         produce_generalized_rdf: false,
         triple_terms: false,
         expanded_term_prefixes: false,
+        type_context_in_reverse: false,
         data_loss: rdf_jsonld_codec::DataLoss::Allow,
         ignored_indexes: false,
         ignore_invalid_terms: false,

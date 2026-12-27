@@ -44,6 +44,7 @@ pub(super) struct Document {
     form: InputForm,
     limits: ReadLimits,
     compound_literals: bool,
+    pub(super) type_context_in_reverse: bool,
     /// Present if they are counted.
     indexes: Option<IgnoredIndexes>,
     base: Option<Arc<Iri<String>>>,
@@ -89,6 +90,7 @@ impl Document {
             form,
             limits,
             compound_literals,
+            type_context_in_reverse: false,
             indexes: None,
             base: active.base.clone(),
             active: Arc::new(active),
@@ -179,6 +181,7 @@ impl Document {
             names: &self.names,
             added: &added,
             compound_literals: self.compound_literals,
+            type_context_in_reverse: self.type_context_in_reverse,
             indexes: indexes.as_ref(),
         };
         let base = self.base.as_ref();

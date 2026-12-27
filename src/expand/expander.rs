@@ -22,6 +22,8 @@ pub(crate) struct Expander<'a> {
     pub(crate) added: &'a AddedText,
     /// Whether a value with a base direction becomes a node of its own.
     pub(crate) compound_literals: bool,
+    /// Whether a context that does not propagate applies to `@reverse` maps.
+    pub(crate) type_context_in_reverse: bool,
     /// Counts the indexes, if that was asked for.
     pub(crate) indexes: Option<&'a IndexTally>,
     /// Whether the element is an item of a list, which has to keep its items.

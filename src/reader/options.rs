@@ -108,6 +108,28 @@ pub struct ReadOptions {
     /// expands a compact IRI with any term, so in
     /// [`ProcessingMode::JsonLd1_0`] this changes only the reported prefixes.
     pub expanded_term_prefixes: bool,
+    /// Whether the terms of a type apply to the members of `@reverse` too, which
+    /// deviates from JSON-LD 1.1: `t` in
+    ///
+    /// ```json
+    /// {
+    ///   "@context": {"Z": {"@id": "urn:Z", "@context": {"t": "urn:t"}}},
+    ///   "@id": "urn:s",
+    ///   "@type": "Z",
+    ///   "@reverse": {"t": {"@id": "urn:o"}}
+    /// }
+    /// ```
+    ///
+    /// The context of a type does not propagate into other objects, and the
+    /// expansion algorithm takes the value of `@reverse` for one. So with
+    /// `false`, the default, the member `t` has no meaning there and is left
+    /// out, which is a loss of the kind
+    /// [`LossKind::UnmappedMember`](crate::LossKind::UnmappedMember). With
+    /// `true` it gives `<urn:o> <urn:t> <urn:s>`, as in RDFLib.
+    ///
+    /// The nodes in the `@reverse` map are still read without the context of
+    /// the type. The same holds for any other context that does not propagate.
+    pub type_context_in_reverse: bool,
     /// Whether to ignore a term whose definition has a relative or invalid
     /// IRI, instead of refusing the document as JSON-LD 1.1 prescribes: `t` in
     /// `{"@context": {"t": "x", "name": "http://schema.org/name"}}`.
@@ -174,6 +196,7 @@ impl ReadOptions {
             produce_generalized_rdf: false,
             triple_terms: false,
             expanded_term_prefixes: false,
+            type_context_in_reverse: false,
             ignore_invalid_terms: false,
             data_loss: DataLoss::Allow,
             ignored_indexes: false,
