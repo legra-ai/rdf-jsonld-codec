@@ -24,9 +24,16 @@ pub(super) struct Window {
     /// Bytes that a longer window was given from a shorter one.
     #[cfg(test)]
     pub(super) copied: usize,
+    /// Bytes looked at for positions.
+    #[cfg(test)]
+    counting: std::sync::atomic::AtomicU64,
 }
 
 impl Window {
+    /// The most text before the next token that is left uncounted, so that
+    /// its position costs little however long the window is.
+    const UNCOUNTED: usize = 4096;
+
     /// An empty window in the memory of `bytes`: those are room, not input.
     pub(super) const fn new(bytes: Vec<u8>, most: usize) -> Self {
         Self {
@@ -38,7 +45,25 @@ impl Window {
             most,
             #[cfg(test)]
             copied: 0,
+            #[cfg(test)]
+            counting: std::sync::atomic::AtomicU64::new(0),
         }
+    }
+
+    /// The document position of the byte at `index`, which is not before
+    /// `counted`.
+    fn place(&self, index: usize) -> DocumentPosition {
+        let text = &self.bytes[self.counted..index];
+        #[cfg(test)]
+        self.counting
+            .fetch_add(text.len() as u64, std::sync::atomic::Ordering::Relaxed);
+        self.front.after(text)
+    }
+
+    /// How many bytes were looked at for positions.
+    #[cfg(test)]
+    pub(super) fn counting_work(&self) -> u64 {
+        self.counting.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     pub(super) fn into_bytes(self) -> Vec<u8> {
@@ -108,13 +133,20 @@ impl Window {
             Some(JsonSyntaxError::UnexpectedEof) => self.end,
             _ => self.position,
         };
-        self.front.after(&self.bytes[self.counted..read])
+        self.place(read)
+    }
+
+    /// Count up to the next token, unless little is left to count.
+    pub(super) fn count(&mut self) {
+        if self.position - self.counted > Self::UNCOUNTED {
+            self.count_to(self.position);
+        }
     }
 
     /// The document position of the byte at `index`, which is not before
     /// the last one asked for.
     pub(super) fn count_to(&mut self, index: usize) -> DocumentPosition {
-        self.front = self.front.after(&self.bytes[self.counted..index]);
+        self.front = self.place(index);
         self.counted = index;
         self.front
     }

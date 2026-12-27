@@ -156,6 +156,12 @@ impl JsonLexer {
         self.window.position_of(error)
     }
 
+    /// Make [`Self::position_of`] cheap for where this lexer has got to. After
+    /// it, no earlier place can be asked for.
+    pub(crate) fn count(&mut self) {
+        self.window.count();
+    }
+
     /// Where the token of the last event starts. For each event at most once.
     #[cfg(feature = "document-writer")]
     pub(crate) fn last_start(&mut self) -> DocumentPosition {
@@ -173,6 +179,12 @@ impl JsonLexer {
     /// The bytes of the document up to the end of the last event.
     pub(crate) fn bytes_read(&self) -> u64 {
         self.window.offset(self.window.position)
+    }
+
+    /// How many bytes were looked at for positions.
+    #[cfg(test)]
+    pub(crate) fn counting_work(&self) -> u64 {
+        self.window.counting_work()
     }
 
     /// How many bytes the scanners looked at, and how many were copied to a

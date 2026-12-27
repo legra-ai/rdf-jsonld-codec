@@ -1,5 +1,8 @@
 //! The public Tokio pull reader.
 
+#[cfg(test)]
+mod counting;
+
 use std::borrow::Cow;
 use std::sync::Arc;
 
@@ -472,6 +475,7 @@ impl<R: AsyncRead + Unpin, L: DocumentLoader> JsonLdReader<R, L> {
         let known = &self.identities.losses;
         let losses = LossTally::new(self.options.data_loss, unit.is_callers(), known)
             .ignoring_terms(self.options.ignore_invalid_terms);
+        self.source.count();
         let result = self.document.run(unit, self.source.bytes_read(), &losses);
         if !matches!(result, Err(Halt::Load(_))) {
             let noted = losses.finish();

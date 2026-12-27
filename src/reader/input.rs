@@ -100,9 +100,20 @@ impl<R: AsyncRead + Unpin> EventSource<R> {
         }
     }
 
+    /// Make [`Self::position`] cheap for what has been read.
+    pub(super) fn count(&mut self) {
+        self.lexer.count();
+    }
+
     /// Up to where the document has been read.
     pub(super) fn position(&self) -> DocumentPosition {
         self.lexer.position_of(None)
+    }
+
+    /// How many bytes were looked at for positions.
+    #[cfg(test)]
+    pub(super) fn counting_work(&self) -> u64 {
+        self.lexer.counting_work()
     }
 
     /// How much of the document the events so far came from.
