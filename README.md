@@ -323,6 +323,11 @@ because the context has only the prefixes that the text uses.
 - Integers below 2^53 and Booleans are JSON values if they are spelt the canonical
   way. All other numbers are typed strings, and so is `rdf:JSON`, which keeps its
   text.
+- Characters that nobody sees, such as a zero-width space, are written as codes:
+  `"lo\u200Ban"`. So are those that turn the text around them. They are the
+  [invisible characters](https://legra-ai.github.io/rdf-canonical-form/invisible/) of
+  rdf-canonical-form. This holds for text, IRIs and names, and a reader gives the
+  characters back. Tab, line feed and carriage return keep the short forms of JSON.
 - A base direction is `@direction`. Read it with `RdfDirection::DirLangString`; many
   processors ignore it.
 - JSON-LD has no empty prefix, so that becomes `ns`. A prefix that is also the
@@ -347,7 +352,8 @@ tool the feature `document-writer` also has the JSON itself:
   from its source only when a token needs more bytes. A document can have any length;
   `ReadLimits` bounds one token, the depth and the input window.
 - `JsonLayout` writes such tokens with the line breaks of `DocumentWriter`, in the order
-  they come. In addition, `id` and `type` count as keywords here, because that is what
+  they come. Strings and names stay as they are written. With
+  `with_invisible_as_codes`, only the invisible characters in them become codes. In addition, `id` and `type` count as keywords here, because that is what
   most contexts call `@id` and `@type`.
 
 ```rust

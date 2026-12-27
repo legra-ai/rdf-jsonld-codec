@@ -1,6 +1,6 @@
 //! [`Layout`] — where the lines of the JSON text break.
 
-use crate::json::write_string;
+use super::quoted::Quoted;
 
 /// A JSON object or array.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -51,19 +51,13 @@ pub(crate) enum Token {
 impl Token {
     pub(crate) fn key(name: &str) -> Self {
         Self::Key {
-            text: Self::quoted(name),
+            text: Quoted::of(name),
             is_keyword: name.starts_with('@'),
         }
     }
 
     pub(crate) fn string(value: &str) -> Self {
-        Self::Scalar(Self::quoted(value))
-    }
-
-    fn quoted(value: &str) -> String {
-        let mut text = String::with_capacity(value.len() + 2);
-        write_string(value, &mut text);
-        text
+        Self::Scalar(Quoted::of(value))
     }
 }
 
