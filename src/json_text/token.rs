@@ -4,6 +4,9 @@ use std::fmt;
 
 use rdf_structural_model::DocumentPosition;
 
+use super::JsonText;
+use crate::JsonSyntaxError;
+
 /// One token of a JSON text. Commas and colons are not tokens.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum JsonToken {
@@ -11,10 +14,9 @@ pub enum JsonToken {
     StartArray,
     /// The end of the innermost object or array.
     End,
-    /// The name of a member, without its escapes.
-    Name(String),
-    /// A string value, without its escapes.
-    String(String),
+    /// The name of a member.
+    Name(JsonText),
+    String(JsonText),
     Number(JsonNumber),
     Boolean(bool),
     Null,
@@ -25,7 +27,19 @@ pub enum JsonToken {
 pub struct JsonNumber(String);
 
 impl JsonNumber {
-    pub(super) fn new(text: String) -> Self {
+    /// A number from its text.
+    ///
+    /// # Errors
+    ///
+    /// [`JsonSyntaxError::Invalid`] if JSON has no such number, such as `01`
+    /// or `+1`.
+    pub fn try_new(text: String) -> Result<Self, JsonSyntaxError> {
+        JsonSyntaxError::check_number(&text)?;
+        Ok(Self(text))
+    }
+
+    /// One that the lexer has read.
+    pub(super) fn of_lexer(text: String) -> Self {
         Self(text)
     }
 

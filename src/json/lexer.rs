@@ -166,7 +166,8 @@ impl JsonLexer {
     #[cfg(feature = "document-writer")]
     pub(crate) fn last_text(&self) -> String {
         let text = &self.window.input()[self.token..self.window.position];
-        String::from_utf8_lossy(text).into_owned()
+        let text = std::str::from_utf8(text).expect("the lexer checked the text of its token");
+        text.to_owned()
     }
 
     /// The bytes of the document up to the end of the last event.

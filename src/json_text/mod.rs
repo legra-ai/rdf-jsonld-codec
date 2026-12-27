@@ -4,8 +4,10 @@
 
 mod layout;
 mod reader;
+mod text;
 mod token;
 
 pub use layout::JsonLayout;
 pub use reader::JsonTokenReader;
+pub use text::JsonText;
 pub use token::{JsonNumber, JsonToken, PlacedToken};

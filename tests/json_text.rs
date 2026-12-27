@@ -7,8 +7,8 @@ use std::task::{Context, Poll};
 use std::time::Duration;
 
 use rdf_jsonld_codec::{
-    DecodeError, JsonLayout, JsonSyntaxError, JsonSyntaxReason, JsonToken, JsonTokenReader,
-    ReadLimits,
+    DecodeError, JsonLayout, JsonNumber, JsonSyntaxError, JsonSyntaxReason, JsonText, JsonToken,
+    JsonTokenReader, ReadLimits,
 };
 use tokio::io::{AsyncRead, AsyncWriteExt, ReadBuf, duplex};
 use tokio::time::timeout;
@@ -105,16 +105,15 @@ async fn tokens_have_their_text_and_place() {
     let names: Vec<_> = all
         .iter()
         .filter_map(|(token, ..)| match token {
-            JsonToken::Name(name) => Some(name.as_str()),
+            JsonToken::Name(name) => Some(name.value()),
             _ => None,
         })
         .collect();
     assert_eq!(names, ["a\u{e9}", "a\u{e9}", "", "b", "c", "@base"]);
-    assert!(
-        all.iter().any(|(token, ..)| {
-            matches!(token, JsonToken::String(text) if text == "x/\u{1F600}")
-        })
-    );
+    assert!(all.iter().any(|(token, ..)| {
+        matches!(token, JsonToken::String(text)
+            if text.value() == "x/\u{1F600}" && text.as_written() == "\"x\\/\\ud83d\\ude00\"")
+    }));
     for (token, line, offset) in &all {
         let at = usize::try_from(*offset).unwrap();
         let before = TEXT[..at].matches('\n').count() as u64;
@@ -181,7 +180,7 @@ async fn a_dropped_call_loses_nothing() {
     writer.write_all(b"cd\"]").await.unwrap();
     drop(writer);
     let next = reader.next_token().await.unwrap().unwrap();
-    assert_eq!(next.token, JsonToken::String("abcd".to_owned()));
+    assert_eq!(next.token, JsonToken::String(JsonText::of_value("abcd")));
     assert_eq!(next.start.byte_offset(), 1);
     let end = reader.next_token().await.unwrap().unwrap();
     assert_eq!(end.token, JsonToken::End);
@@ -274,7 +273,7 @@ const CREDENTIAL_LAID_OUT: &str = r#"{
   "credentialSubject": {
     "id": "did:example:1",
     "degree": {
-      "name": "Bé",
+      "name": "B\u00e9",
       "score": 1.50
     }
   },
@@ -291,9 +290,14 @@ const CREDENTIAL_LAID_OUT: &str = r#"{
 async fn a_layout_depends_on_the_tokens_alone() {
     assert_eq!(laid_out(CREDENTIAL).await, CREDENTIAL_LAID_OUT);
     assert_eq!(laid_out(CREDENTIAL_LAID_OUT).await, CREDENTIAL_LAID_OUT);
-    for text in ["1.50", "\"a\\\\\\u0007\"", "[]", "{}", "null"] {
+    for text in ["1.50", r#""a\\\u0007\/\u2028é""#, "[]", "{}", "null"] {
         assert_eq!(laid_out(text).await, text);
     }
+    // An escape in a keyword does not hide it.
+    assert_eq!(
+        laid_out(r#"[{"\u0040id": "urn:a"}]"#).await,
+        "[\n  { \"\\u0040id\": \"urn:a\" }\n]"
+    );
 }
 
 #[tokio::test]
@@ -304,6 +308,72 @@ async fn a_line_has_at_most_120_characters() {
         let output = laid_out(&text).await;
         assert_eq!(output.lines().count(), lines, "{output}");
         assert_eq!(laid_out(&output).await, output);
+    }
+}
+
+/// The bytes around an escape are checked too.
+#[tokio::test]
+async fn bytes_that_are_not_utf8_are_an_error() {
+    for text in [
+        &b"[\"\xc3\\u00a9\"]"[..],
+        b"[\"\\n\xa9\"]",
+        b"{\"\xc3\\n\": 1}",
+        b"[\"\xff\"]",
+        b"[1\xff]",
+    ] {
+        let mut reader = JsonTokenReader::new(text, ReadLimits::default());
+        let error = loop {
+            match reader.next_token().await {
+                Ok(token) => assert!(token.is_some(), "{text:?} was read"),
+                Err(error) => break error,
+            }
+        };
+        assert!(matches!(error, DecodeError::Json { .. }), "{error:?}");
+    }
+}
+
+#[test]
+fn a_number_is_made_from_its_text() {
+    for text in ["0", "-0", "1.50", "1E+400", "12345678901234567890"] {
+        let number = JsonNumber::try_new(text.to_owned()).unwrap();
+        assert_eq!(number.as_str(), text);
+    }
+    for text in ["", "-", "01", "+1", "1.", ".5", "1e", "1 ", "NaN", "\"1\""] {
+        let error = JsonNumber::try_new(text.to_owned()).unwrap_err();
+        assert!(matches!(
+            error,
+            JsonSyntaxError::Invalid {
+                reason: JsonSyntaxReason::InvalidNumber,
+                ..
+            }
+        ));
+    }
+}
+
+#[test]
+fn a_string_is_made_from_its_text_or_its_value() {
+    for (written, value) in [
+        (r#""""#, ""),
+        (r#""é""#, "é"),
+        (r#""\u00e9\/\n\"""#, "é/\n\""),
+        (r#""\ud83d\ude00""#, "\u{1F600}"),
+    ] {
+        let text = JsonText::try_new(written.to_owned()).unwrap();
+        assert_eq!((text.as_written(), &*text.value()), (written, value));
+        assert_eq!(JsonText::of_value(value).value(), value);
+    }
+    assert_eq!(JsonText::of_value("a\"\n").as_written(), r#""a\"\n""#);
+    for (written, reason, at) in [
+        ("", JsonSyntaxReason::UnexpectedByte, 0),
+        ("a", JsonSyntaxReason::UnexpectedByte, 0),
+        ("\"a", JsonSyntaxReason::UnexpectedByte, 2),
+        ("\"a\"b\"", JsonSyntaxReason::TrailingContent, 3),
+        ("\"\n\"", JsonSyntaxReason::ControlCharacter, 1),
+        (r#""\x""#, JsonSyntaxReason::InvalidEscape, 1),
+    ] {
+        let error = JsonText::try_new(written.to_owned()).unwrap_err();
+        let expected = JsonSyntaxError::Invalid { offset: at, reason };
+        assert_eq!(error, expected, "{written}");
     }
 }
 

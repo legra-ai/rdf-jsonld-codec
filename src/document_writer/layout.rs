@@ -50,13 +50,9 @@ pub(crate) enum Token {
 
 impl Token {
     pub(crate) fn key(name: &str) -> Self {
-        Self::member(name, name.starts_with('@'))
-    }
-
-    pub(crate) fn member(name: &str, is_keyword: bool) -> Self {
         Self::Key {
             text: Self::quoted(name),
-            is_keyword,
+            is_keyword: name.starts_with('@'),
         }
     }
 

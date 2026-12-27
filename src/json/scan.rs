@@ -258,7 +258,7 @@ pub(super) fn number(window: &[u8], complete: bool, partial: &mut Partial) -> Sc
     }
 }
 
-fn valid_number(text: &[u8]) -> bool {
+pub(super) fn valid_number(text: &[u8]) -> bool {
     let mut index = usize::from(text.first() == Some(&b'-'));
     let digits = |from: usize| {
         text[from..]
