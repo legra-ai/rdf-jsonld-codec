@@ -72,7 +72,7 @@ instead. Both hold the kind and the text of what is lost, up to 256 bytes of it:
 | `RelativeIri` | an IRI that stays relative after expansion |
 | `InvalidIri` | an IRI outside the grammar of RFC 3987 |
 | `InvalidBase` | a `@base` that does not give an IRI; relative IRIs then have no base |
-| `InvalidTerm` | a term without a valid IRI, which `ReadOptions::ignore_invalid_terms` leaves out |
+| `InvalidTerm` | a term without a valid IRI, which `ReadOptions::ignore_invalid_terms` reads as null |
 | `InvalidLanguage` | an ill-formed language tag |
 | `Direction` | a base direction that `rdf_direction` cannot write |
 | `BlankPredicate` | a blank node as a property |
@@ -117,12 +117,13 @@ or `ReadOptions::ignore_invalid_terms` is set.
 
 A context with a term whose IRI is relative or invalid, such as
 `{"t": "x", "name": "http://schema.org/name"}`, makes the whole document an error.
-With `ReadOptions::ignore_invalid_terms` the reader ignores the term and reads the
-rest. This can leave statements out, but never adds or changes one: the term is mapped
-to nothing, so everything that uses it is left out, also with a `@vocab`: a member or type
-`t`, a compact IRI such as `t:a`, and terms made from it. Each such term is a loss with
-its position, and each use is a loss too. An invalid `@type`, `@index` or `@reverse` stays an error,
-because the term would mean something else without it.
+With `ReadOptions::ignore_invalid_terms` the reader reads the document as if the context
+said `null` for the term, as in `{"t": null}`, also with a `@vocab`. A member or type `t` is
+then left out, `t:a` is the IRI `t:a`, and a value with the datatype `t` is an error. Only a
+list is different: if `null` would take an item out of it, the document is an error. Each
+such term is a loss with its position, and so is what is left out with it. An invalid
+`@type`, `@index` or `@reverse` stays an error, because the term would mean something else
+without it.
 
 An index is no loss, because JSON-LD gives it no meaning: neither an `@index` nor a key of
 an `@index` map becomes a statement, except for a property-valued index. A program that

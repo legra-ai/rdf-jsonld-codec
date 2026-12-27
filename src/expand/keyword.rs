@@ -19,7 +19,7 @@ impl Expander<'_> {
                     self.contexts
                         .losses
                         .lose_member(LossKind::Keyword, key, key)?;
-                } else if entries.active.is_ignored(key, true) {
+                } else if entries.active.is_ignored(key) {
                     self.contexts
                         .losses
                         .lose_member(LossKind::UnmappedMember, key, key)?;
@@ -70,7 +70,8 @@ impl Expander<'_> {
             }
             "@type" => self.types(entries, key, value)?,
             "@graph" => JsonValue::array(
-                self.expand(active, Some("@graph"), value, entries.base_url, false)?
+                self.in_list(false)
+                    .expand(active, Some("@graph"), value, entries.base_url, false)?
                     .into_array(),
             ),
             "@included" => {
@@ -121,6 +122,7 @@ impl Expander<'_> {
                     return self.contexts.losses.lose(LossKind::FreeFloating, key);
                 }
                 let items = self
+                    .in_list(true)
                     .expand(active, entries.property, value, entries.base_url, false)?
                     .into_array();
                 if active.is_1_0()
@@ -150,7 +152,8 @@ impl Expander<'_> {
                     .lose_member(LossKind::Keyword, key, key);
             }
         };
-        if expanded != JsonValue::Null {
+        // A value whose type is null is an error, which is found at its end.
+        if expanded != JsonValue::Null || keyword == "@type" {
             let name = Key::new(keyword).in_place_of(key);
             entries.result.insert(name, expanded);
         }
@@ -178,14 +181,13 @@ impl Expander<'_> {
                 self.contexts.losses.lose(LossKind::Keyword, text)?;
             }
         }
-        let type_scoped = entries.type_scoped;
-        let mut expand = |text: &str| {
-            let kind = type_scoped.expand_value(text, true, true, self.added)?;
-            if kind.is_none() && type_scoped.is_ignored(text, true) {
-                entries.is_type_lost = true;
+        let expand = |text: &str| {
+            let types = entries.type_scoped;
+            let expanded = types.expand_value(text, true, true, self.added)?;
+            if expanded.is_none() && types.is_ignored(text) {
                 self.contexts.losses.lose(LossKind::InvalidIri, text)?;
             }
-            Expanded::Ok(kind)
+            Expanded::Ok(expanded)
         };
         let mut expanded = match value {
             JsonValue::String(text) => expand(text)?.unwrap_or(JsonValue::Null),
@@ -198,7 +200,9 @@ impl Expander<'_> {
                     .collect::<Expanded<_>>()?,
             ),
         };
-        if let Some(existing) = entries.result.remove("@type") {
+        if let Some(existing) = entries.result.remove("@type")
+            && existing != JsonValue::Null
+        {
             let mut merged = existing.into_array();
             merged.extend(expanded.into_array());
             expanded = JsonValue::array(merged);
@@ -208,6 +212,7 @@ impl Expander<'_> {
 
     fn included(&self, entries: &mut Entries<'_>, value: &JsonValue) -> Expanded<JsonValue> {
         let mut items = self
+            .in_list(false)
             .expand(entries.active, None, value, entries.base_url, false)?
             .into_array();
         for item in &items {
@@ -232,7 +237,7 @@ impl Expander<'_> {
         if !matches!(value, JsonValue::Object(_)) {
             return Err(Halt::code(Code::InvalidReverseValue, key));
         }
-        let expanded = self.expand(
+        let expanded = self.in_list(false).expand(
             entries.active,
             Some("@reverse"),
             value,

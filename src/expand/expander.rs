@@ -24,9 +24,22 @@ pub(crate) struct Expander<'a> {
     pub(crate) compound_literals: bool,
     /// Counts the indexes, if that was asked for.
     pub(crate) indexes: Option<&'a IndexTally>,
+    /// Whether the element is an item of a list, which has to keep its items.
+    pub(crate) in_list: bool,
 }
 
 impl Expander<'_> {
+    /// This expander, for elements that are items of a list or are not.
+    pub(super) fn in_list(self, in_list: bool) -> Self {
+        Self { in_list, ..self }
+    }
+
+    /// The error for an item that a list would lose because `term` is ignored.
+    #[cold]
+    pub(super) fn lost_item(term: &str) -> Halt {
+        Halt::code(Code::InvalidIriMapping, term)
+    }
+
     /// Note the index `name`, which no statement will have.
     pub(super) fn ignore_index(&self, name: &Key) {
         if let Some(indexes) = self.indexes {

@@ -34,8 +34,7 @@ pub enum LossKind {
     Keyword,
     /// An IRI reference that is still relative: there is no base IRI.
     RelativeIri,
-    /// Text that is not an IRI, or that uses a term of the kind
-    /// [`Self::InvalidTerm`].
+    /// Text that is not an IRI.
     InvalidIri,
     /// A `@base` in a context that does not give an IRI. Relative IRIs then
     /// have no base, and each is a loss too. [`LostData::text`] is the
@@ -45,7 +44,7 @@ pub enum LossKind {
     /// [`crate::ReadOptions::expand_context`], it is an error with
     /// [`crate::JsonLdErrorCode::InvalidBaseIri`].
     InvalidBase,
-    /// A term that [`crate::ReadOptions::ignore_invalid_terms`] leaves out.
+    /// A term that [`crate::ReadOptions::ignore_invalid_terms`] reads as null.
     /// [`LostData::text`] is the term.
     InvalidTerm,
     /// Text that is not a language tag.

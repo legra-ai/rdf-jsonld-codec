@@ -13,6 +13,7 @@ use crate::error::JsonLdErrorCode as Code;
 use crate::expand::iri::{KeywordSet, TRIPLE, is_absolute};
 use crate::json::{JsonObject, JsonValue};
 use crate::loss::LossKind;
+use crate::stack::Stack;
 
 /// The contexts and accumulators shared by the entries of one map.
 pub(super) struct Entries<'c> {
@@ -22,8 +23,6 @@ pub(super) struct Entries<'c> {
     pub(super) base_url: Option<&'c Arc<Iri<String>>>,
     /// Whether the map's first type expands to `@json`.
     pub(super) json_type: bool,
-    /// Whether a type of the map is that of an ignored term.
-    pub(super) is_type_lost: bool,
     pub(super) result: JsonObject,
     pub(super) nests: BTreeSet<String>,
 }
@@ -90,19 +89,33 @@ impl Expander<'_> {
             property,
             base_url,
             json_type,
-            is_type_lost: false,
             result: JsonObject::with_capacity(element.len()),
             nests: BTreeSet::new(),
         };
         self.entries(&mut entries, element)?;
         self.nested(&mut entries, element)?;
-        let mut result = entries.result;
-        if entries.is_type_lost && result.contains_key("@value") {
-            // Without its datatype it is another value. As a node without an
-            // identifier it is lost, and keeps its place in a list.
-            result = JsonObject::from([("@id".into(), JsonValue::Null)]);
+        let result = entries.result;
+        let finished = self.finish(&current, property, result)?;
+        if self.in_list
+            && finished == JsonValue::Null
+            && let Some(term) = Self::ignored_member(&current, element)
+        {
+            return Err(Self::lost_item(term));
         }
-        self.finish(&current, property, result)
+        Ok(finished)
+    }
+
+    /// The name of a member of `element` that is an ignored term.
+    #[cold]
+    fn ignored_member<'e>(active: &ActiveContext, element: &'e JsonObject) -> Option<&'e str> {
+        element.iter().find_map(|(key, value)| {
+            if active.is_ignored(key) {
+                return Some(key.as_str());
+            }
+            let nested = value.items().iter().filter_map(JsonValue::as_object);
+            let mut nested = nested.filter(|_| active.is_alias_of(key, "@nest"));
+            nested.find_map(|map| Stack::with_room(|| Self::ignored_member(active, map)))
+        })
     }
 
     /// Apply the scoped contexts of the type names in `value`, in
@@ -156,6 +169,9 @@ impl Expander<'_> {
         property: Option<&str>,
         mut result: JsonObject,
     ) -> Expanded<JsonValue> {
+        if result.get("@type") == Some(&JsonValue::Null) && !result.contains_key("@value") {
+            result.remove("@type");
+        }
         if active.keywords == KeywordSet::WithTriple && result.contains_key(TRIPLE) {
             if result.len() > 1 {
                 return Err(Halt::code(

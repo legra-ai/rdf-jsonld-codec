@@ -3,7 +3,6 @@
 mod active;
 mod define;
 mod define_scope;
-mod ignored;
 mod iri_expand;
 mod mappings;
 mod memo;

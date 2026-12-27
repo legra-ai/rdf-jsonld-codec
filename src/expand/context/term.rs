@@ -86,8 +86,8 @@ pub(crate) enum Mapping<T> {
 #[derive(Debug, Clone, PartialEq, Default)]
 pub(crate) struct TermDefinition {
     pub(crate) iri: Option<Key>,
-    /// Whether `iri` is absent because the document has an invalid one. Then
-    /// `prefix` tells whether a compact IRI could mean this term.
+    /// Whether this stands in for a definition without a valid IRI. It is
+    /// the definition that `null` gives.
     pub(crate) is_ignored: bool,
     pub(crate) prefix: bool,
     pub(crate) protected: bool,
@@ -135,6 +135,7 @@ impl TermDefinition {
     pub(crate) fn same_except_protection(&self, other: &Self) -> bool {
         let mut left = self.clone();
         left.protected = other.protected;
+        left.is_ignored = other.is_ignored;
         left == *other
     }
 }
