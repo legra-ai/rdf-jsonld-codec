@@ -7,15 +7,16 @@ use xsd_datatypes::XsdNumericDatatype;
 use crate::json::JsonSyntaxError;
 use crate::view::{DatasetItemView, QuadView};
 
+mod encoder;
 mod indexed;
 mod node;
 mod record;
 
+pub use encoder::JsonLdEncoder;
 pub use indexed::{
     IndexedCursor, IndexedDataset, IndexedWriteError, IndexedWriteOptions, ListCellTypes, Scan,
 };
-use node::OpenNode;
-use record::{BlankNodeLabels, Record};
+use record::Record;
 
 const RDF_FIRST: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#first";
 const RDF_LIST: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#List";
@@ -106,15 +107,11 @@ enum State {
 /// Blank labels are mapped injectively within the selected document scope
 /// without writing the scope IRI, or
 /// [kept](Self::preserving_blank_node_labels).
+///
+/// [`JsonLdEncoder`] writes the same items into memory.
 pub struct JsonLdWriter<W> {
     sink: W,
-    record: Record,
-    options: WriteOptions,
-    grouping: bool,
-    open: Option<OpenNode>,
-    /// The node object of the staged item, open once that is written.
-    next: Option<OpenNode>,
-    started: bool,
+    encoder: JsonLdEncoder,
     state: State,
 }
 
@@ -122,17 +119,7 @@ impl<W: AsyncWrite + Unpin> JsonLdWriter<W> {
     pub fn new(sink: W, options: WriteOptions) -> Self {
         Self {
             sink,
-            record: Record {
-                bytes: Vec::new(),
-                max: options.max_item_bytes,
-                first_object_end: 0,
-                labels: BlankNodeLabels::Encoded,
-            },
-            options,
-            grouping: false,
-            open: None,
-            next: None,
-            started: false,
+            encoder: JsonLdEncoder::new(options),
             state: State::Ready,
         }
     }
@@ -148,7 +135,7 @@ impl<W: AsyncWrite + Unpin> JsonLdWriter<W> {
     /// [`finish`](Self::finish).
     #[must_use]
     pub fn grouping_subjects(mut self) -> Self {
-        self.grouping = true;
+        self.encoder = self.encoder.grouping_subjects();
         self
     }
 
@@ -163,7 +150,7 @@ impl<W: AsyncWrite + Unpin> JsonLdWriter<W> {
     /// Without this, labels are encoded, and any label can be written.
     #[must_use]
     pub fn preserving_blank_node_labels(mut self) -> Self {
-        self.record.labels = BlankNodeLabels::Preserved;
+        self.encoder = self.encoder.preserving_blank_node_labels();
         self
     }
 
@@ -178,28 +165,10 @@ impl<W: AsyncWrite + Unpin> JsonLdWriter<W> {
         quad: impl Into<QuadView<'a>>,
     ) -> Result<(), EncodeError> {
         self.ensure_ready()?;
-        if self.stage_quad(&quad.into())? {
-            self.write_staged_item().await?;
-            self.open = self.next.take();
-            return Ok(());
+        if self.encoder.stage_quad(&quad.into())? {
+            return self.write_staged_item().await;
         }
-        self.deliver(None).await
-    }
-
-    /// Stage a quad: as an item of its own, or, if false, as part of the
-    /// open node object.
-    fn stage_quad(&mut self, quad: &QuadView<'_>) -> Result<bool, EncodeError> {
-        if let Some(open) = &mut self.open
-            && open.extend(quad, &mut self.record, &self.options)?
-        {
-            return Ok(false);
-        }
-        self.record.bytes.clear();
-        self.record.quad(quad, &self.options)?;
-        self.next = self
-            .grouping
-            .then(|| OpenNode::begin(quad, &mut self.record, &self.options));
-        Ok(true)
+        self.deliver(false).await
     }
 
     /// Write one shared dataset item, preserving named graph declarations
@@ -214,39 +183,37 @@ impl<W: AsyncWrite + Unpin> JsonLdWriter<W> {
             DatasetItemView::Quad(quad) => self.write_quad(quad).await,
             DatasetItemView::Graph(graph) => {
                 self.ensure_ready()?;
-                self.record.bytes.clear();
-                if !self.record.begin_graph(graph, &self.options.scope)? {
-                    return Ok(());
+                if self.encoder.stage_graph(graph)? {
+                    self.write_staged_item().await?;
                 }
-                self.record.raw(b"]}")?;
-                self.write_staged_item().await
+                Ok(())
             }
         }
     }
 
     /// Close the open node object, if any, and write the staged item.
     async fn write_staged_item(&mut self) -> Result<(), EncodeError> {
-        let separator = if self.started { b"," } else { b"[" };
-        let open = self.open.take();
-        self.deliver(Some((
-            open.as_ref().map_or(&[], OpenNode::ending),
-            separator,
-        )))
-        .await?;
-        self.started = true;
+        self.deliver(true).await?;
+        self.encoder.begin_item();
         Ok(())
     }
 
     /// Write the staged bytes, after the end of the previous item and a
     /// separator if they start an item.
-    async fn deliver(&mut self, before: Option<(&[u8], &[u8])>) -> Result<(), EncodeError> {
+    async fn deliver(&mut self, starts_item: bool) -> Result<(), EncodeError> {
         self.state = State::Writing;
+        let Self { sink, encoder, .. } = self;
         let result = async {
-            if let Some((ending, separator)) = before {
-                self.sink.write_all(ending).await?;
-                self.sink.write_all(separator).await?;
+            if starts_item {
+                sink.write_all(encoder.ending()).await?;
+                let separator = if encoder.has_items() {
+                    JsonLdEncoder::SEPARATOR
+                } else {
+                    JsonLdEncoder::OPENING
+                };
+                sink.write_all(separator.as_bytes()).await?;
             }
-            self.sink.write_all(&self.record.bytes).await
+            sink.write_all(encoder.staged()).await
         }
         .await;
         if let Err(error) = result {
@@ -260,11 +227,13 @@ impl<W: AsyncWrite + Unpin> JsonLdWriter<W> {
     /// Close the JSON array and flush, returning the caller's sink.
     pub async fn finish(mut self) -> Result<W, EncodeError> {
         self.ensure_ready()?;
-        if let Some(open) = self.open.take() {
-            self.sink.write_all(open.ending()).await?;
-        }
-        let ending = if self.started { b"]".as_slice() } else { b"[]" };
-        self.sink.write_all(ending).await?;
+        self.sink.write_all(self.encoder.ending()).await?;
+        let ending = if self.encoder.has_items() {
+            JsonLdEncoder::CLOSING
+        } else {
+            "[]"
+        };
+        self.sink.write_all(ending.as_bytes()).await?;
         self.sink.flush().await?;
         Ok(self.sink)
     }

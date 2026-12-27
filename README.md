@@ -220,6 +220,10 @@ quads about one subject as one node object, within the same item limit.
 `write_quad` and `write_dataset_item` take a reference to a structural value, or
 a `QuadView` or `DatasetItemView` of text that the caller holds, such as the
 terms of a store, without an owned copy.
+`JsonLdEncoder` is the encoder inside the writer. It appends the same items to
+a `Vec` of the caller and does no I/O. Several of them can write one document
+in pieces: what an encoder wrote up to `finish` is a piece, and the caller puts
+the brackets of the array around the pieces and a comma between them.
 The writer retains no index of earlier subjects, predicates, or
 graphs. The writer uses one caller-selected blank-node scope to prevent
 collisions and encodes labels without including the scope IRI in the output.

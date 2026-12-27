@@ -51,5 +51,5 @@ pub use view::{
 mod writer;
 pub use writer::{
     EncodeError, IndexedCursor, IndexedDataset, IndexedWriteError, IndexedWriteOptions,
-    JsonLdWriter, ListCellTypes, RdfDirection, Scan, WriteOptions,
+    JsonLdEncoder, JsonLdWriter, ListCellTypes, RdfDirection, Scan, WriteOptions,
 };
