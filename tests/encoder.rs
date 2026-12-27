@@ -160,6 +160,47 @@ async fn pieces_make_a_document_in_any_order() {
     }
 }
 
+/// A blank node in the pieces of two encoders is one node, and another node of
+/// the same scope is not.
+#[tokio::test]
+async fn encoders_share_the_blank_nodes_of_a_scope() {
+    let new: [fn() -> JsonLdEncoder; 2] = [encoder, || encoder().preserving_blank_node_labels()];
+    let about = |label: &str| {
+        Quad::new(
+            Triple::new(
+                Subject::BlankNode(blank(label)),
+                iri("urn:q"),
+                node("urn:b"),
+            ),
+            GraphName::Default,
+        )
+    };
+    for encoder in new {
+        let pieces = [
+            vec![quad("urn:a", "urn:p", Term::BlankNode(blank("x")), None)],
+            vec![about("x"), about("y")],
+        ]
+        .map(|part| {
+            let mut encoder = encoder();
+            let mut piece = Vec::new();
+            for quad in &part {
+                encoder.encode_quad(quad, &mut piece).unwrap();
+            }
+            encoder.finish(&mut piece);
+            piece
+        });
+        let read = read(&document(&pieces)).await;
+        let [use_, same, other] = read.as_slice() else {
+            panic!("{read:?}");
+        };
+        let Term::BlankNode(used) = use_.triple().object() else {
+            panic!("{use_:?}");
+        };
+        assert_eq!(same.triple().subject(), &Subject::BlankNode(used.clone()));
+        assert_ne!(other.triple().subject(), &Subject::BlankNode(used.clone()));
+    }
+}
+
 #[test]
 fn an_encoder_without_statements_writes_nothing() {
     let mut piece = Vec::new();

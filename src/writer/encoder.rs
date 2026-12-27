@@ -20,8 +20,9 @@ use crate::view::{DatasetItemView, GraphView, QuadView};
 /// [`Self::finish`] is a piece, and the pieces can follow one another in any
 /// order. The caller puts [`Self::OPENING`] before the first,
 /// [`Self::SEPARATOR`] between two that are not empty, and [`Self::CLOSING`]
-/// after the last. Give all encoders of a document the same scope, so that a
-/// blank node gets the same label in each piece.
+/// after the last. Give all encoders of a document the same scope and the same
+/// option for labels ([`Self::preserving_blank_node_labels`]), so that a blank
+/// node gets the same label in each piece.
 ///
 /// ```
 /// use iri_rfc3987::Iri;
