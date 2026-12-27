@@ -1,12 +1,13 @@
 //! [`DocumentPrefixes`] — labels that JSON-LD reads as they are meant.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use iri_namespace::{PrefixBinding, PrefixLabel, PrefixMap};
-use iri_rfc3987::Iri;
-use rdf_structural_model::Triple;
+use rdf_structural_model::{Subject, Triple};
 
+#[cfg(doc)]
 use super::DocumentWriter;
+use super::IriSchemes;
 
 /// The prefixes that a document may declare in its `@context`.
 ///
@@ -14,13 +15,25 @@ use super::DocumentWriter;
 /// empty prefix becomes `ns`. And in an IRI such as `geo:52.1,4.9` a prefix
 /// `geo` would replace the scheme, so in a document with such an IRI that
 /// prefix gets a number, as in `geo1`. For the latter, show every statement to
-/// [`Self::observe`] before you make the [`DocumentWriter`].
+/// [`Self::observe`], and the name of every graph to [`Self::observe_graph`],
+/// before you make the [`DocumentWriter`]. If the prefixes are known only after
+/// the statements were read, collect the [`IriSchemes`] first, for
+/// [`Self::with_schemes`].
 #[derive(Debug, Clone)]
 pub struct DocumentPrefixes {
     declared: PrefixMap,
-    /// The labels that are also the scheme of an IRI.
-    // bounded: some of the declared labels.
-    schemes: BTreeSet<String>,
+    /// The schemes in the document, among them those of the namespaces.
+    schemes: IriSchemes,
+}
+
+/// The label that the document has for each declared one.
+#[derive(Debug, Default)]
+pub(super) struct PrefixRenames(BTreeMap<String, String>);
+
+impl PrefixRenames {
+    pub(super) fn label(&self, declared: &str) -> Option<&str> {
+        self.0.get(declared).map(String::as_str)
+    }
 }
 
 impl DocumentPrefixes {
@@ -30,52 +43,57 @@ impl DocumentPrefixes {
     /// The prefixes that the document may use.
     #[must_use]
     pub fn new(prefixes: &PrefixMap) -> Self {
-        let mut found = Self {
-            declared: prefixes.clone(),
-            schemes: BTreeSet::new(),
-        };
+        let mut schemes = IriSchemes::default();
         // The context has the namespaces, and expands them too.
         for binding in prefixes.iter() {
-            found.see(binding.namespace().as_str());
+            schemes.see(binding.namespace().as_str());
         }
-        found
+        Self {
+            declared: prefixes.clone(),
+            schemes,
+        }
     }
 
     /// Note the IRIs of a statement of the graph.
     pub fn observe(&mut self, triple: &Triple) {
-        DocumentWriter::names(triple, &mut |_, iri: &Iri<String>| self.see(iri.as_str()));
+        self.schemes.observe(triple);
     }
 
-    fn see(&mut self, iri: &str) {
-        if let Some(label) = Self::prefix_in(&self.declared, iri)
-            && !self.schemes.contains(label)
-        {
-            self.schemes.insert(label.to_owned());
-        }
+    /// Note the name of a graph.
+    pub fn observe_graph(&mut self, name: &Subject) {
+        self.schemes.observe_graph(name);
+    }
+
+    /// Note all `schemes`, as if each statement was observed.
+    #[must_use]
+    pub fn with_schemes(mut self, schemes: &IriSchemes) -> Self {
+        self.schemes.add(schemes);
+        self
     }
 
     /// The label among `prefixes` that an absolute `iri` seems to begin with.
     /// JSON-LD never takes `http://…` for a name.
     pub(super) fn prefix_in<'a>(prefixes: &'a PrefixMap, iri: &str) -> Option<&'a str> {
-        let (scheme, rest) = iri.split_once(':')?;
-        if rest.starts_with("//") {
-            return None;
-        }
-        prefixes.get(scheme).map(|binding| binding.label().as_str())
+        prefixes
+            .get(IriSchemes::of(iri)?)
+            .map(|binding| binding.label().as_str())
     }
 
     /// The prefixes with the labels that the document gives them.
-    pub(super) fn resolve(&self) -> PrefixMap {
-        // bounded: the declared prefixes.
+    pub(super) fn resolve(&self) -> (PrefixMap, PrefixRenames) {
+        // bounded: the declared prefixes, and the schemes that were noted.
         let mut labels: BTreeSet<String> = self
             .declared
             .iter()
-            .map(|binding| binding.label().as_str().to_owned())
+            .map(|binding| binding.label().as_str())
+            .chain(self.schemes.found())
+            .map(str::to_owned)
             .collect();
         let mut resolved = PrefixMap::default();
+        let mut renames = PrefixRenames::default();
         for binding in self.declared.in_block_order() {
             let label = binding.label().as_str();
-            let binding = if label.is_empty() {
+            let new = if label.is_empty() {
                 // One with a name of its own is as good.
                 let is_named = |other: &PrefixBinding| {
                     !other.label().as_str().is_empty()
@@ -85,16 +103,18 @@ impl DocumentPrefixes {
                     continue;
                 }
                 Self::renamed(binding, Self::EMPTY.to_owned(), &mut labels)
-            } else if self.schemes.contains(label) {
+            } else if self.schemes.has(label) {
                 Self::renamed(binding, format!("{label}1"), &mut labels)
             } else {
                 PrefixBinding::new(binding.label().clone(), binding.namespace().clone())
             };
+            let new_label = new.label().as_str().to_owned();
+            renames.0.insert(label.to_owned(), new_label);
             resolved
-                .declare_binding(binding)
+                .declare_binding(new)
                 .expect("the labels are distinct");
         }
-        resolved
+        (resolved, renames)
     }
 
     /// `binding` as `label`, or with the first number that is free.

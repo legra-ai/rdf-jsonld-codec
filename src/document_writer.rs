@@ -4,16 +4,19 @@ use rdf_canonical_form::{NodeId, SubjectTree, Value};
 use rdf_structural_model::Subject;
 
 mod error;
+mod graphs;
 mod layout;
 mod names;
 mod prefixes;
 mod quoted;
+mod schemes;
 mod terms;
 
 pub(crate) use layout::{Container, Layout, Token};
+use prefixes::PrefixRenames;
 use terms::TermWriter;
 
-pub use {error::DocumentError, names::NameRole, prefixes::DocumentPrefixes};
+pub use {error::DocumentError, names::NameRole, prefixes::DocumentPrefixes, schemes::IriSchemes};
 
 use crate::ReadLimits;
 
@@ -49,6 +52,10 @@ use crate::ReadLimits;
 /// has only the prefixes that the text uses. So keep the subjects somewhere,
 /// in a temporary file if there are many, until the header is written.
 ///
+/// The subjects between [`Self::begin_graph`] and [`Self::end_graph`] are in a
+/// named graph, `{ "@id": "ex:week-7", "@graph": […] }`, in the `@graph` of
+/// the document.
+///
 /// JSON has no comments, so the writer leaves those of the graph out.
 ///
 /// The members of a node are sorted by code point as they are written, after
@@ -70,7 +77,12 @@ pub struct DocumentWriter {
     terms: TermWriter,
     layout: Layout,
     depth: usize,
-    has_subjects: bool,
+    /// Whether the `@graph` of the document has anything.
+    has_content: bool,
+    /// Whether a named graph is open that has no subject yet.
+    is_graph_empty: bool,
+    /// The labels that the document has instead of the declared ones.
+    renamed: PrefixRenames,
 }
 
 /// Something that is left to write.
@@ -90,11 +102,14 @@ impl DocumentWriter {
     /// A writer for a document that may use `prefixes`.
     #[must_use]
     pub fn new(prefixes: &DocumentPrefixes) -> Self {
+        let (resolved, renamed) = prefixes.resolve();
         Self {
-            terms: TermWriter::new(prefixes.resolve()),
+            terms: TermWriter::new(resolved),
             layout: Layout::inside_graph(),
             depth: Self::OUTER,
-            has_subjects: false,
+            has_content: false,
+            is_graph_empty: false,
+            renamed,
         }
     }
 
@@ -104,7 +119,8 @@ impl DocumentWriter {
     ///
     /// Every [`DocumentError`].
     pub fn subject(&mut self, tree: &SubjectTree) -> Result<(), DocumentError> {
-        self.has_subjects = true;
+        self.has_content = true;
+        self.is_graph_empty = false;
         // Nodes nest as deep as the input has them, so what is left to write
         // is on the heap.
         // bounded: a few per property and value of the subject.
@@ -128,7 +144,7 @@ impl DocumentWriter {
     /// the graph.
     #[must_use]
     pub fn header(&self) -> String {
-        if !self.has_subjects {
+        if !self.has_content {
             return "{ \"@graph\": [".to_owned();
         }
         let mut layout = Layout::default();
@@ -153,11 +169,20 @@ impl DocumentWriter {
     /// What comes after the last subject.
     #[must_use]
     pub const fn footer(&self) -> &'static str {
-        if self.has_subjects {
+        if self.has_content {
             "\n  ]\n}\n"
         } else {
             "] }\n"
         }
+    }
+
+    /// Whether the text so far has names with the prefix that was declared as
+    /// `label`, also if the document has another label for it.
+    #[must_use]
+    pub fn uses(&self, label: &str) -> bool {
+        self.renamed
+            .label(label)
+            .is_some_and(|label| self.terms.uses(label))
     }
 
     /// Whether the buffer has 64 KiB or more.
