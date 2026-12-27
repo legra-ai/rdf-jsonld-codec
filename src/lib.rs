@@ -32,7 +32,7 @@ pub use indexes::IgnoredIndexes;
 pub use jcs::JsonLiteralForm;
 pub use json::{JsonSyntaxError, JsonSyntaxReason};
 #[cfg(feature = "document-writer")]
-pub use json_text::{JsonLayout, JsonNumber, JsonToken, JsonTokenReader, PlacedToken};
+pub use json_text::{JsonLayout, JsonNumber, JsonText, JsonToken, JsonTokenReader, PlacedToken};
 pub use limits::ReadLimits;
 pub use loss::{DataLoss, LossKind, LostData};
 pub use memory_budget::reader::{MemoryBudget, MemoryBudgetError};

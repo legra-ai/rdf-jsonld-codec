@@ -1,6 +1,8 @@
 //! Bounded incremental JSON tokenization and value trees.
 
 mod array;
+#[cfg(feature = "document-writer")]
+mod check;
 mod children;
 mod copy;
 mod error;

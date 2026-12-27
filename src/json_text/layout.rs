@@ -12,8 +12,8 @@ use crate::document_writer::{Container, Layout, Token};
 /// `type`, with plain values or arrays of them. `id` and `type` are what most
 /// contexts call `@id` and `@type`.
 ///
-/// It writes the tokens in the order they come, and a string always with the
-/// same escapes. There is no line end after the text.
+/// It writes the tokens in the order they come, and strings, names and numbers
+/// as they are written. There is no line end after the text.
 ///
 /// It does no I/O: the text waits for [`Self::take`]. Take it when
 /// [`Self::len`] is more than you want to hold. One line may be held back
@@ -35,10 +35,15 @@ impl JsonLayout {
             JsonToken::StartArray => Token::Start(Container::Array),
             JsonToken::End => Token::End,
             JsonToken::Name(name) => {
-                let is_keyword = name.starts_with('@') || matches!(name.as_str(), "id" | "type");
-                Token::member(&name, is_keyword)
+                let value = name.value();
+                let is_keyword = value.starts_with('@') || matches!(&*value, "id" | "type");
+                drop(value);
+                Token::Key {
+                    text: name.into_written(),
+                    is_keyword,
+                }
             }
-            JsonToken::String(text) => Token::string(&text),
+            JsonToken::String(text) => Token::Scalar(text.into_written()),
             JsonToken::Number(number) => Token::Scalar(number.to_string()),
             JsonToken::Boolean(value) => Token::Scalar(value.to_string()),
             JsonToken::Null => Token::Scalar("null".to_owned()),

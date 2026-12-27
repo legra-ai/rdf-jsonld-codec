@@ -3,7 +3,7 @@
 use rdf_structural_model::DocumentPosition;
 use tokio::io::AsyncRead;
 
-use super::{JsonNumber, JsonToken, PlacedToken};
+use super::{JsonNumber, JsonText, JsonToken, PlacedToken};
 use crate::json::JsonEvent;
 use crate::reader::EventSource;
 use crate::{DecodeError, ReadLimits};
@@ -60,16 +60,20 @@ impl<R: AsyncRead + Unpin> JsonTokenReader<R> {
             JsonEvent::StartObject => JsonToken::StartObject,
             JsonEvent::StartArray => JsonToken::StartArray,
             JsonEvent::EndObject | JsonEvent::EndArray => JsonToken::End,
-            JsonEvent::Key(name) => JsonToken::Name(name.to_string()),
-            JsonEvent::String(text) => JsonToken::String(text),
+            JsonEvent::Key(_) => JsonToken::Name(self.text()),
+            JsonEvent::String(_) => JsonToken::String(self.text()),
             JsonEvent::Number(_) | JsonEvent::Integer(_) => {
-                JsonToken::Number(JsonNumber::new(self.source.last_text()))
+                JsonToken::Number(JsonNumber::of_lexer(self.source.last_text()))
             }
             JsonEvent::Boolean(value) => JsonToken::Boolean(value),
             JsonEvent::Null => JsonToken::Null,
         };
         let start = self.source.last_start();
         PlacedToken { token, start }
+    }
+
+    fn text(&self) -> JsonText {
+        JsonText::of_lexer(self.source.last_text())
     }
 
     /// Where reading failed. `None` until then, and also when the source

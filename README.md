@@ -341,10 +341,11 @@ A formatter keeps the shape of a document, which the quads do not have. For such
 tool the feature `document-writer` also has the JSON itself:
 
 - `JsonTokenReader` gives the tokens of a JSON text one by one, each with its place:
-  names and strings without their escapes, and numbers as they are written, so `1.50`
-  is not `1.5`. It checks JSON and not JSON-LD, so a name that an object has twice comes
-  twice. It reads from its source only when a token needs more bytes. A document can have
-  any length; `ReadLimits` bounds one token, the depth and the input window.
+  names, strings and numbers as they are written, so `1.50` is not `1.5`, and `"\u00e9"`
+  is not `"é"`. `JsonText::value` gives a name or string without its escapes. The reader
+  checks JSON and not JSON-LD, so a name that an object has twice comes twice. It reads
+  from its source only when a token needs more bytes. A document can have any length;
+  `ReadLimits` bounds one token, the depth and the input window.
 - `JsonLayout` writes such tokens with the line breaks of `DocumentWriter`, in the order
   they come. In addition, `id` and `type` count as keywords here, because that is what
   most contexts call `@id` and `@type`.
