@@ -133,7 +133,8 @@ impl Expander<'_> {
             let Some(values) = element.get(nest.as_str()) else {
                 continue;
             };
-            if let Some(definition) = entries.active.term(&nest)
+            if !self.rdflib_scoped_contexts
+                && let Some(definition) = entries.active.term(&nest)
                 && let Some(context) = &definition.context
             {
                 let flags = ProcessFlags {
@@ -146,15 +147,7 @@ impl Expander<'_> {
                     definition.base_url.as_ref(),
                     flags,
                 )?;
-                let mut inner = Entries {
-                    active: &scoped,
-                    type_scoped: entries.type_scoped,
-                    property: entries.property,
-                    base_url: entries.base_url,
-                    json_type: entries.json_type,
-                    result: std::mem::take(&mut entries.result),
-                    nests: Default::default(),
-                };
+                let mut inner = entries.within(&scoped);
                 let outcome = self.nest_values(&mut inner, &nest, values);
                 entries.result = inner.result;
                 outcome?;
@@ -182,8 +175,17 @@ impl Expander<'_> {
                 return Err(Halt::code(Code::InvalidNestValue, nest));
             }
             Stack::with_room(|| {
-                self.entries(entries, nested)?;
-                self.nested(entries, nested)
+                if !self.rdflib_scoped_contexts {
+                    self.entries(entries, nested)?;
+                    return self.nested(entries, nested);
+                }
+                let scoped = self.rdflib_nest_scope(entries.active, nested)?;
+                let mut inner = entries.within(&scoped);
+                let outcome = self
+                    .entries(&mut inner, nested)
+                    .and_then(|()| self.nested(&mut inner, nested));
+                entries.result = inner.result;
+                outcome
             })?;
         }
         Ok(())

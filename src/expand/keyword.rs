@@ -1,5 +1,6 @@
 //! Keyword entries of a map element (Expansion algorithm step 13.4).
 
+use super::context::ActiveContext;
 use super::expander::Expander;
 use super::halt::{Expanded, Halt};
 use super::object::Entries;
@@ -153,11 +154,21 @@ impl Expander<'_> {
             }
         };
         // A value whose type is null is an error, which is found at its end.
-        if expanded != JsonValue::Null || keyword == "@type" {
+        let is_null_type = || {
+            keyword == "@type"
+                && !(self.ignore_null_datatypes && Self::is_null_term(entries.type_scoped, value))
+        };
+        if expanded != JsonValue::Null || is_null_type() {
             let name = Key::new(keyword).in_place_of(key);
             entries.result.insert(name, expanded);
         }
         Ok(())
+    }
+
+    /// Whether `value` is a term that the document itself maps to null.
+    fn is_null_term(active: &ActiveContext, value: &JsonValue) -> bool {
+        let definition = value.as_str().and_then(|name| active.term(name));
+        definition.is_some_and(|definition| definition.iri.is_none() && !definition.is_ignored)
     }
 
     fn types(
@@ -243,7 +254,7 @@ impl Expander<'_> {
             value,
             entries.base_url,
             // Else the map leaves the context of the type, as any object does.
-            self.type_context_in_reverse,
+            self.rdflib_scoped_contexts,
         )?;
         let JsonValue::Object(mut expanded) = expanded else {
             return Ok(());

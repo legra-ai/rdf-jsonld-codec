@@ -274,7 +274,8 @@ impl<R: AsyncRead + Unpin, L: DocumentLoader> JsonLdReader<R, L> {
             buffers.names,
             buffers.tree,
         );
-        document.type_context_in_reverse = options.type_context_in_reverse;
+        document.rdflib_scoped_contexts = options.rdflib_scoped_contexts;
+        document.ignore_null_datatypes = options.ignore_null_datatypes;
         if let Some(ExpandContext::Json(text)) = &options.expand_context {
             document.count_loaded(text.len());
         }

@@ -180,8 +180,14 @@ impl<'a> LossTally<'a> {
         self
     }
 
-    pub(crate) const fn ignores_terms(&self) -> bool {
-        self.ignores_terms
+    /// `result`, from the definition of a term, or `None` if that has no valid
+    /// IRI and such terms are ignored.
+    pub(crate) fn or_ignored<T>(&self, result: Expanded<T>) -> Expanded<Option<T>> {
+        match result {
+            Err(Halt::Term(_)) if self.ignores_terms => Ok(None),
+            Err(Halt::Term(error)) => Err(Halt::Error(error)),
+            other => other.map(Some),
+        }
     }
 
     pub(crate) fn finish(self) -> LossLog {

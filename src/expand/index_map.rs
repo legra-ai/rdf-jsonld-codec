@@ -1,13 +1,14 @@
 //! Values in a map by index, node identifier or type (Expansion algorithm
 //! step 13.8).
 
-use super::context::{ActiveContext, Container, ProcessFlags};
+use super::context::{ActiveContext, Container};
 use super::expander::Expander;
 use super::halt::{Expanded, Halt};
 use super::object::Entries;
 use crate::error::JsonLdErrorCode as Code;
 use crate::expand::iri::TRIPLE;
 use crate::json::{JsonObject, JsonValue, Key};
+use crate::loss::LossKind;
 use crate::stack::Stack;
 
 /// What a key of the map adds to each of its items. They share its text, for
@@ -34,26 +35,15 @@ impl Expander<'_> {
             .term(key)
             .and_then(|def| def.index.as_deref())
             .unwrap_or("@index");
+        // The context for a node in the map.
+        let node = match self.rdflib_scoped_contexts {
+            true => Some(self.scope(active, Some(key), &JsonObject::new(), false)?),
+            false => None,
+        };
         let mut result = Vec::new();
         for (index, values) in map {
-            let mut map_context = active.clone();
-            if (container.has(Container::ID) || container.has(Container::TYPE))
-                && let Some(previous) = active.previous.get()
-            {
-                map_context = (**previous).clone();
-            }
-            if container.has(Container::TYPE)
-                && let Some(definition) = map_context.term(index)
-                && let Some(context) = definition.context.clone()
-            {
-                let base = definition.base_url.clone();
-                map_context = self.contexts.process_scoped(
-                    &map_context,
-                    &context,
-                    base.as_ref(),
-                    ProcessFlags::DEFAULT,
-                )?;
-            }
+            let (map_context, is_scoped) =
+                self.index_scope(active, node.as_ref(), container, index)?;
             let none = active
                 .expand_iri_borrowed(index, false, true)
                 .is_some_and(|name| name == "@none");
@@ -63,7 +53,7 @@ impl Expander<'_> {
                     Some(key),
                     values.items(),
                     entries.base_url,
-                    true,
+                    is_scoped,
                 )
             })?
             .into_array();
@@ -77,7 +67,12 @@ impl Expander<'_> {
             let entry = if none {
                 IndexEntry::Nothing
             } else {
-                self.index_entry(active, container, index_key, index)?
+                self.index_entry(
+                    node.as_deref().unwrap_or(active),
+                    container,
+                    index_key,
+                    index,
+                )?
             };
             for mut item in items {
                 if container.has(Container::GRAPH) && !is_graph_object(&item) {
@@ -111,14 +106,26 @@ impl Expander<'_> {
                         property.into(),
                         self.value(active, Some(index_key), &JsonValue::Shared(index.clone()))?,
                     ),
-                    None => IndexEntry::Nothing,
+                    None => {
+                        if active.is_ignored(index_key) {
+                            self.contexts.losses.lose(LossKind::InvalidIri, index_key)?;
+                        }
+                        IndexEntry::Nothing
+                    }
                 }
             } else if container.has(Container::INDEX) {
                 IndexEntry::Index(index.clone())
             } else if container.has(Container::ID) {
                 IndexEntry::Id(self.reference(active, index, false)?.into_shared_text())
             } else if container.has(Container::TYPE) {
-                IndexEntry::Type(expand(true)?.unwrap_or(JsonValue::Shared("".into())))
+                match expand(true)? {
+                    Some(kind) => IndexEntry::Type(kind),
+                    None if active.is_ignored(index) => {
+                        self.contexts.losses.lose(LossKind::InvalidIri, index)?;
+                        IndexEntry::Nothing
+                    }
+                    None => IndexEntry::Type(JsonValue::Shared("".into())),
+                }
             } else {
                 IndexEntry::Nothing
             },
