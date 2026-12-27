@@ -274,6 +274,7 @@ impl<R: AsyncRead + Unpin, L: DocumentLoader> JsonLdReader<R, L> {
             buffers.names,
             buffers.tree,
         );
+        document.type_context_in_reverse = options.type_context_in_reverse;
         if let Some(ExpandContext::Json(text)) = &options.expand_context {
             document.count_loaded(text.len());
         }

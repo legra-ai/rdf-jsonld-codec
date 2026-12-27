@@ -237,7 +237,8 @@ impl Expander<'_> {
             Some("@reverse"),
             value,
             entries.base_url,
-            false,
+            // Else the map leaves the context of the type, as any object does.
+            self.type_context_in_reverse,
         )?;
         let JsonValue::Object(mut expanded) = expanded else {
             return Ok(());

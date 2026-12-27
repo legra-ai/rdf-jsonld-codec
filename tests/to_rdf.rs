@@ -217,6 +217,7 @@ async fn decode(
         produce_generalized_rdf: case.generalized,
         triple_terms: false,
         expanded_term_prefixes: false,
+        type_context_in_reverse: false,
         data_loss: DataLoss::Allow,
         ignored_indexes: false,
         ignore_invalid_terms: false,

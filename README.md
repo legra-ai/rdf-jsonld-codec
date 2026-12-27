@@ -58,6 +58,12 @@ wins. Some applications read contexts that way, RDFLib among them. JSON-LD 1.0
 expands a compact IRI with any term, so in that processing mode the option
 changes only what `prefixes` reports.
 
+The context of a type does not apply inside `@reverse`: the expansion algorithm takes the
+value of `@reverse` for an object of its own, and such a context does not propagate into
+one. A member that only this context defines is then left out, and is a loss. Set
+`ReadOptions::type_context_in_reverse` to read it with the context of the type, as RDFLib
+does. This deviates from JSON-LD 1.1.
+
 ## Losses
 
 The JSON-LD algorithms leave out what they cannot express: a node with a
