@@ -52,6 +52,9 @@ pub(crate) struct JsonLexer {
     keeps_integers: bool,
     places_names: bool,
     places_bases: bool,
+    /// Where the last token starts in the window.
+    #[cfg(feature = "document-writer")]
+    token: usize,
 }
 
 impl JsonLexer {
@@ -74,6 +77,8 @@ impl JsonLexer {
             keeps_integers: false,
             places_names: false,
             places_bases: false,
+            #[cfg(feature = "document-writer")]
+            token: 0,
         }
     }
 
@@ -151,6 +156,19 @@ impl JsonLexer {
         self.window.position_of(error)
     }
 
+    /// Where the token of the last event starts. For each event at most once.
+    #[cfg(feature = "document-writer")]
+    pub(crate) fn last_start(&mut self) -> DocumentPosition {
+        self.window.count_to(self.token)
+    }
+
+    /// The token of the last event as the document writes it.
+    #[cfg(feature = "document-writer")]
+    pub(crate) fn last_text(&self) -> String {
+        let text = &self.window.input()[self.token..self.window.position];
+        String::from_utf8_lossy(text).into_owned()
+    }
+
     /// The bytes of the document up to the end of the last event.
     pub(crate) fn bytes_read(&self) -> u64 {
         self.window.offset(self.window.position)
@@ -181,6 +199,10 @@ impl JsonLexer {
             let Some(&byte) = self.window.input().get(self.window.position) else {
                 return self.exhausted();
             };
+            #[cfg(feature = "document-writer")]
+            {
+                self.token = self.window.position;
+            }
             match self.expect {
                 Expect::Done => return Err(self.invalid(JsonSyntaxReason::TrailingContent)),
                 Expect::Colon => {

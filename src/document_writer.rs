@@ -9,7 +9,7 @@ mod names;
 mod prefixes;
 mod terms;
 
-use layout::{Container, Layout, Token};
+pub(crate) use layout::{Container, Layout, Token};
 use terms::TermWriter;
 
 pub use {error::DocumentError, names::NameRole, prefixes::DocumentPrefixes};

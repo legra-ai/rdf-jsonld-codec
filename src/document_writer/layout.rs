@@ -4,7 +4,7 @@ use crate::json::write_string;
 
 /// A JSON object or array.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Container {
+pub(crate) enum Container {
     Object,
     Array,
 }
@@ -35,7 +35,7 @@ impl Container {
 
 /// One piece of JSON.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) enum Token {
+pub(crate) enum Token {
     Start(Container),
     /// The end of the innermost container.
     End,
@@ -49,14 +49,18 @@ pub(super) enum Token {
 }
 
 impl Token {
-    pub(super) fn key(name: &str) -> Self {
+    pub(crate) fn key(name: &str) -> Self {
+        Self::member(name, name.starts_with('@'))
+    }
+
+    pub(crate) fn member(name: &str, is_keyword: bool) -> Self {
         Self::Key {
             text: Self::quoted(name),
-            is_keyword: name.starts_with('@'),
+            is_keyword,
         }
     }
 
-    pub(super) fn string(value: &str) -> Self {
+    pub(crate) fn string(value: &str) -> Self {
         Self::Scalar(Self::quoted(value))
     }
 
@@ -73,7 +77,7 @@ impl Token {
 /// values or arrays of them, stays on one line if that line has at most 120
 /// characters. Every other array and object has a line for each member.
 #[derive(Debug, Default)]
-pub(super) struct Layout {
+pub(crate) struct Layout {
     text: String,
     /// The Unicode code points on the current line.
     column: usize,
@@ -97,7 +101,7 @@ impl Layout {
     const WIDTH: usize = 120;
 
     /// The layout inside the array of a top-level `@graph`.
-    pub(super) fn inside_graph() -> Self {
+    pub(crate) fn inside_graph() -> Self {
         let open = |container, is_empty| Open {
             container,
             is_empty,
@@ -108,7 +112,7 @@ impl Layout {
         }
     }
 
-    pub(super) fn put(&mut self, token: Token) {
+    pub(crate) fn put(&mut self, token: Token) {
         let Some(flat) = &mut self.pending else {
             self.place(token);
             return;
@@ -126,7 +130,7 @@ impl Layout {
 
     /// Give a line to each member of the container that was to stay on one.
     /// Its members come again; at most one array among them can be pending.
-    pub(super) fn split(&mut self) {
+    pub(crate) fn split(&mut self) {
         let Some(flat) = self.pending.take() else {
             return;
         };
@@ -196,11 +200,11 @@ impl Layout {
         self.column += text.chars().count();
     }
 
-    pub(super) const fn len(&self) -> usize {
+    pub(crate) const fn len(&self) -> usize {
         self.text.len()
     }
 
-    pub(super) fn take(&mut self) -> String {
+    pub(crate) fn take(&mut self) -> String {
         std::mem::take(&mut self.text)
     }
 }

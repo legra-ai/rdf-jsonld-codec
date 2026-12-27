@@ -335,6 +335,33 @@ because the context has only the prefixes that the text uses.
 `DocumentWriter::names` tells which IRIs of a statement need a prefix. Named graphs
 are not supported: `JsonLdWriter` writes datasets.
 
+## JSON as text
+
+A formatter keeps the shape of a document, which the quads do not have. For such a
+tool the feature `document-writer` also has the JSON itself:
+
+- `JsonTokenReader` gives the tokens of a JSON text one by one, each with its place:
+  names and strings without their escapes, and numbers as they are written, so `1.50`
+  is not `1.5`. It checks JSON and not JSON-LD, so a name that an object has twice comes
+  twice. It reads from its source only when a token needs more bytes. A document can have
+  any length; `ReadLimits` bounds one token, the depth and the input window.
+- `JsonLayout` writes such tokens with the line breaks of `DocumentWriter`, in the order
+  they come. In addition, `id` and `type` count as keywords here, because that is what
+  most contexts call `@id` and `@type`.
+
+```rust
+use rdf_jsonld_codec::{DecodeError, JsonLayout, JsonTokenReader, ReadLimits};
+
+async fn laid_out(json: &[u8]) -> Result<String, DecodeError> {
+    let mut reader = JsonTokenReader::new(json, ReadLimits::default());
+    let mut layout = JsonLayout::new();
+    while let Some(placed) = reader.next_token().await? {
+        layout.put(placed.token);
+    }
+    Ok(layout.take())
+}
+```
+
 ## Memory
 
 `ReadLimits::with_memory_budget` sets the size of the reader's input window.
