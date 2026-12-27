@@ -36,9 +36,16 @@ impl Expander<'_> {
                 || container.has(Container::ID),
             value,
         ) {
-            self.index_map(entries, key, container, map)?
+            self.in_list(false)
+                .index_map(entries, key, container, map)?
         } else {
-            self.expand(active, Some(key), value, entries.base_url, false)?
+            self.in_list(container.has(Container::LIST)).expand(
+                active,
+                Some(key),
+                value,
+                entries.base_url,
+                false,
+            )?
         };
         if expanded == JsonValue::Null {
             return Ok(());
@@ -145,13 +152,11 @@ impl Expander<'_> {
                     property: entries.property,
                     base_url: entries.base_url,
                     json_type: entries.json_type,
-                    is_type_lost: entries.is_type_lost,
                     result: std::mem::take(&mut entries.result),
                     nests: Default::default(),
                 };
                 let outcome = self.nest_values(&mut inner, &nest, values);
                 entries.result = inner.result;
-                entries.is_type_lost = inner.is_type_lost;
                 outcome?;
                 continue;
             }

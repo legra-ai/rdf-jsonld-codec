@@ -130,12 +130,7 @@ impl ContextProcessor<'_> {
                     && !scope.flags.override_protected =>
             {
                 if !definition.same_except_protection(&previous.definition) {
-                    let code = if definition.is_ignored {
-                        Code::InvalidIriMapping
-                    } else {
-                        Code::ProtectedTermRedefinition
-                    };
-                    return Err(Halt::code(code, term));
+                    return Err(Halt::code(Code::ProtectedTermRedefinition, term));
                 }
                 previous
             }
@@ -150,7 +145,7 @@ impl ContextProcessor<'_> {
             }
         };
         if is_ignored {
-            self.tell_ignored(scope, term)?;
+            self.losses.ignore_term(term, local.name(term))?;
         }
         self.keep(active, bytes)?;
         active.terms.insert(entry);
@@ -188,11 +183,13 @@ impl ContextProcessor<'_> {
             }
             return Ok(Some(definition));
         }
-        match self.iri_mapping(active, scope, term, map, simple, &mut definition) {
-            Ok(true) => {}
+        let is_ignored = match self.iri_mapping(active, scope, term, map, simple, &mut definition) {
+            Ok(true) => false,
             Ok(false) => return Ok(None),
-            Err(halt) => self.without_iri(active, term, simple, &mut definition, halt)?,
-        }
+            Err(Halt::Term(_)) if self.losses.ignores_terms() => true,
+            Err(Halt::Term(error)) => return Err(Halt::Error(error)),
+            Err(halt) => return Err(halt),
+        };
         if let Some(container) = map.get("@container") {
             definition.container = Self::container(active, term, container)?;
             if definition.container.has(Container::TYPE) {
@@ -241,6 +238,14 @@ impl ContextProcessor<'_> {
         self.value_mappings(active, term, map, &mut definition)?;
         if map.keys().any(|key| !ENTRIES.contains(&key.as_str())) {
             return Err(Halt::code(Code::InvalidTermDefinition, term));
+        }
+        if is_ignored {
+            // As if the document said null for the term.
+            definition = TermDefinition {
+                is_ignored,
+                protected: scope.protected,
+                ..TermDefinition::default()
+            };
         }
         Ok(Some(definition))
     }
@@ -337,11 +342,10 @@ impl ContextProcessor<'_> {
                     .is_some_and(|inner| inner.contains(&b':'));
                 if (compact || term.contains('/')) && !active.is_1_0() {
                     scope.defined.insert(term.to_owned(), true);
-                    match self.expand_defining(active, scope, term, true)? {
-                        Some(expanded) if expanded == iri => {}
-                        Some(_) => return Err(Halt::code(Code::InvalidIriMapping, term)),
-                        // Its prefix is ignored.
-                        None => return Err(Halt::term(Code::InvalidIriMapping, term)),
+                    if self.expand_defining(active, scope, term, true)?.as_deref()
+                        != Some(iri.as_str())
+                    {
+                        return Err(Halt::code(Code::InvalidIriMapping, term));
                     }
                 }
                 definition.prefix = !term.contains(':')
@@ -368,13 +372,10 @@ impl ContextProcessor<'_> {
             if prefix != "_" && !suffix.starts_with("//") && scope.pending(prefix) {
                 self.define_first(active, scope, prefix)?;
             }
-            return match active.term(prefix) {
-                Some(def) if def.is_ignored && !suffix.starts_with("//") => {
-                    Err(Halt::term(Code::InvalidIriMapping, term))
-                }
-                Some(TermDefinition { iri: Some(iri), .. }) => Ok(format!("{iri}{suffix}")),
-                _ => Ok(term.to_owned()),
-            };
+            if let Some(iri) = active.term(prefix).and_then(|def| def.iri.as_ref()) {
+                return Ok(format!("{iri}{suffix}"));
+            }
+            return Ok(term.to_owned());
         }
         if term.contains('/') {
             return active

@@ -20,7 +20,9 @@ impl Expander<'_> {
         if !matches!(value, JsonValue::Object(_)) {
             return Err(invalid("the value is not a node object"));
         }
-        let node = self.expand(entries.active, None, value, entries.base_url, false)?;
+        let node =
+            self.in_list(false)
+                .expand(entries.active, None, value, entries.base_url, false)?;
         // An object without properties, or with only `@id`, vanishes.
         let JsonValue::Object(object) = &node else {
             return Err(invalid("the node has no property"));

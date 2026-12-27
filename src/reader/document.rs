@@ -167,6 +167,7 @@ impl Document {
         let max_context_bytes = self.limits.max_context_bytes.after(growth);
         let added = AddedText::new(self.limits.max_expanded_bytes.after(growth));
         let expander = Expander {
+            in_list: false,
             contexts: ContextProcessor {
                 store: &self.store,
                 memo: &self.memo,

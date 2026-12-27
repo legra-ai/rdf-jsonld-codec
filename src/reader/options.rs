@@ -118,19 +118,19 @@ pub struct ReadOptions {
     /// the term would mean something else. So does such a term in the place of
     /// a protected one.
     ///
-    /// This can leave statements out, but never adds or changes one. The term
-    /// is mapped to nothing, also where the context around it defines it and
-    /// where a `@vocab` applies, until a later context defines it. Left out are:
+    /// The document is read as if it said `null` in the place of the definition,
+    /// as in `{"t": null}`, also where the context around it defines the term
+    /// and where a `@vocab` applies:
     ///
-    /// - a member or type `t`, with everything in the member;
-    /// - every statement with a compact IRI such as `t:a`, unless JSON-LD never
-    ///   takes the term for a prefix, whatever its IRI is;
-    /// - a value whose datatype is `t` or `t:a`;
-    /// - the terms made from it, such as `u` in `{"t": "x", "u": "t:a"}`, which
-    ///   are ignored in the same way.
+    /// - a member or type `t` is left out, with everything in the member;
+    /// - `t` is no prefix, so `t:a` is the IRI `t:a`, also in other terms, such
+    ///   as `u` in `{"t": "x", "u": "t:a"}`;
+    /// - a value with the datatype `t` is an error
+    ///   ([`InvalidTypedValue`](crate::JsonLdErrorCode::InvalidTypedValue)).
     ///
-    /// In a list, the place of an item that is left out stays, without its
-    /// `rdf:first`. The context of an ignored type still applies.
+    /// Only a list is different: if `null` would take an item out of it, the
+    /// document is an error
+    /// ([`InvalidIriMapping`](crate::JsonLdErrorCode::InvalidIriMapping)).
     ///
     /// Each ignored term is a loss of the kind
     /// [`LossKind::InvalidTerm`](crate::LossKind::InvalidTerm), with its

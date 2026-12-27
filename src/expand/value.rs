@@ -4,6 +4,7 @@ use super::context::{ActiveContext, Mapping};
 use super::expander::Expander;
 use super::halt::Expanded;
 use crate::json::{JsonObject, JsonValue, Key};
+use crate::loss::LossKind;
 
 impl Expander<'_> {
     /// The node identifier that `text` expands to. For text without a meaning
@@ -17,7 +18,11 @@ impl Expander<'_> {
         if let Some(iri) = active.expand_value(text, true, vocab, self.added)? {
             return Ok(iri);
         }
-        let kind = active.loss_of_reference(text, vocab);
+        let kind = match active.is_ignored(text) {
+            true if self.in_list => return Err(Self::lost_item(text)),
+            true => LossKind::InvalidIri,
+            false => LossKind::Keyword,
+        };
         self.contexts.losses.lose(kind, text)?;
         Ok(JsonValue::Null)
     }
