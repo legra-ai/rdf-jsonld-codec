@@ -4,6 +4,7 @@
 //! formatter by the same rules is known to change nothing in a document that
 //! the writer made.
 
+use rdf_canonical_form::InvisibleCharacters;
 use serde_json::{Map, Value};
 
 const WIDTH: usize = 120;
@@ -71,7 +72,7 @@ fn flat(value: &Value) -> Option<String> {
         Value::Array(items) => {
             let items: Option<Vec<_>> = items
                 .iter()
-                .map(|item| is_plain(item).then(|| item.to_string()))
+                .map(|item| is_plain(item).then(|| visible(&item.to_string())))
                 .collect();
             Some(format!("[{}]", items?.join(", ")))
         }
@@ -88,12 +89,39 @@ fn flat(value: &Value) -> Option<String> {
                 .collect();
             Some(format!("{{ {} }}", members?.join(", ")))
         }
-        plain => Some(plain.to_string()),
+        plain => Some(visible(&plain.to_string())),
     }
 }
 
 fn quoted(name: &str) -> String {
-    Value::from(name).to_string()
+    visible(&Value::from(name).to_string())
+}
+
+/// JSON text with codes for the characters that nobody sees. The codes of
+/// serde_json have small letters.
+fn visible(json: &str) -> String {
+    let mut text = String::new();
+    let mut characters = json.chars();
+    while let Some(character) = characters.next() {
+        if character == '\\' {
+            text.push(character);
+            let escape = characters.next().unwrap();
+            text.push(escape);
+            if escape == 'u' {
+                text.extend(
+                    characters
+                        .by_ref()
+                        .take(4)
+                        .map(|it| it.to_ascii_uppercase()),
+                );
+            }
+        } else if InvisibleCharacters::contains(character) {
+            text += &format!("\\u{:04X}", u32::from(character));
+        } else {
+            text.push(character);
+        }
+    }
+    text
 }
 
 /// The members with the leading keywords first and `@graph` last.

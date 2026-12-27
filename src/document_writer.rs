@@ -57,6 +57,12 @@ use crate::ReadLimits;
 /// which [`RdfDirection::DirLangString`](crate::RdfDirection::DirLangString)
 /// reads.
 ///
+/// Characters that nobody sees, or that turn the text around them, are codes
+/// such as `\u200B`, in names and IRIs as well. They are those of
+/// [`InvisibleCharacters`](rdf_canonical_form::InvisibleCharacters). A reader
+/// gives the characters back, so the graph is the same. Their code makes no
+/// difference to the order.
+///
 /// After an error the document cannot be completed.
 #[derive(Debug)]
 pub struct DocumentWriter {

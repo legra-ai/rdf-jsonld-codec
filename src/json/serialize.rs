@@ -118,8 +118,17 @@ impl JsonValue {
 }
 
 /// Write a JSON string with the RFC 8785 escaping rules.
+///
+/// The lexical forms of `rdf:JSON` literals are made with it, so it decides
+/// what a graph says: another escape here is another graph.
 pub(crate) fn write_string(text: &str, output: &mut String) {
     output.push('"');
+    write_escaped(text, output);
+    output.push('"');
+}
+
+/// Write what stands between the quotes of [`write_string`].
+pub(crate) fn write_escaped(text: &str, output: &mut String) {
     let mut rest = text;
     // Only ASCII characters are escaped, so each is one byte.
     while let Some(at) = rest
@@ -140,5 +149,4 @@ pub(crate) fn write_string(text: &str, output: &mut String) {
         rest = &rest[at + 1..];
     }
     output.push_str(rest);
-    output.push('"');
 }

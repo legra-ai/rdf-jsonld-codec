@@ -1870,7 +1870,7 @@ dependencies = [
  "oxiri",
  "oxrdf",
  "ryu-js 1.0.4",
- "thiserror 1.0.69",
+ "thiserror 2.0.24",
  "tokio",
 ]
 
@@ -1883,7 +1883,7 @@ dependencies = [
  "oxilangtag",
  "oxiri",
  "rand",
- "thiserror 1.0.69",
+ "thiserror 2.0.24",
 ]
 
 [[package]]
@@ -2089,9 +2089,9 @@ checksum = "3b2e6bd4c2f46d287eb8b449331d262bded5847fa1c5e08ff2ca534f24d9dc88"
 
 [[package]]
 name = "rdf-canonical-form"
-version = "0.0.8"
+version = "0.0.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7e8f19bd1cf951a682175b1c853432b481f72943921cf6439121b17c00f3618b"
+checksum = "d7ebefc8d33d2a11b83e5bd5b272ceb8edc6186751dd6fcbefe40fd6baf9639d"
 dependencies = [
  "blake3",
  "futures-util",

@@ -1,6 +1,10 @@
 //! [`Layout`] — where the lines of the JSON text break.
 
-use crate::json::write_string;
+use std::fmt::Write as _;
+
+use rdf_canonical_form::InvisibleCharacters;
+
+use crate::json::write_escaped;
 
 /// A JSON object or array.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -60,9 +64,25 @@ impl Token {
         Self::Scalar(Self::quoted(value))
     }
 
+    /// A JSON string for people: the characters of [`InvisibleCharacters`]
+    /// are codes such as `\u200B`, but for those with a short form in JSON.
     fn quoted(value: &str) -> String {
         let mut text = String::with_capacity(value.len() + 2);
-        write_string(value, &mut text);
+        text.push('"');
+        let mut rest = value;
+        while let Some((position, invisible)) = InvisibleCharacters::first_in(rest) {
+            let character = invisible.get();
+            let after = position + character.len_utf8();
+            if matches!(character, '\u{8}' | '\t' | '\n' | '\u{C}' | '\r') {
+                write_escaped(&rest[..after], &mut text);
+            } else {
+                write_escaped(&rest[..position], &mut text);
+                write!(text, "{invisible}").expect("a String takes all text");
+            }
+            rest = &rest[after..];
+        }
+        write_escaped(rest, &mut text);
+        text.push('"');
         text
     }
 }

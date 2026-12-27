@@ -7,7 +7,7 @@ use rdf_structural_model::{Literal, Term, Triple};
 use super::formatter;
 use super::support::Document;
 
-async fn check(name: &str, document: &Document) {
+pub async fn check(name: &str, document: &Document) {
     let text = document.write().await;
     let again = Document::read(&text).await;
     assert_eq!(
