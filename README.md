@@ -352,7 +352,8 @@ tool the feature `document-writer` also has the JSON itself:
   from its source only when a token needs more bytes. A document can have any length;
   `ReadLimits` bounds one token, the depth and the input window.
 - `JsonLayout` writes such tokens with the line breaks of `DocumentWriter`, in the order
-  they come. It adds no codes: strings and names stay as they are written. In addition, `id` and `type` count as keywords here, because that is what
+  they come. Strings and names stay as they are written. With
+  `with_invisible_as_codes`, only the invisible characters in them become codes. In addition, `id` and `type` count as keywords here, because that is what
   most contexts call `@id` and `@type`.
 
 ```rust

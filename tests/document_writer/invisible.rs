@@ -7,7 +7,7 @@ use rdf_structural_model::{Literal, Subject, Term, Triple};
 use super::round_trip::check;
 use super::support::{Document, iri};
 
-fn listed() -> impl Iterator<Item = char> {
+pub fn listed() -> impl Iterator<Item = char> {
     ('\0'..=char::MAX).filter(|character| InvisibleCharacters::contains(*character))
 }
 
@@ -124,4 +124,21 @@ async fn an_rdf_json_literal_keeps_its_text() {
         "{written}"
     );
     assert_eq!(Document::read(&written).await.triples, document.triples);
+}
+
+/// By value `z` comes before U+200B; its code would come before `z`.
+#[tokio::test]
+async fn a_code_does_not_change_the_order_of_names() {
+    let mut document = Document::default();
+    for name in ["urn:a\u{200B}", "urn:az", "urn:aB"] {
+        let object = Term::Literal(Literal::string("x"));
+        let subject = Subject::Iri(iri("urn:s"));
+        document
+            .triples
+            .push(Triple::new(subject, iri(name), object));
+    }
+    let written = document.write().await;
+    let places = ["urn:aB", "urn:az", "urn:a\\u200B"].map(|name| written.find(name).unwrap());
+    assert!(places.is_sorted(), "{written}");
+    check("three names", &document).await;
 }
