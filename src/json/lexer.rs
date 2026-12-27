@@ -62,7 +62,7 @@ impl JsonLexer {
     /// Tokenize in the buffers of an earlier lexer.
     pub(crate) fn with_buffers(limits: LexerLimits, buffers: LexerBuffers) -> Self {
         Self {
-            window: Window::new(buffers.window, limits.max_value_bytes.saturating_add(2)),
+            window: Window::new(buffers.window, limits.max_value_bytes.saturating_add(3)),
             partial: Partial::default(),
             complete: false,
             begun: true,
@@ -296,7 +296,7 @@ impl JsonLexer {
 
     fn key(&mut self) -> Result<Step, JsonSyntaxError> {
         let start = self.window.position;
-        let Some(token) = self.token(scan::string)? else {
+        let Some(token) = self.token(scan::string, 2)? else {
             return Ok(Step::NeedInput);
         };
         let is_base;
@@ -326,7 +326,7 @@ impl JsonLexer {
     /// A string value: the plain body is copied once.
     fn string(&mut self) -> Result<Option<String>, JsonSyntaxError> {
         let start = self.window.position;
-        let Some(token) = self.token(scan::string)? else {
+        let Some(token) = self.token(scan::string, 2)? else {
             return Ok(None);
         };
         match token {
@@ -352,7 +352,7 @@ impl JsonLexer {
         /// Up to here every integer is a double.
         const EXACT: f64 = 9_007_199_254_740_992.0;
         let start = self.window.position;
-        let Some(value) = self.token(scan::number)? else {
+        let Some(value) = self.token(scan::number, 0)? else {
             return Ok(None);
         };
         if value.abs() >= EXACT && (self.keeps_integers || self.rounded.is_none()) {
@@ -378,7 +378,7 @@ impl JsonLexer {
             b'[' => return self.open(Container::Array),
             b'"' => self.string()?.map(JsonEvent::String),
             b'-' | b'0'..=b'9' => self.number()?,
-            _ => self.token(scan::literal)?.map(|literal| match literal {
+            _ => self.token(scan::literal, 0)?.map(|literal| match literal {
                 Literal::True => JsonEvent::Boolean(true),
                 Literal::False => JsonEvent::Boolean(false),
                 Literal::Null => JsonEvent::Null,
@@ -391,27 +391,27 @@ impl JsonLexer {
         Ok(Step::Event(event))
     }
 
+    /// The next token, whose text may be as long as the limit, and that has
+    /// `quotes` bytes around it.
     fn token<T>(
         &mut self,
         scanner: fn(&[u8], bool, &mut Partial) -> Scan<T>,
+        quotes: usize,
     ) -> Result<Option<T>, JsonSyntaxError> {
         let window = self.window.rest();
         let limit = self.limits.max_value_bytes;
-        let bounded = &window[..window.len().min(limit.saturating_add(2))];
-        let complete = self.complete || bounded.len() < window.len();
-        match scanner(bounded, complete, &mut self.partial) {
-            Scan::Done(token, length) => {
-                if length > limit.saturating_add(2) {
-                    return Err(JsonSyntaxError::ValueLimit { limit });
-                }
+        let most = limit.saturating_add(quotes);
+        // With one byte more a token that is too long cannot look complete.
+        let bounded = &window[..window.len().min(most.saturating_add(1))];
+        let is_cut = bounded.len() < window.len();
+        match scanner(bounded, self.complete && !is_cut, &mut self.partial) {
+            Scan::Done(token, length) if length <= most => {
                 self.window.position += length;
                 self.partial.seen = 0;
                 Ok(Some(token))
             }
-            Scan::Incomplete => Ok(None),
-            Scan::Invalid(_, _) if bounded.len() < window.len() => {
-                Err(JsonSyntaxError::ValueLimit { limit })
-            }
+            Scan::Incomplete if bounded.len() <= most => Ok(None),
+            Scan::Done(..) | Scan::Incomplete => Err(JsonSyntaxError::ValueLimit { limit }),
             Scan::Invalid(reason, at) => Err(self.invalid_at(reason, at)),
         }
     }
