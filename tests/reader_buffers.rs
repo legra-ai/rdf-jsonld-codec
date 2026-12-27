@@ -338,7 +338,9 @@ async fn one_set_of_buffers_reads_the_w3c_suite_as_fresh_readers_do() {
     let mut complete = 0;
     for path in fixtures(&Path::new(SUITE).join("toRdf")) {
         let document = std::fs::read(&path).unwrap();
+        // Part of an IRI, whatever separates directories here.
         let name = path.strip_prefix(SUITE).unwrap().to_str().unwrap();
+        let name = name.replace('\\', "/");
         for form in FORMS {
             for processing_mode in [ProcessingMode::JsonLd1_1, ProcessingMode::JsonLd1_0] {
                 let options = ReadOptions {
