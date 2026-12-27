@@ -1,10 +1,6 @@
 //! [`Layout`] — where the lines of the JSON text break.
 
-use std::fmt::Write as _;
-
-use rdf_canonical_form::InvisibleCharacters;
-
-use crate::json::write_escaped;
+use super::quoted::Quoted;
 
 /// A JSON object or array.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -55,35 +51,13 @@ pub(crate) enum Token {
 impl Token {
     pub(crate) fn key(name: &str) -> Self {
         Self::Key {
-            text: Self::quoted(name),
+            text: Quoted::of(name),
             is_keyword: name.starts_with('@'),
         }
     }
 
     pub(crate) fn string(value: &str) -> Self {
-        Self::Scalar(Self::quoted(value))
-    }
-
-    /// A JSON string for people: the characters of [`InvisibleCharacters`]
-    /// are codes such as `\u200B`, but for those with a short form in JSON.
-    fn quoted(value: &str) -> String {
-        let mut text = String::with_capacity(value.len() + 2);
-        text.push('"');
-        let mut rest = value;
-        while let Some((position, invisible)) = InvisibleCharacters::first_in(rest) {
-            let character = invisible.get();
-            let after = position + character.len_utf8();
-            if matches!(character, '\u{8}' | '\t' | '\n' | '\u{C}' | '\r') {
-                write_escaped(&rest[..after], &mut text);
-            } else {
-                write_escaped(&rest[..position], &mut text);
-                write!(text, "{invisible}").expect("a String takes all text");
-            }
-            rest = &rest[after..];
-        }
-        write_escaped(rest, &mut text);
-        text.push('"');
-        text
+        Self::Scalar(Quoted::of(value))
     }
 }
 
