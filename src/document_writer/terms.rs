@@ -42,6 +42,10 @@ impl TermWriter {
         })
     }
 
+    pub(super) fn uses(&self, label: &str) -> bool {
+        self.used.contains(label)
+    }
+
     /// The name of an IRI, or the IRI itself.
     pub(super) fn iri(&mut self, iri: &Iri<String>) -> Result<String, DocumentError> {
         let name = self.prefixes.abbreviate_with(

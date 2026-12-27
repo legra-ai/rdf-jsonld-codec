@@ -332,13 +332,32 @@ because the context has only the prefixes that the text uses.
   processors ignore it.
 - JSON-LD has no empty prefix, so that becomes `ns`. A prefix that is also the
   scheme of an IRI in the graph gets a number: `geo` becomes `geo1` beside
-  `geo:52.1,4.9`. `DocumentPrefixes::observe` finds these IRIs.
+  `geo:52.1,4.9`. `DocumentPrefixes::observe` finds these IRIs. If you know the prefixes
+  only after you have read the graph, collect `IriSchemes` while you read.
 - `DocumentError` refuses a triple term, which JSON-LD 1.1 cannot write, and
   nesting beyond `ReadLimits::MAX_DEPTH`. JSON has no comments, so those of the
   graph are left out.
 
-`DocumentWriter::names` tells which IRIs of a statement need a prefix. Named graphs
-are not supported: `JsonLdWriter` writes datasets.
+`DocumentWriter::names` tells which IRIs of a statement need a prefix.
+`DocumentWriter::uses` tells whether the text has a prefix.
+
+Named graphs come after the default graph. The subjects between `begin_graph` and
+`end_graph` are in one:
+
+```json
+{
+  "@id": "ex:week-7",
+  "@graph": [
+    {
+      "@id": "ex:order-7",
+      "@type": "ex:Order"
+    }
+  ]
+}
+```
+
+A graph without statements is an error, because a reader of JSON-LD makes
+nothing of it.
 
 ## JSON as text
 

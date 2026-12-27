@@ -10,9 +10,14 @@ pub enum DocumentError {
         /// The property that has it.
         predicate: String,
     },
+    /// A named graph without statements, which JSON-LD does not have.
+    #[error("JSON-LD cannot say that the graph {graph} has no statements")]
+    EmptyGraph {
+        /// Its name: an IRI in `<` and `>`, or a label such as `_:b1`.
+        graph: String,
+    },
     /// An IRI whose scheme is the label of a prefix would be read as a name
-    /// with that prefix. [`DocumentPrefixes::observe`] prevents it, unless the
-    /// new label of a prefix is the scheme of yet another IRI.
+    /// with that prefix. [`DocumentPrefixes::observe`] prevents it.
     ///
     /// [`DocumentPrefixes::observe`]: crate::DocumentPrefixes::observe
     #[error("<{iri}> would be read as a name with the prefix {prefix:?}")]

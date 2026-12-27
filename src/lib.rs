@@ -26,7 +26,7 @@ pub use context::{
     DocumentRequest, LoadRefusal, NoDocumentLoader, RemoteDocument, RequestProfile,
 };
 #[cfg(feature = "document-writer")]
-pub use document_writer::{DocumentError, DocumentPrefixes, DocumentWriter, NameRole};
+pub use document_writer::{DocumentError, DocumentPrefixes, DocumentWriter, IriSchemes, NameRole};
 pub use error::{JsonLdError, JsonLdErrorCode};
 pub use indexes::IgnoredIndexes;
 pub use jcs::JsonLiteralForm;
