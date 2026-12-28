@@ -74,7 +74,15 @@ The JSON-LD algorithms leave out what they cannot express: a node with a
 relative IRI but no base, a value with an ill-formed language tag, an unknown
 keyword. `JsonLdReader::next_loss` tells what was left out. Set
 `ReadOptions::data_loss` to `DataLoss::Refuse` to get `DecodeError::DataLoss`
-instead. Both hold the kind and the text of what is lost, up to 256 bytes of it:
+instead, or to `DataLoss::RefuseExcept(kinds)` to get it for all but some kinds:
+
+```rust
+// Ordinary JSON may have members that are not data.
+options.data_loss = DataLoss::RefuseExcept(LossKinds::from([LossKind::UnmappedMember]));
+```
+
+`next_loss` then tells of the kinds that are left out. All hold the kind and the
+text of what is lost, up to 256 bytes of it:
 
 | `LossKind` | The document has |
 | --- | --- |
@@ -105,21 +113,23 @@ while let Some(lost) = reader.next_loss() {
 
 **That `next_loss` tells nothing does not mean that nothing was lost.** It never
 tells of `RoundedInteger`, `RepeatedMember` and `EmptyGraph`, which take extra work
-in every document; `Refuse` finds them. And at most 1,024 losses wait until the
-caller asks. `JsonLdReader::unreported_losses` counts those that did not fit.
+in every document; they are found where they are refused. And at most 1,024 losses
+wait until the caller asks. `JsonLdReader::unreported_losses` counts those that did
+not fit.
 
 An invalid `@base` is an error in the specification (`invalid base IRI`), while its
-test suite has a document with one that must be read. So it is that error with
-`Refuse` and in the context of `ReadOptions::expand_context`, and a loss otherwise.
-It has room of its own among the waiting losses, so others never push it out, and it
-waits before the first statement of the item that has it.
+test suite has a document with one that must be read. So it is that error where it
+is refused, at the place of the `@base`, and in the context of
+`ReadOptions::expand_context`, and a loss otherwise. It has room of its own among
+the waiting losses, so others never push it out, and it waits before the first
+statement of the item that has it.
 
 A member that is not data needs `null` in the context, as in
 `"@context": { "comment": null }`. That is not a loss.
 
-`LostData::position` and `JsonLdReader::error_position` tell where the name of
-the lost member starts, for a member that is not mapped, is an unknown keyword or
-stays relative, and for the first `@graph` of an empty graph. An
+`LostData::position` and `JsonLdReader::error_position` tell where the name of the
+lost member starts, for a member that is not mapped, is an unknown keyword or stays
+relative, for the first `@graph` of an empty graph, and for an invalid `@base`. An
 empty graph is found at the end of the document, because a later node object can
 have its statements. With `Allow` a loss has a position only for an invalid `@base`
 of the document itself, and for terms and members if `ReadOptions::ignored_indexes`
@@ -220,6 +230,10 @@ quads about one subject as one node object, within the same item limit.
 `write_quad` and `write_dataset_item` take a reference to a structural value, or
 a `QuadView` or `DatasetItemView` of text that the caller holds, such as the
 terms of a store, without an owned copy.
+`JsonLdEncoder` is the encoder inside the writer. It appends the same items to
+a `Vec` of the caller and does no I/O. Several of them can write one document
+in pieces: what an encoder wrote up to `finish` is a piece, and the caller puts
+the brackets of the array around the pieces and a comma between them.
 The writer retains no index of earlier subjects, predicates, or
 graphs. The writer uses one caller-selected blank-node scope to prevent
 collisions and encodes labels without including the scope IRI in the output.

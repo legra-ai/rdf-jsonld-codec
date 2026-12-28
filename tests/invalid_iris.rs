@@ -117,6 +117,48 @@ async fn an_invalid_base_is_told_once_or_an_error() {
     }
 }
 
+/// The error is where the `@base` is, not where reading had got to.
+#[tokio::test]
+async fn an_invalid_base_is_refused_where_it_is() {
+    let caller = Some("http://base.example/d/");
+    let unresolved = vec![
+        // Without a base, a relative one has nothing to resolve against.
+        (
+            None,
+            r#"{"@context":{"@base":"a/"},"@id":"x","urn:p":"v"}"#.to_owned(),
+        ),
+        (
+            caller,
+            r#"{"@context":{"@base":1},"@id":"x","urn:p":"v"}"#.to_owned(),
+        ),
+    ];
+    let documents = with_base("http://e.org/<>/");
+    for (base, document) in documents
+        .into_iter()
+        .map(|document| (caller, document))
+        .chain(unresolved)
+    {
+        for form in [InputForm::General, InputForm::Streaming] {
+            let mut refuse = options(base, DataLoss::Refuse);
+            refuse.form = form;
+            let mut reader = JsonLdReader::new(document.as_bytes(), refuse).unwrap();
+            let error = loop {
+                match reader.next_quad().await {
+                    Ok(quad) => assert!(quad.is_some(), "{document}"),
+                    Err(error) => break error,
+                }
+            };
+            assert!(matches!(error, DecodeError::Syntax(_)), "{error}");
+            let place = reader.error_position().unwrap().byte_offset();
+            assert_eq!(
+                place,
+                document.find(r#""@base""#).unwrap() as u64,
+                "{document}: {error}"
+            );
+        }
+    }
+}
+
 /// What the caller gives is no part of a document that has to be read.
 #[tokio::test]
 async fn an_invalid_base_from_the_caller_is_an_error() {

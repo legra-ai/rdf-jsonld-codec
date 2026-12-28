@@ -1,11 +1,12 @@
 //! What a reader says about a document that its statements cannot express.
 
 use std::num::NonZeroUsize;
+use std::path::Path;
 
 use iri_rfc3987::Iri;
 use rdf_jsonld_codec::{
-    DataLoss, DecodeError, InputForm, JsonLdReader, JsonLdWriter, LossKind, LostData, RdfDirection,
-    ReadLimits, ReadOptions, WriteOptions,
+    DataLoss, DecodeError, InputForm, JsonLdReader, JsonLdWriter, LossKind, LossKinds, LostData,
+    RdfDirection, ReadLimits, ReadOptions, WriteOptions,
 };
 use rdf_structural_model::{BaseDirection, DocumentPosition, LiteralFacets, Quad, Term};
 
@@ -174,6 +175,93 @@ async fn a_loss_is_refused_only_on_request() {
         let lost = lost(json, options(DataLoss::Refuse)).await;
         assert_eq!((lost.kind(), lost.text()), (kind, text), "{json}");
     }
+}
+
+fn all_but(kinds: impl IntoIterator<Item = LossKind>) -> DataLoss {
+    DataLoss::RefuseExcept(kinds.into_iter().collect::<LossKinds>())
+}
+
+/// Ordinary JSON may have members that are not data.
+#[tokio::test]
+async fn unmapped_members_can_be_the_only_loss_that_is_allowed() {
+    let settings = || options(all_but([LossKind::UnmappedMember]));
+    let json = r#"{"@context":{"name":"http://schema.org/name"},"@id":"http://e.org/a","name":"A","internalId":7}"#;
+    let mut reader = JsonLdReader::new(json.as_bytes(), settings()).unwrap();
+    assert!(reader.next_quad().await.unwrap().is_some());
+    let left_out = reader.next_loss().unwrap();
+    assert_eq!(
+        (left_out.kind(), left_out.text()),
+        (LossKind::UnmappedMember, "internalId")
+    );
+    let place = json.find("\"internalId").unwrap() as u64;
+    assert_eq!(left_out.position().unwrap().byte_offset(), place);
+    assert!(reader.next_quad().await.unwrap().is_none());
+    assert_eq!(reader.next_loss(), None);
+
+    // More of them than can wait do not hide a loss that is refused.
+    let many: String = (0..2000)
+        .map(|number| format!(r#""m{number}":1,"#))
+        .collect();
+    for (rest, kind) in [
+        (r#""ex:p":1,"ex:p":2"#, LossKind::RepeatedMember),
+        (r#""ex:p":9007199254740993"#, LossKind::RoundedInteger),
+        (r#""@annotation":1"#, LossKind::Keyword),
+        (
+            r#""ex:p":{"@value":"v","@language":"e n"}"#,
+            LossKind::InvalidLanguage,
+        ),
+        (r#""ex:p":{"@id":"relative"}"#, LossKind::RelativeIri),
+        (r#""_:p":1"#, LossKind::BlankPredicate),
+        (
+            r#""ex:p":{"@value":"v","@direction":"ltr"}"#,
+            LossKind::Direction,
+        ),
+        (r#""@graph":[]"#, LossKind::EmptyGraph),
+    ] {
+        let json = format!(r#"[{{"@id":"ex:s",{many}"ex:q":1}},{{"@id":"ex:s",{many}{rest}}}]"#);
+        assert_eq!(lost(&json, settings()).await.kind(), kind, "{rest}");
+        // Each kind is allowed on its own.
+        let both = options(all_but([LossKind::UnmappedMember, kind]));
+        read(&json, both).await.expect(rest);
+    }
+}
+
+/// Documents of the JSON-LD test suite with members that are not data.
+#[tokio::test]
+async fn the_suite_reads_the_same_with_only_unmapped_members_allowed() {
+    let settings = |name: &str, data_loss| ReadOptions {
+        base: Some(iri(&format!(
+            "https://w3c.github.io/json-ld-api/tests/{name}"
+        ))),
+        ..options(data_loss)
+    };
+    for name in [
+        "c014", "c018", "e003", "e016", "e059", "e065", "pr06", "pr19",
+    ] {
+        let name = format!("toRdf/{name}-in.jsonld");
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/w3c")
+            .join(&name);
+        let json = std::fs::read_to_string(path).unwrap();
+        let refused = lost(&json, settings(&name, DataLoss::Refuse)).await;
+        assert_eq!(refused.kind(), LossKind::UnmappedMember, "{name}");
+        let expected = read(&json, settings(&name, DataLoss::Allow)).await;
+        let quads = read(&json, settings(&name, all_but([LossKind::UnmappedMember]))).await;
+        assert_eq!(quads.unwrap(), expected.unwrap(), "{name}");
+    }
+}
+
+/// An error of the specification, unless its loss is allowed.
+#[tokio::test]
+async fn an_invalid_base_can_be_allowed() {
+    let json = r#"{"@context":{"@base":"http://e.org/<>/"},"@id":"ex:s","ex:p":1}"#;
+    let refused = read(json, options(all_but([LossKind::UnmappedMember]))).await;
+    assert!(
+        matches!(refused, Err(DecodeError::Syntax(_))),
+        "{refused:?}"
+    );
+    let allowed = read(json, options(all_but([LossKind::InvalidBase]))).await;
+    assert_eq!(allowed.unwrap().len(), 1);
 }
 
 #[tokio::test]

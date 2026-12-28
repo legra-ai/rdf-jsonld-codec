@@ -11,7 +11,7 @@ use crate::ReadLimits;
 use crate::budget::MemoryPlan;
 use crate::json::{JsonEvent, JsonLexer, LexerBuffers, LexerLimits, Step};
 use crate::limit::{LimitReached, LimitedInput};
-use crate::loss::DataLoss;
+use crate::loss::{DataLoss, LossKind};
 
 /// Reads bytes only when the lexer needs them, straight into its window.
 pub(crate) struct EventSource<R> {
@@ -95,6 +95,7 @@ impl<R: AsyncRead + Unpin> EventSource<R> {
         match error {
             DecodeError::Io(_) | DecodeError::Interrupted | DecodeError::Stopped => None,
             DecodeError::Json(error) => Some(self.lexer.position_of(Some(error))),
+            DecodeError::Syntax(error) if error.position().is_some() => error.position(),
             DecodeError::DataLoss(lost) if lost.position().is_some() => lost.position(),
             _ => Some(self.lexer.position_of(None)),
         }
@@ -134,8 +135,8 @@ impl<R: AsyncRead + Unpin> EventSource<R> {
 
     /// `event`, unless it is an integer that was rounded.
     fn exact(&self, event: JsonEvent) -> Result<JsonEvent, DecodeError> {
-        if self.data_loss == DataLoss::Refuse
-            && matches!(event, JsonEvent::Number(_))
+        if matches!(event, JsonEvent::Number(_))
+            && self.data_loss.refuses(LossKind::RoundedInteger)
             && let Some(lost) = self.lexer.rounded()
         {
             return Err(DecodeError::DataLoss(lost.clone()));

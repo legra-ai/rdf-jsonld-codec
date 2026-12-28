@@ -240,6 +240,8 @@ impl ContextProcessor<'_> {
         if let Some(value) = object.get("@base")
             && remote.is_empty()
         {
+            let invalid =
+                |text: &str| Halt::code_at(Code::InvalidBaseIri, text, object.name("@base"));
             let base = match value {
                 JsonValue::Null => None,
                 JsonValue::String(text) if is_absolute(text) => {
@@ -249,7 +251,7 @@ impl ContextProcessor<'_> {
                     let base = match &result.base {
                         Some(current) => resolve_absolute(text, Some(current)),
                         None if has_scheme(text) => None,
-                        None => return Err(Halt::code(Code::InvalidBaseIri, text.as_str())),
+                        None => return Err(invalid(text)),
                     };
                     if base.is_none() {
                         let name = object.name("@base");
@@ -257,7 +259,7 @@ impl ContextProcessor<'_> {
                     }
                     base.map(Arc::new)
                 }
-                _ => return Err(Halt::code(Code::InvalidBaseIri, "@base")),
+                _ => return Err(invalid("@base")),
             };
             let length = |base: &Option<Arc<Iri<String>>>| {
                 base.as_ref().map_or(0, |base| base.as_str().len())

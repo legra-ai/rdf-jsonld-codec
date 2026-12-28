@@ -123,7 +123,7 @@ impl<W: AsyncWrite + Unpin> JsonLdWriter<W> {
         options: IndexedWriteOptions,
     ) -> Result<W, IndexedWriteError<S::Error>> {
         self.ensure_ready()?;
-        if self.started {
+        if self.encoder.has_items() {
             return Err(IndexedWriteError::AlreadyStarted);
         }
         let mut index = Index {
@@ -149,13 +149,15 @@ impl<W: AsyncWrite + Unpin> JsonLdWriter<W> {
                 && anchor.graph() == quad.graph()
                 && let Some(root) = anchor_head(&anchor)
                 && index
-                    .proves_list(&anchor, root, &self.options.scope)
+                    .proves_list(&anchor, root, &self.encoder.options.scope)
                     .await?
             {
                 continue;
             }
             if let Some(root) = anchor_head(quad)
-                && index.proves_list(quad, root, &self.options.scope).await?
+                && index
+                    .proves_list(quad, root, &self.encoder.options.scope)
+                    .await?
             {
                 self.stage_list(&mut index, quad, root).await?;
                 self.write_staged_item().await?;
@@ -164,8 +166,11 @@ impl<W: AsyncWrite + Unpin> JsonLdWriter<W> {
             if triple.predicate().as_str() == RDF_REST
                 && matches!(triple.object(), Term::Iri(iri) if iri.as_str() == RDF_NIL)
             {
-                let named = self.record.begin_list(quad, &self.options)?;
-                self.record.end_list(named)?;
+                let named = self
+                    .encoder
+                    .record
+                    .begin_list(quad, &self.encoder.options)?;
+                self.encoder.record.end_list(named)?;
                 self.write_staged_item().await?;
                 continue;
             }
@@ -179,13 +184,16 @@ impl<W: AsyncWrite + Unpin> JsonLdWriter<W> {
         anchor: &Quad,
         root: &BlankNodeId,
     ) -> Result<(), IndexedWriteError<S::Error>> {
-        let named = self.record.begin_list(anchor, &self.options)?;
+        let named = self
+            .encoder
+            .record
+            .begin_list(anchor, &self.encoder.options)?;
         let mut frames = vec![ListFrame::new(root)];
         while let Some(frame) = frames.last_mut() {
             let Some(id) = frame.remaining.take() else {
                 frames.pop();
                 if !frames.is_empty() {
-                    self.record.raw(b"]}")?;
+                    self.encoder.record.raw(b"]}")?;
                 }
                 continue;
             };
@@ -200,12 +208,14 @@ impl<W: AsyncWrite + Unpin> JsonLdWriter<W> {
                 Term::Iri(iri) if iri.as_str() == RDF_NIL => {}
                 _ => return Err(IndexedWriteError::InvalidProbe),
             }
-            self.record.raw(if frame.emitted { b",{" } else { b"{" })?;
+            self.encoder
+                .record
+                .raw(if frame.emitted { b",{" } else { b"{" })?;
             frame.emitted = true;
 
             if let Some(nested) = anchor_head(&cell.first)
                 && index
-                    .proves_list(&cell.first, nested, &self.options.scope)
+                    .proves_list(&cell.first, nested, &self.encoder.options.scope)
                     .await?
             {
                 if frames.len() == MAX_LIST_DEPTH {
@@ -213,18 +223,18 @@ impl<W: AsyncWrite + Unpin> JsonLdWriter<W> {
                         limit: MAX_LIST_DEPTH,
                     });
                 }
-                self.record.raw(br#""@list":["#)?;
+                self.encoder.record.raw(br#""@list":["#)?;
                 frames.push(ListFrame::new(nested));
             } else {
-                self.record.object(
+                self.encoder.record.object(
                     RDF_FIRST,
                     &cell.first.triple().object().into(),
-                    &self.options,
+                    &self.encoder.options,
                 )?;
-                self.record.raw(b"}")?;
+                self.encoder.record.raw(b"}")?;
             }
         }
-        self.record.end_list(named)?;
+        self.encoder.record.end_list(named)?;
         Ok(())
     }
 }

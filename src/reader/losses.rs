@@ -7,7 +7,8 @@ use crate::loss::LostData;
 
 impl<R: AsyncRead + Unpin, L> JsonLdReader<R, L> {
     /// The next part of the document that no statement will have, as
-    /// [`crate::DataLoss::Allow`] leaves out. `None` when there is no other
+    /// [`crate::DataLoss::Allow`] leaves out, and
+    /// [`crate::DataLoss::RefuseExcept`] of the kinds it allows. `None` when there is no other
     /// one so far.
     ///
     /// Ask after each statement, before using it, and also after the end of
@@ -18,8 +19,8 @@ impl<R: AsyncRead + Unpin, L> JsonLdReader<R, L> {
     /// context counts once, however often the context applies.
     ///
     /// **No loss here does not mean that nothing was lost.** Three kinds take
-    /// extra work in every document, and only [`crate::DataLoss::Refuse`]
-    /// finds them: [`RepeatedMember`](crate::LossKind::RepeatedMember),
+    /// extra work in every document, and are only found where they are
+    /// refused: [`RepeatedMember`](crate::LossKind::RepeatedMember),
     /// [`RoundedInteger`](crate::LossKind::RoundedInteger) and
     /// [`EmptyGraph`](crate::LossKind::EmptyGraph).
     ///

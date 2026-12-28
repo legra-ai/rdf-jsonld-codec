@@ -14,7 +14,7 @@ use super::super::unit::Unit;
 use super::super::{DecodeError, ResourceLimit};
 use super::{Document, Phase};
 use crate::json::{JsonEvent, JsonObject, JsonValue, Key};
-use crate::loss::{DataLoss, LossKind, LostData};
+use crate::loss::{LossKind, LostData};
 
 /// What was retained of an object when it began to stream.
 #[derive(Default)]
@@ -105,7 +105,7 @@ impl Document {
     }
 
     fn whole_object(&self, members: Members) -> Result<JsonValue, DecodeError> {
-        if self.active.data_loss == DataLoss::Refuse
+        if self.active.data_loss.refuses(LossKind::RepeatedMember)
             && let Some(key) = JsonObject::repeated(&members.list)
         {
             return Err(DecodeError::DataLoss(LostData::new(
