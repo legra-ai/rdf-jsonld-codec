@@ -23,7 +23,6 @@ concurrency:
 
 env:
   BENCH: codec
-  COMPETITORS: oxjsonld json-ld sophia_jsonld oxixml-jsonld jsonld
   METRIC: ${{ inputs.metric || 'both' }}
   RUNS: '3'
 
@@ -38,18 +37,15 @@ jobs:
         with:
           toolchain: 1.99.1
           rustflags: -D warnings
-      - name: Update competitors to their latest compatible releases
+      - name: List the measured versions
         run: |
-          # Everything moves to its latest compatible release, so a competitor
-          # that shares a name across major versions (json-ld) needs no spec.
-          cargo update || { printf 'cargo update failed\n' >&2; exit 1; }
-          read -r -a crates <<< "$COMPETITORS" || true  # read returns 1 at end of input
-          pattern=$(printf '%s|' "${crates[@]}")
-          cargo tree --depth 1 --edges dev | grep -E " (${pattern%|}) v" || true  # listing only
+          cargo tree --locked --edges dev --depth 1 --prefix none > "$RUNNER_TEMP/versions.txt" \
+            || { printf 'cannot list the versions\n' >&2; exit 1; }
+          cat "$RUNNER_TEMP/versions.txt"
       - name: Run the comparison benchmark
         run: |
           for run in $(seq 1 "$RUNS"); do
-            BENCH_RESULTS="$RUNNER_TEMP/bench-$run.tsv" cargo bench --bench "$BENCH" \
+            BENCH_RESULTS="$RUNNER_TEMP/bench-$run.tsv" cargo bench --locked --bench "$BENCH" \
               || { printf 'benchmark run %s failed\n' "$run" >&2; exit 1; }
           done
       - name: Judge
@@ -58,6 +54,7 @@ jobs:
           python3 scripts/competitor_watch.py "$RUNNER_TEMP"/bench-*.tsv \
             --metric "$METRIC" --report "$RUNNER_TEMP/report.md"
           status=$?
+          { printf '\nMeasured versions:\n\n```\n'; cat "$RUNNER_TEMP/versions.txt"; printf '```\n'; } >> "$RUNNER_TEMP/report.md" || exit 1
           cat "$RUNNER_TEMP/report.md" >> "$GITHUB_STEP_SUMMARY" || true  # report may be absent on error
           printf 'status=%s\n' "$status" >> "$GITHUB_OUTPUT"
           if (( status == 0 )); then exit 0; fi
