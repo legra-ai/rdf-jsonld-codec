@@ -1,5 +1,7 @@
 //! JSON-LD to RDF (toRdf): every reader turns the same bytes into quads.
 
+use std::hint::black_box;
+
 use iri_rfc3987::Iri;
 use json_ld::{
     JsonLdDocument, JsonLdProcessor, NoJsonLdLoader,
@@ -32,6 +34,21 @@ pub fn native(runtime: &Runtime, workload: &Workload) -> usize {
     })
 }
 
+/// The quads that the native reader lends, for a caller that keeps none.
+pub fn native_lent(runtime: &Runtime, workload: &Workload) -> usize {
+    runtime.block_on(async {
+        let mut options = ReadOptions::new(scope());
+        options.form = workload.form;
+        let mut reader = JsonLdReader::new(workload.bytes.as_slice(), options).unwrap();
+        let mut quads = 0;
+        while let Some(quad) = reader.lend_quad().await.unwrap() {
+            black_box(quad);
+            quads += 1;
+        }
+        quads
+    })
+}
+
 /// The quads read by oxjsonld's tokio reader, in its streaming profile when
 /// the input has the streaming form.
 pub fn oxjsonld(runtime: &Runtime, workload: &Workload) -> usize {
@@ -58,15 +75,11 @@ pub fn json_ld(workload: &Workload) -> usize {
     document.to_rdf(NoJsonLdLoader, generator).unwrap().len()
 }
 
-/// The quads read by oxixml-jsonld's tokio reader, in its streaming profile
-/// when the input has the streaming form.
+/// The quads read by oxixml-jsonld's tokio reader.
 pub fn oxixml(runtime: &Runtime, workload: &Workload) -> usize {
     runtime.block_on(async {
-        let mut parser = oxixml_jsonld::JsonLdParser::new();
-        if workload.form == InputForm::Streaming {
-            parser = parser.with_profile(oxixml_jsonld::JsonLdProfile::Streaming);
-        }
-        let mut parser = parser.for_tokio_async_reader(workload.bytes.as_slice());
+        let mut parser =
+            oxixml_jsonld::JsonLdParser::new().for_tokio_async_reader(workload.bytes.as_slice());
         let mut quads = 0;
         while let Some(quad) = parser.next().await {
             quad.unwrap();

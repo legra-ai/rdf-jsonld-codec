@@ -2,8 +2,9 @@
 """Decide whether any competitor beats this crate in the comparison benchmark.
 
 Each benchmark run writes a TSV file (path from `BENCH_RESULTS`) with the
-header `operation	subject	side	nanos	peak_bytes`, where `side` is `ours` or
-`competitor`. This script takes the median of every (operation, subject)
+header `operation	subject	side	nanos	peak_bytes`, where `side` is `ours`,
+`competitor`, or `ours-lent` for a row that is shown in the benchmark but not
+compared, because no competitor lends its statements. This script takes the median of every (operation, subject)
 over all runs, compares each competitor against our best subject for the
 same operation, and exits 1 with a Markdown report when a competitor wins.
 
@@ -71,7 +72,7 @@ class Verdict:
         best_time = min(s.nanos_median() for s in ours.values())
         best_peak = min(s.peak_median() for s in ours.values())
         for name, sample in sorted(subjects.items()):
-            if sample.side == "ours":
+            if sample.side != "competitor":
                 continue
             faster = sample.nanos_median() < best_time * self.factor
             smaller = sample.peak_median() < best_peak * self.factor

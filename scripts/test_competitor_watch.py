@@ -46,6 +46,15 @@ class CompetitorWatchTest(unittest.TestCase):
         )
         self.assertEqual(self.judge(rows)[0], 0)
 
+    def test_a_lent_row_neither_wins_nor_loses(self) -> None:
+        rows = (
+            "read\tours\tours\t1000\t1000\nread\tours, lent\tours-lent\t100\t100\n"
+            "read\tthem\tcompetitor\t500\t500\n"
+        )
+        status, report = self.judge(rows)
+        self.assertEqual(status, 1)
+        self.assertNotIn("lent", report)
+
     def test_no_competitor_rows_is_an_error(self) -> None:
         self.assertEqual(self.judge("read\tours\tours\t1\t1\n")[0], 2)
 

@@ -1,4 +1,4 @@
-//! Best-of-N wall time and the peak heap of one run, per subject.
+//! Best of up to N wall times and the peak heap of one run, per subject.
 
 use std::{
     alloc::{GlobalAlloc, Layout, System},
@@ -82,7 +82,7 @@ unsafe impl GlobalAlloc for PeakAllocator {
     }
 }
 
-/// Best-of-N time and the peak heap growth of one run of one subject.
+/// Best of up to N times and the peak heap growth of one run of one subject.
 pub struct Measurement {
     operation: &'static str,
     subject: Subject,
@@ -95,8 +95,10 @@ pub struct Measurement {
 
 impl Measurement {
     const RUNS: usize = 5;
-    pub const HEADER: &str =
-        "operation   subject                    best ms     MB/s   peak heap MiB     quads";
+    /// No further run starts after this time. One competitor needs half a
+    /// minute for each.
+    const ENOUGH: Duration = Duration::from_secs(10);
+    pub const HEADER: &str = "operation            subject                    best ms     MB/s   peak heap MiB     quads";
     pub const TSV_HEADER: &str = "operation\tsubject\tside\tnanos\tpeak_bytes\n";
 
     /// Measure `run`, which returns its quad count, on `input_bytes` of input.
@@ -110,14 +112,16 @@ impl Measurement {
         let base = allocator.reset_peak();
         let quads = black_box(run());
         let peak_bytes = allocator.peak().saturating_sub(base);
-        let best = (0..Self::RUNS)
-            .map(|_| {
-                let start = Instant::now();
-                black_box(run());
-                start.elapsed()
-            })
-            .min()
-            .unwrap_or_default();
+        let started = Instant::now();
+        let mut best = Duration::MAX;
+        for _ in 0..Self::RUNS {
+            let start = Instant::now();
+            black_box(run());
+            best = best.min(start.elapsed());
+            if started.elapsed() > Self::ENOUGH {
+                break;
+            }
+        }
         Self {
             operation,
             subject,
@@ -146,7 +150,7 @@ impl fmt::Display for Measurement {
         let seconds = self.best.as_secs_f64();
         write!(
             f,
-            "{:<11} {:<24} {:>9.1} {:>8.1} {:>15.2} {:>9}",
+            "{:<20} {:<24} {:>9.1} {:>8.1} {:>15.2} {:>9}",
             self.operation,
             self.subject.name(),
             seconds * 1e3,
