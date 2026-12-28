@@ -34,7 +34,7 @@ pub use json::{JsonSyntaxError, JsonSyntaxReason};
 #[cfg(feature = "document-writer")]
 pub use json_text::{JsonLayout, JsonNumber, JsonText, JsonToken, JsonTokenReader, PlacedToken};
 pub use limits::ReadLimits;
-pub use loss::{DataLoss, LossKind, LostData};
+pub use loss::{DataLoss, LossKind, LossKinds, LostData};
 pub use memory_budget::reader::{MemoryBudget, MemoryBudgetError};
 pub use rdf::NodeOrdinal;
 pub use rdf_structural_model::{BlankNodeOrigin, DatatypeOrigin, DocumentPosition};

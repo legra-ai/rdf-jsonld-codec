@@ -27,7 +27,7 @@ use crate::expand::iri::KeywordSet;
 use crate::indexes::IgnoredIndexes;
 use crate::json::{JsonValue, LexerLimits};
 use crate::limit::LimitedInput;
-use crate::loss::{DataLoss, LossKind, LostData};
+use crate::loss::{LossKind, LostData};
 use crate::losses::LossTally;
 use crate::rdf::{BlankNodes, Identities, NodeOrdinal, RdfWalker};
 use crate::writer::RdfDirection;
@@ -175,8 +175,8 @@ impl<R: AsyncRead + Unpin, L> JsonLdReader<R, L> {
     /// JSON-LD error is found once a whole item is read, so for that it is
     /// where reading had got to: the end of the item, which is a top-level
     /// object, a member of a top-level array or, in streaming form, of a
-    /// top-level `@graph`. A loss of data that knows its place gives that:
-    /// [`LostData::position`].
+    /// top-level `@graph`. An error or a loss of data that knows its place
+    /// gives that: [`JsonLdError::position`] and [`LostData::position`].
     ///
     /// `None` until reading fails, and also when that says nothing about the
     /// document: the source failed or a read was cancelled.
@@ -292,14 +292,18 @@ impl<R: AsyncRead + Unpin, L: DocumentLoader> JsonLdReader<R, L> {
                 options.limits.memory,
                 options.data_loss,
                 options.integers,
-                options.data_loss == DataLoss::Refuse
+                options.data_loss.may_refuse()
                     || options.ignored_indexes
                     || options.ignore_invalid_terms,
                 buffers.lexer,
             ),
             document,
             resolver,
-            identities: Identities::new(options.scope.clone(), buffers.identities),
+            identities: Identities::new(
+                options.scope.clone(),
+                options.data_loss,
+                buffers.identities,
+            ),
             walker: RdfWalker::new(
                 options.rdf_direction,
                 options.json_literals,
@@ -416,7 +420,7 @@ impl<R: AsyncRead + Unpin, L: DocumentLoader> JsonLdReader<R, L> {
             if !waits {
                 self.walking = false;
             } else if !self.options.produce_generalized_rdf && self.walker.is_generalized() {
-                if self.options.data_loss == DataLoss::Refuse {
+                if self.options.data_loss.refuses(LossKind::BlankPredicate) {
                     return Err(DecodeError::DataLoss(LostData::new(
                         LossKind::BlankPredicate,
                         "_:",

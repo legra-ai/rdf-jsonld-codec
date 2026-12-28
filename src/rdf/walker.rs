@@ -189,8 +189,8 @@ impl RdfWalker {
                 return Ok(false);
             }
             self.step(ids);
-            if self.data_loss == DataLoss::Refuse
-                && let Some(lost) = ids.losses.take()
+            if self.data_loss.may_refuse()
+                && let Some(lost) = ids.losses.take_refused()
             {
                 return Err(lost);
             }
@@ -220,7 +220,7 @@ impl RdfWalker {
                         self.tasks.pop();
                         let frame = self.frames.pop().expect("the frame of the task");
                         self.unlabelled -= usize::from(frame.unlabelled);
-                        if self.data_loss == DataLoss::Refuse {
+                        if self.data_loss.refuses(LossKind::EmptyGraph) {
                             frame.note_graph(ids);
                         }
                     }

@@ -2,7 +2,7 @@
 
 use super::{JsonEvent, JsonObject, JsonValue, Key};
 use crate::budget::Retained;
-use crate::loss::DataLoss;
+use crate::loss::{DataLoss, LossKind};
 
 /// Retained-size bound for one assembled tree.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -185,7 +185,7 @@ impl TreeBuilder {
             }
             JsonEvent::EndObject => match self.scratch.stack.pop() {
                 Some(Frame::Object { start, .. }) => {
-                    if self.limits.repeats == DataLoss::Refuse
+                    if self.limits.repeats.refuses(LossKind::RepeatedMember)
                         && let Some(key) = JsonObject::repeated(&self.scratch.members[start..])
                     {
                         return Err(TreeError::Repeated {

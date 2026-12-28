@@ -226,7 +226,7 @@ impl LiteralPolicy {
         } = Qualifiers::of(&value);
         if datatype == Some("@json") {
             if self.json == JsonLiteralForm::Jcs
-                && self.data_loss == DataLoss::Refuse
+                && self.data_loss.refuses(LossKind::RoundedInteger)
                 && let Some(digits) = raw.inexact_integer()
             {
                 return Converted::Lost(LostData::new(LossKind::RoundedInteger, digits));
@@ -242,7 +242,8 @@ impl LiteralPolicy {
             }
             JsonValue::Number(number) => (canonical_integer(number), NativeType::Integer),
             JsonValue::Integer(digits) if datatype == Some(XSD_DOUBLE) => {
-                if self.data_loss == DataLoss::Refuse && !JsonValue::is_exact(&digits) {
+                if self.data_loss.refuses(LossKind::RoundedInteger) && !JsonValue::is_exact(&digits)
+                {
                     return Converted::Lost(LostData::new(LossKind::RoundedInteger, digits));
                 }
                 let number = digits.parse().unwrap_or(f64::INFINITY);
@@ -280,7 +281,7 @@ impl LiteralPolicy {
                     };
                 }
                 Some(RdfDirection::DirLangString) | None => {
-                    if self.data_loss == DataLoss::Refuse {
+                    if self.data_loss.refuses(LossKind::Direction) {
                         return Converted::Lost(LostData::new(LossKind::Direction, direction));
                     }
                     losses.note(LossKind::Direction, direction);

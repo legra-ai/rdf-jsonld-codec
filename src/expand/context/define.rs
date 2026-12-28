@@ -7,7 +7,7 @@ use super::term::{Container, TermDefinition};
 use super::term_name::TermName;
 use super::terms::{Term, Terms};
 use super::{ActiveContext, ContextProcessor, ProcessFlags, split_compact};
-use crate::error::JsonLdErrorCode as Code;
+use crate::error::{JsonLdError, JsonLdErrorCode as Code};
 use crate::expand::halt::{Expanded, Halt};
 use crate::expand::iri::{ends_with_gen_delim, has_keyword_form, is_absolute, is_blank};
 use crate::json::{JsonObject, JsonValue, Key};
@@ -232,7 +232,8 @@ impl ContextProcessor<'_> {
                 Ok(_) => {}
                 // One such error around the cause says it, however deep it is.
                 Err(Halt::Error(error)) if error.code() != Code::InvalidScopedContext => {
-                    return Err(Halt::code(Code::InvalidScopedContext, error.to_string()));
+                    let scoped = JsonLdError::new(Code::InvalidScopedContext, error.to_string());
+                    return Err(Halt::Error(scoped.at(error.position())));
                 }
                 Err(other) => return Err(other),
             }

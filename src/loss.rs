@@ -15,13 +15,86 @@ pub enum DataLoss {
     /// [`crate::JsonLdReader::next_loss`] tells what, for most kinds.
     #[default]
     Allow,
-    /// Stop with [`crate::DecodeError::DataLoss`].
+    /// Stop with [`crate::DecodeError::DataLoss`]. For one kind,
+    /// [`LossKind::InvalidBase`], it is the error of the specification.
     ///
     /// A member that the context maps to `null` is not a loss: that is how a
     /// document marks what is not RDF. A member that the context does not
     /// mention is one. An index is not data either;
     /// [`crate::ReadOptions::ignored_indexes`] counts those.
     Refuse,
+    /// As [`DataLoss::Refuse`], but leave out what is of one of these kinds.
+    /// [`crate::JsonLdReader::next_loss`] tells of them as with
+    /// [`DataLoss::Allow`]: all kinds but the three that it never gives.
+    ///
+    /// ```
+    /// use rdf_jsonld_codec::{DataLoss, LossKind, LossKinds};
+    ///
+    /// // Ordinary JSON may have members that are not data.
+    /// let data_loss = DataLoss::RefuseExcept(LossKinds::from([LossKind::UnmappedMember]));
+    /// # let _ = data_loss;
+    /// ```
+    RefuseExcept(LossKinds),
+}
+
+impl DataLoss {
+    /// Whether a loss of `kind` stops the reader.
+    pub(crate) const fn refuses(self, kind: LossKind) -> bool {
+        match self {
+            Self::Allow => false,
+            Self::Refuse => true,
+            Self::RefuseExcept(allowed) => !allowed.contains(kind),
+        }
+    }
+
+    /// Whether some kind of loss may stop the reader.
+    pub(crate) const fn may_refuse(self) -> bool {
+        !matches!(self, Self::Allow)
+    }
+}
+
+/// A set of [`LossKind`]s.
+#[derive(Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub struct LossKinds(u32);
+
+impl LossKinds {
+    /// The set without a kind.
+    pub const NONE: Self = Self(0);
+
+    /// This set and `kind`.
+    #[must_use]
+    pub const fn with(self, kind: LossKind) -> Self {
+        Self(self.0 | Self::bit(kind))
+    }
+
+    /// Whether `kind` is in the set.
+    #[must_use]
+    pub const fn contains(self, kind: LossKind) -> bool {
+        self.0 & Self::bit(kind) != 0
+    }
+
+    const fn bit(kind: LossKind) -> u32 {
+        1 << kind as u32
+    }
+}
+
+impl FromIterator<LossKind> for LossKinds {
+    fn from_iter<I: IntoIterator<Item = LossKind>>(kinds: I) -> Self {
+        kinds.into_iter().fold(Self::NONE, Self::with)
+    }
+}
+
+impl<const N: usize> From<[LossKind; N]> for LossKinds {
+    fn from(kinds: [LossKind; N]) -> Self {
+        kinds.into_iter().collect()
+    }
+}
+
+impl fmt::Debug for LossKinds {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let kinds = LossKind::ALL.iter().filter(|kind| self.contains(**kind));
+        formatter.debug_set().entries(kinds).finish()
+    }
 }
 
 /// The kind of thing a statement could not be made of.
@@ -40,7 +113,7 @@ pub enum LossKind {
     /// have no base, and each is a loss too. [`LostData::text`] is the
     /// value as the document has it.
     ///
-    /// Only with [`DataLoss::Allow`]: otherwise, and in
+    /// Only where [`DataLoss`] allows it: otherwise, and in
     /// [`crate::ReadOptions::expand_context`], it is an error with
     /// [`crate::JsonLdErrorCode::InvalidBaseIri`].
     InvalidBase,
@@ -74,6 +147,22 @@ pub enum LossKind {
 }
 
 impl LossKind {
+    const ALL: [Self; 13] = [
+        Self::Keyword,
+        Self::RelativeIri,
+        Self::InvalidIri,
+        Self::InvalidBase,
+        Self::InvalidTerm,
+        Self::InvalidLanguage,
+        Self::Direction,
+        Self::BlankPredicate,
+        Self::FreeFloating,
+        Self::RoundedInteger,
+        Self::RepeatedMember,
+        Self::UnmappedMember,
+        Self::EmptyGraph,
+    ];
+
     /// What the offending text is, for a message.
     const fn describe(self) -> &'static str {
         match self {
@@ -165,5 +254,26 @@ impl LostData {
 impl fmt::Display for LostData {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(formatter, "{:?} is {}", self.text, self.kind.describe())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_set_has_the_kinds_that_were_put_in() {
+        for (place, kind) in LossKind::ALL.into_iter().enumerate() {
+            assert_eq!(kind as usize, place, "{kind:?}");
+            let set = LossKinds::from([kind]);
+            assert_eq!(format!("{set:?}"), format!("{{{kind:?}}}"));
+            for other in LossKind::ALL {
+                assert_eq!(set.contains(other), other == kind);
+                assert!(DataLoss::Refuse.refuses(other));
+                assert!(!DataLoss::Allow.refuses(other));
+                assert_eq!(DataLoss::RefuseExcept(set).refuses(other), other != kind);
+            }
+        }
+        assert_eq!(LossKinds::default(), LossKinds::NONE);
     }
 }

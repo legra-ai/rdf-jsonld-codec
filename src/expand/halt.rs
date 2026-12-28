@@ -1,6 +1,7 @@
 use iri_rfc3987::Iri;
 
 use crate::error::{JsonLdError, JsonLdErrorCode};
+use crate::json::Key;
 use crate::loss::LostData;
 use crate::reader::ResourceLimit;
 
@@ -23,6 +24,16 @@ pub(crate) enum Halt {
 impl Halt {
     pub(crate) fn code(code: JsonLdErrorCode, detail: impl Into<String>) -> Self {
         Self::Error(JsonLdError::new(code, detail))
+    }
+
+    /// As [`Self::code`], because of the member `name` if it is known.
+    pub(crate) fn code_at(
+        code: JsonLdErrorCode,
+        detail: impl Into<String>,
+        name: Option<&Key>,
+    ) -> Self {
+        let position = name.and_then(Key::place);
+        Self::Error(JsonLdError::new(code, detail).at(position))
     }
 
     pub(crate) fn term(code: JsonLdErrorCode, term: &str) -> Self {

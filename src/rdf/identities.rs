@@ -9,6 +9,7 @@ use super::blank::BlankNodes;
 use super::named_graphs::NamedGraphs;
 use crate::expand::iri::is_blank;
 use crate::json::{Key, NameTable};
+use crate::loss::DataLoss;
 use crate::losses::LossLog;
 
 /// Issues blank nodes and remembers validated predicate IRIs, which repeat
@@ -33,12 +34,12 @@ pub(crate) struct IdentityTables {
 }
 
 impl Identities {
-    pub(crate) fn new(scope: Iri<String>, tables: IdentityTables) -> Self {
+    pub(crate) fn new(scope: Iri<String>, data_loss: DataLoss, tables: IdentityTables) -> Self {
         Self {
             blanks: BlankNodes::new(scope),
             graphs: NamedGraphs::default(),
             predicates: tables.predicates,
-            losses: LossLog::default(),
+            losses: LossLog::new(data_loss),
         }
     }
 

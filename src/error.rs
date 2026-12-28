@@ -2,6 +2,8 @@
 
 use std::fmt;
 
+use rdf_structural_model::DocumentPosition;
+
 macro_rules! error_codes {
     ($($variant:ident => $text:literal,)*) => {
         /// A JSON-LD 1.1 API error code, displayed as its specification text.
@@ -90,6 +92,7 @@ impl fmt::Display for JsonLdErrorCode {
 pub struct JsonLdError {
     code: JsonLdErrorCode,
     detail: String,
+    position: Option<DocumentPosition>,
 }
 
 impl JsonLdError {
@@ -97,7 +100,14 @@ impl JsonLdError {
         Self {
             code,
             detail: detail.into(),
+            position: None,
         }
+    }
+
+    /// This error, found at `position`.
+    pub(crate) fn at(mut self, position: Option<DocumentPosition>) -> Self {
+        self.position = position;
+        self
     }
 
     /// The specification error code.
@@ -110,5 +120,14 @@ impl JsonLdError {
     #[must_use]
     pub fn detail(&self) -> &str {
         &self.detail
+    }
+
+    /// Where the name of the member that is wrong starts. `None` for an error
+    /// that is not found by a member name, and where the reader keeps no
+    /// places; [`crate::JsonLdReader::error_position`] then tells how far the
+    /// document was read.
+    #[must_use]
+    pub const fn position(&self) -> Option<DocumentPosition> {
+        self.position
     }
 }
