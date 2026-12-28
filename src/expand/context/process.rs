@@ -301,7 +301,7 @@ impl ContextProcessor<'_> {
         if let Some(language) = object.get("@language") {
             let language: Option<Arc<str>> = match language {
                 JsonValue::Null => None,
-                JsonValue::String(text) => Some(text.to_ascii_lowercase().into()),
+                JsonValue::String(text) => Some(text.as_str().into()),
                 _ => return Err(Halt::code(Code::InvalidDefaultLanguage, "@language")),
             };
             let bytes = language.as_ref().map_or(0, |language| language.len());
