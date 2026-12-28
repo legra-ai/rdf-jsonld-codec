@@ -3,6 +3,10 @@
 //! oxixml-jsonld and jsonld (the json-ld fork; toRdf only). The competitors
 //! are comparison-only dev-dependencies.
 //!
+//! The name of a reading operation says which mode the readers were in:
+//! `streaming` relies on the order of the streaming form, `general` does not.
+//! Only readers in the same mode are compared.
+//!
 //! Run with `cargo bench --bench codec`. `BENCH_NODES` sets the corpus size;
 //! without `--bench`, as under `cargo test`, a small corpus runs as a smoke
 //! test. `BENCH_RESULTS=<path>` writes one TSV row per subject for
@@ -22,6 +26,7 @@ mod write;
 
 use corpus::Workload;
 use measure::{Measurement, PeakAllocator};
+use rdf_jsonld_codec::InputForm;
 use subjects::Subject;
 use tokio::runtime::Runtime;
 use write::Quads;
@@ -30,7 +35,7 @@ use write::Quads;
 static ALLOCATOR: PeakAllocator = PeakAllocator::new();
 
 fn profile(runtime: &Runtime, subject: Subject, workload: &Workload) {
-    if Subject::READERS.contains(&subject) {
+    if Subject::readers(workload.form).contains(&subject) {
         for _ in 0..10 {
             subject.read(runtime, workload);
         }
@@ -42,14 +47,14 @@ fn profile(runtime: &Runtime, subject: Subject, workload: &Workload) {
     }
 }
 
-/// Every reader on `workload`; all must read the same number of quads.
+/// Every reader with the workload's mode on `workload`; all must read the same number of quads.
 fn readers(runtime: &Runtime, workload: &Workload) -> Vec<Measurement> {
-    let rows: Vec<Measurement> = Subject::READERS
-        .into_iter()
-        .map(|subject| {
+    let rows: Vec<Measurement> = Subject::readers(workload.form)
+        .iter()
+        .map(|&subject| {
             Measurement::take(
                 &ALLOCATOR,
-                workload.operation,
+                workload.operation(),
                 subject,
                 workload.bytes.len(),
                 || subject.read(runtime, workload),
@@ -93,7 +98,7 @@ fn main() {
     let count = corpus::node_count();
     let graph = Workload::graph(count);
     if let Some(subject) = Subject::from_env() {
-        profile(&runtime, subject, &graph);
+        profile(&runtime, subject, &graph.in_form(InputForm::General));
         return;
     }
     contexts::check(&ALLOCATOR, &runtime);
@@ -106,9 +111,11 @@ fn main() {
         array.bytes.len()
     );
     println!("{}", Measurement::HEADER);
-    let mut rows = readers(&runtime, &graph);
-    rows.extend(readers(&runtime, &array));
-    rows.extend(writers(&runtime, &graph));
+    let mut rows = writers(&runtime, &graph);
+    for workload in [graph, array] {
+        rows.extend(readers(&runtime, &workload));
+        rows.extend(readers(&runtime, &workload.in_form(InputForm::General)));
+    }
     for row in &rows {
         println!("{row}");
     }

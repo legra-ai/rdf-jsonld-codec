@@ -1,6 +1,7 @@
 //! The measured subjects: our asynchronous reader and writer and each
 //! competitor's equivalent operation.
 
+use rdf_jsonld_codec::InputForm;
 use tokio::runtime::Runtime;
 
 use crate::{corpus::Workload, read, sink::Counter, write::Quads};
@@ -9,6 +10,7 @@ use crate::{corpus::Workload, read, sink::Counter, write::Quads};
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Subject {
     NativeRead,
+    NativeLentRead,
     OxjsonldRead,
     JsonLdRead,
     SophiaRead,
@@ -21,8 +23,17 @@ pub enum Subject {
 }
 
 impl Subject {
-    pub const READERS: [Self; 6] = [
+    /// The readers with a streaming mode.
+    const STREAMING: [Self; 4] = [
         Self::NativeRead,
+        Self::NativeLentRead,
+        Self::OxjsonldRead,
+        Self::OxixmlRead,
+    ];
+    /// The readers in their general mode, the only one that some have.
+    const GENERAL: [Self; 7] = [
+        Self::NativeRead,
+        Self::NativeLentRead,
         Self::OxjsonldRead,
         Self::JsonLdRead,
         Self::SophiaRead,
@@ -36,10 +47,11 @@ impl Subject {
         Self::OxixmlWrite,
     ];
 
-    /// The subject chosen through `BENCH_SUBJECT`: its index in readers, then writers.
+    /// The subject chosen through `BENCH_SUBJECT`: its index in the readers of
+    /// the general mode, then writers.
     pub fn from_env() -> Option<Self> {
         let index: usize = std::env::var("BENCH_SUBJECT").ok()?.parse().ok()?;
-        Self::READERS
+        Self::GENERAL
             .iter()
             .chain(&Self::WRITERS)
             .nth(index)
@@ -49,6 +61,7 @@ impl Subject {
     pub fn name(self) -> &'static str {
         match self {
             Self::NativeRead | Self::NativeWrite => "rdf-jsonld-codec",
+            Self::NativeLentRead => "rdf-jsonld-codec, lent",
             Self::OxjsonldRead | Self::OxjsonldWrite => "oxjsonld",
             Self::JsonLdRead => "json-ld",
             Self::SophiaRead | Self::SophiaWrite => "sophia_jsonld",
@@ -59,8 +72,16 @@ impl Subject {
 
     pub fn side(self) -> &'static str {
         match self {
-            Self::NativeRead | Self::NativeWrite => "ours",
+            Self::NativeRead | Self::NativeLentRead | Self::NativeWrite => "ours",
             _ => "competitor",
+        }
+    }
+
+    /// The readers that can be told to expect `form`.
+    pub fn readers(form: InputForm) -> &'static [Self] {
+        match form {
+            InputForm::Streaming => &Self::STREAMING,
+            InputForm::General => &Self::GENERAL,
         }
     }
 
@@ -68,6 +89,7 @@ impl Subject {
     pub fn read(self, runtime: &Runtime, workload: &Workload) -> usize {
         match self {
             Self::NativeRead => read::native(runtime, workload),
+            Self::NativeLentRead => read::native_lent(runtime, workload),
             Self::OxjsonldRead => read::oxjsonld(runtime, workload),
             Self::JsonLdRead => read::json_ld(workload),
             Self::SophiaRead => read::sophia(runtime, workload),

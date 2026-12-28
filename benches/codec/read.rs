@@ -1,5 +1,7 @@
 //! JSON-LD to RDF (toRdf): every reader turns the same bytes into quads.
 
+use std::hint::black_box;
+
 use iri_rfc3987::Iri;
 use json_ld::{
     JsonLdDocument, JsonLdProcessor, NoJsonLdLoader,
@@ -26,6 +28,21 @@ pub fn native(runtime: &Runtime, workload: &Workload) -> usize {
         let mut reader = JsonLdReader::new(workload.bytes.as_slice(), options).unwrap();
         let mut quads = 0;
         while reader.next_quad().await.unwrap().is_some() {
+            quads += 1;
+        }
+        quads
+    })
+}
+
+/// The quads that the native reader lends, for a caller that keeps none.
+pub fn native_lent(runtime: &Runtime, workload: &Workload) -> usize {
+    runtime.block_on(async {
+        let mut options = ReadOptions::new(scope());
+        options.form = workload.form;
+        let mut reader = JsonLdReader::new(workload.bytes.as_slice(), options).unwrap();
+        let mut quads = 0;
+        while let Some(quad) = reader.lend_quad().await.unwrap() {
+            black_box(quad);
             quads += 1;
         }
         quads

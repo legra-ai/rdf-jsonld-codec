@@ -187,7 +187,9 @@ the property `rdf:reifies` and a `@triple` value instead.
 
 - `JsonLdReader::lend_quad` lends the next quad instead of giving it. The terms
   stay in the reader until the next pull, for a consumer that copies them into its
-  own store, and most quads then take fewer allocations.
+  own store, and most quads then take fewer allocations. For a caller that needs
+  no copy of its own, reading the `@graph` document of [the benchmark](#performance)
+  takes about 21 % fewer instructions than with `next_quad`.
 - `JsonLdReader::blank_node_origin` tells whether the document labelled a blank
   node (`_:x`) or its syntax implied it: a node object without `@id`, a list
   cell, the node of a compound literal. It also works for blank nodes in triple
@@ -651,16 +653,18 @@ greatest depth.
 other Rust JSON-LD crates, all comparison-only dev-dependencies: oxjsonld
 0.2.8, json-ld 0.23.0 and sophia_jsonld 0.10.0. The input is generated
 person records (11 quads each, 20,000 records). Every engine runs on one
-Tokio current-thread runtime; each time is the best of nine runs. Peak heap
-is measured above the input and decoded quads, with a counting allocator.
+Tokio current-thread runtime; each time is the best of nine runs. A reader that
+has a streaming mode, which relies on the order of the members, runs in both
+modes, and is compared with those in the same mode. Peak heap is measured above
+the input and decoded quads, with a counting allocator.
 
 | Workload | Engine | Time | Peak heap |
 | --- | --- | ---: | ---: |
-| `@context` + `@graph`, streaming form, 5.3 MB | native | 216 ms | 14.5 KiB |
-| | oxjsonld, streaming profile | 242 ms | 15.4 KiB |
+| `@context` + `@graph`, 5.3 MB, streaming mode | native | 216 ms | 14.5 KiB |
+| | oxjsonld | 242 ms | 15.4 KiB |
 | | sophia_jsonld | 1,016 ms | 359 MiB |
 | | json-ld | 1,289 ms | 288 MiB |
-| Array of nodes, each with its own `@context`, 9.3 MB | native | 261 ms | 15.1 KiB |
+| Array of nodes, each with its own `@context`, 9.3 MB, general mode | native | 261 ms | 15.1 KiB |
 | | oxjsonld | 510 ms | 27.9 KiB |
 | | sophia_jsonld | 1,470 ms | 494 MiB |
 | | json-ld | 1,796 ms | 380 MiB |

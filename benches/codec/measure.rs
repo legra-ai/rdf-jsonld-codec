@@ -95,8 +95,7 @@ pub struct Measurement {
 
 impl Measurement {
     const RUNS: usize = 5;
-    pub const HEADER: &str =
-        "operation   subject                    best ms     MB/s   peak heap MiB     quads";
+    pub const HEADER: &str = "operation            subject                    best ms     MB/s   peak heap MiB     quads";
     pub const TSV_HEADER: &str = "operation\tsubject\tside\tnanos\tpeak_bytes\n";
 
     /// Measure `run`, which returns its quad count, on `input_bytes` of input.
@@ -146,7 +145,7 @@ impl fmt::Display for Measurement {
         let seconds = self.best.as_secs_f64();
         write!(
             f,
-            "{:<11} {:<24} {:>9.1} {:>8.1} {:>15.2} {:>9}",
+            "{:<20} {:<24} {:>9.1} {:>8.1} {:>15.2} {:>9}",
             self.operation,
             self.subject.name(),
             seconds * 1e3,

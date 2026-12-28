@@ -4,10 +4,17 @@ use rdf_jsonld_codec::InputForm;
 
 /// One generated input shape.
 pub struct Workload {
-    /// The operation name the workload's reader rows are grouped under.
-    pub operation: &'static str,
     pub bytes: Vec<u8>,
+    layout: Layout,
+    /// The form that readers with a streaming mode are told to expect.
     pub form: InputForm,
+}
+
+/// Where the nodes of a document stand.
+#[derive(Clone, Copy)]
+enum Layout {
+    Graph,
+    Array,
 }
 
 const CONTEXT: &str = r#"{"@vocab":"http://schema.org/","xsd":"http://www.w3.org/2001/XMLSchema#",
@@ -24,21 +31,22 @@ fn person(index: usize) -> String {
 }
 
 impl Workload {
-    /// One top-level context and a `@graph` of nodes: the streaming form.
+    /// One top-level context and a `@graph` of nodes, in the streaming form.
     pub fn graph(count: usize) -> Self {
         let members: Vec<String> = (0..count).map(person).collect();
         Self {
-            operation: "read-graph",
             bytes: format!(
                 r#"{{"@context":{CONTEXT},"@graph":[{}]}}"#,
                 members.join(",")
             )
             .into_bytes(),
+            layout: Layout::Graph,
             form: InputForm::Streaming,
         }
     }
 
-    /// An array of nodes, each with its own embedded context.
+    /// An array of nodes, each with its own embedded context, in the streaming
+    /// form too.
     pub fn array(count: usize) -> Self {
         let members: Vec<String> = (0..count)
             .map(|index| {
@@ -47,9 +55,25 @@ impl Workload {
             })
             .collect();
         Self {
-            operation: "read-array",
             bytes: format!("[{}]", members.join(",")).into_bytes(),
-            form: InputForm::General,
+            layout: Layout::Array,
+            form: InputForm::Streaming,
+        }
+    }
+
+    /// The same document, for readers told to expect `form` instead.
+    pub fn in_form(self, form: InputForm) -> Self {
+        Self { form, ..self }
+    }
+
+    /// The operation that the rows of the readers are grouped under. Only
+    /// readers in the same mode are compared.
+    pub fn operation(&self) -> &'static str {
+        match (self.layout, self.form) {
+            (Layout::Graph, InputForm::Streaming) => "read-graph-streaming",
+            (Layout::Graph, InputForm::General) => "read-graph-general",
+            (Layout::Array, InputForm::Streaming) => "read-array-streaming",
+            (Layout::Array, InputForm::General) => "read-array-general",
         }
     }
 
