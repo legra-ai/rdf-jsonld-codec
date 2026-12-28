@@ -75,15 +75,11 @@ pub fn json_ld(workload: &Workload) -> usize {
     document.to_rdf(NoJsonLdLoader, generator).unwrap().len()
 }
 
-/// The quads read by oxixml-jsonld's tokio reader, in its streaming profile
-/// when the input has the streaming form.
+/// The quads read by oxixml-jsonld's tokio reader.
 pub fn oxixml(runtime: &Runtime, workload: &Workload) -> usize {
     runtime.block_on(async {
-        let mut parser = oxixml_jsonld::JsonLdParser::new();
-        if workload.form == InputForm::Streaming {
-            parser = parser.with_profile(oxixml_jsonld::JsonLdProfile::Streaming);
-        }
-        let mut parser = parser.for_tokio_async_reader(workload.bytes.as_slice());
+        let mut parser =
+            oxixml_jsonld::JsonLdParser::new().for_tokio_async_reader(workload.bytes.as_slice());
         let mut quads = 0;
         while let Some(quad) = parser.next().await {
             quad.unwrap();

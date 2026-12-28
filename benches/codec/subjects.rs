@@ -23,13 +23,9 @@ pub enum Subject {
 }
 
 impl Subject {
-    /// The readers with a streaming mode.
-    const STREAMING: [Self; 4] = [
-        Self::NativeRead,
-        Self::NativeLentRead,
-        Self::OxjsonldRead,
-        Self::OxixmlRead,
-    ];
+    /// The readers with a streaming mode. oxixml-jsonld has a streaming profile
+    /// too, but it only checks the order: the whole document is held either way.
+    const STREAMING: [Self; 3] = [Self::NativeRead, Self::NativeLentRead, Self::OxjsonldRead];
     /// The readers in their general mode, the only one that some have.
     const GENERAL: [Self; 7] = [
         Self::NativeRead,
@@ -70,9 +66,12 @@ impl Subject {
         }
     }
 
+    /// Who it is for `scripts/competitor_watch.py`. Lent quads are not compared:
+    /// no competitor lends.
     pub fn side(self) -> &'static str {
         match self {
-            Self::NativeRead | Self::NativeLentRead | Self::NativeWrite => "ours",
+            Self::NativeRead | Self::NativeWrite => "ours",
+            Self::NativeLentRead => "ours-lent",
             _ => "competitor",
         }
     }

@@ -653,7 +653,7 @@ greatest depth.
 other Rust JSON-LD crates, all comparison-only dev-dependencies: oxjsonld
 0.2.8, json-ld 0.23.0 and sophia_jsonld 0.10.0. The input is generated
 person records (11 quads each, 20,000 records). Every engine runs on one
-Tokio current-thread runtime; each time is the best of nine runs. A reader that
+Tokio current-thread runtime; each time is the best of several runs. A reader that
 has a streaming mode, which relies on the order of the members, runs in both
 modes, and is compared with those in the same mode. Peak heap is measured above
 the input and decoded quads, with a counting allocator.
