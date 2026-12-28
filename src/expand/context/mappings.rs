@@ -76,7 +76,7 @@ impl ContextProcessor<'_> {
         {
             definition.language = match language {
                 JsonValue::Null => Mapping::Null,
-                JsonValue::String(text) => Mapping::Value(text.to_ascii_lowercase().into()),
+                JsonValue::String(text) => Mapping::Value(text.clone().into()),
                 _ => return Err(Halt::code(Code::InvalidLanguageMapping, term)),
             };
         }

@@ -242,8 +242,7 @@ impl Record {
                 _ => return Ok(false),
             },
             XSD_INTEGER | XSD_DOUBLE => {
-                // Keep the lexical validator's temporary allocation bounded
-                // even if the resulting JSON number has a small spelling.
+                // A long text is refused also if its JSON number is short.
                 if lexical.len() > self.max {
                     return Err(EncodeError::ItemLimit { limit: self.max });
                 }
@@ -252,7 +251,7 @@ impl Record {
                 } else {
                     XsdNumericDatatype::Double
                 };
-                if datatype.parse_lexical(lexical).is_err() {
+                if datatype.check_lexical(lexical).is_err() {
                     return Ok(false);
                 }
                 let Ok(value) = lexical.parse::<f64>() else {

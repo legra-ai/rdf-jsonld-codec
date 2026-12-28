@@ -46,6 +46,11 @@ literal in [RFC 8785](https://www.rfc-editor.org/rfc/rfc8785) form.
 JSON-LD processing errors carry their specification code as a
 `JsonLdErrorCode`.
 
+A language tag keeps the spelling of the document, wherever it is written:
+on a value, in a context, or as the key of a language map. JSON-LD allows a
+processor to write it in lower case, which this reader only does where RDF
+asks for it, in an i18n datatype and a compound literal.
+
 `JsonLdReader::prefixes` reports the prefixes of the document's top-level
 context: the terms that may begin a compact IRI, with their IRIs.
 
