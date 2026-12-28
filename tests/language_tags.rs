@@ -2,7 +2,7 @@
 
 use iri_rfc3987::Iri;
 use rdf_jsonld_codec::{JsonLdReader, RdfDirection, ReadOptions};
-use rdf_structural_model::Term;
+use rdf_structural_model::{LiteralFacets, Term};
 
 /// The language tags and the datatypes of the objects of `document`.
 async fn read(document: &str, direction: Option<RdfDirection>) -> Vec<String> {
@@ -14,9 +14,10 @@ async fn read(document: &str, direction: Option<RdfDirection>) -> Vec<String> {
         let Term::Literal(literal) = quad.triple().object() else {
             continue;
         };
-        seen.push(match literal.language() {
-            Some(language) => language.to_string(),
-            None => literal.datatype().to_string(),
+        let metadata = literal.metadata();
+        seen.push(match metadata.facets() {
+            LiteralFacets::Language(language) => language.as_str().to_owned(),
+            _ => metadata.datatype().as_str().to_owned(),
         });
     }
     seen

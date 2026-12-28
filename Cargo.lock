@@ -1915,7 +1915,7 @@ dependencies = [
  "oxiri",
  "oxrdf",
  "ryu-js 1.0.4",
- "thiserror 2.0.24",
+ "thiserror 1.0.69",
  "tokio",
 ]
 
@@ -1928,7 +1928,7 @@ dependencies = [
  "oxilangtag",
  "oxiri",
  "rand",
- "thiserror 2.0.24",
+ "thiserror 1.0.69",
 ]
 
 [[package]]
