@@ -63,4 +63,11 @@ impl<R: AsyncRead + Unpin, L> JsonLdReader<R, L> {
     pub const fn unreported_losses(&self) -> u64 {
         self.identities.losses.omitted()
     }
+
+    /// The part of [`Self::unreported_losses`] that are members which the
+    /// context does not map.
+    #[cfg(feature = "format")]
+    pub(crate) const fn unreported_unmapped_members(&self) -> u64 {
+        self.identities.losses.omitted_unmapped_members()
+    }
 }

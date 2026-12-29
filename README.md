@@ -408,6 +408,28 @@ async fn laid_out(json: &[u8]) -> Result<String, DecodeError> {
 }
 ```
 
+## As a format for any program
+
+A loader or a validator that takes any `OntologyFormat` of `owl-structural-model`
+needs no codec of its own. With the feature `format`, `JsonLdFormat` gives the
+triples of the default graph of JSON-LD documents, and `RdfFormat` of
+`owl-rdf-mapping` makes an ontology of them:
+
+```toml
+rdf-jsonld-codec = { version = "0.0", features = ["format"] }
+```
+
+This crate depends on no mapping to OWL. An error has its line, and the error of
+this crate as its cause. One of the kind `Limit` is about a valid document that needs
+more room, and one of the kind `Source` about the bytes that could not be read. A
+context from elsewhere is never fetched; a document that refers to one is an error.
+
+`PassedOver` says what is not in the triples: how many statements in named graphs,
+how many [losses](#losses), and how many members that the context does not map, with
+the line of the first loss and the first member. A named graph without statements is
+not counted. JSON-LD processors round an integer that a double cannot hold, such as
+9007199254740993; this format keeps its digits.
+
 ## Memory
 
 `ReadLimits::with_memory_budget` sets the size of the reader's input window.
