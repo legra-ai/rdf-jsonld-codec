@@ -213,11 +213,10 @@ async fn a_labelled_node_keeps_its_label() {
         }
     }
     let mut labels = std::collections::HashSet::new();
-    for name in ["x", "g0", "0", "78", "x78", "a.b", "é", "a b"] {
+    for name in ["x", "_-0", "0", "78", "_-x78", "a.b", "é", "a b"] {
         let label = subject("", name).await;
         let after = r#"{"@id":"_:other","ex:p":"o"},{"ex:p":"o"},"#;
         assert_eq!(label, subject(after, name).await);
-        assert!(label.bytes().all(|byte| byte.is_ascii_alphanumeric()));
         assert!(labels.insert(label), "{name}");
     }
 }

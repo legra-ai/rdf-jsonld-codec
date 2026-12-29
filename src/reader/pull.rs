@@ -8,7 +8,8 @@ use std::sync::Arc;
 
 use borrow_or_share::Bos;
 use rdf_structural_model::{
-    BlankNodeId, BlankNodeOrigin, DatatypeOrigin, DocumentPosition, GeneralizedQuad, Quad,
+    BlankNodeId, BlankNodeLabel, BlankNodeOrigin, DatatypeOrigin, DocumentPosition,
+    GeneralizedQuad, Quad,
 };
 use tokio::io::AsyncRead;
 
@@ -29,7 +30,7 @@ use crate::json::{JsonValue, LexerLimits};
 use crate::limit::LimitedInput;
 use crate::loss::{LossKind, LostData};
 use crate::losses::LossTally;
-use crate::rdf::{BlankNodes, Identities, NodeOrdinal, RdfWalker};
+use crate::rdf::{Identities, NodeOrdinal, RdfWalker};
 use crate::writer::RdfDirection;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -108,28 +109,29 @@ impl<R: AsyncRead + Unpin, L> JsonLdReader<R, L> {
     where
         T: Bos<str> + AsRef<str>,
     {
-        BlankNodes::origin(blank.label())
+        BlankNodeLabel::origin(blank.label())
     }
 
     /// The label `x` that the document gave `blank`, a node that this reader
     /// returned, as `_:x`. `None` if the syntax implied the node.
     ///
-    /// The label of the node itself differs from it: a reader changes labels
-    /// so that no `_:x` of a document can equal the label of a node that the
-    /// syntax implied. Two nodes of a document therefore never share this
-    /// label either, but a consumer that uses it has to keep it apart from
-    /// the labels it gives to other nodes.
+    /// The label of the node itself is the same if Turtle, TriG, N-Triples and
+    /// N-Quads can write it. RDF/XML can write it too, unless it starts with a
+    /// digit, such as `0`. The reader changes only a label that those syntaxes
+    /// can't write, and one that starts with `_-`, as the labels of implied
+    /// nodes do (see [`BlankNodeLabel`]). Two nodes of a document never share
+    /// this label either, but a consumer that uses it has to keep it apart
+    /// from the labels it gives to other nodes.
     ///
     /// The answer follows from the node alone, so it is there for every
     /// occurrence and nothing is kept for it. Most labels are borrowed; one
-    /// with a character other than an ASCII letter or digit, `_` or `-` is
-    /// decoded. It has no meaning for a node of another reader or one that
-    /// was relabelled.
+    /// that Turtle can't write is decoded. It has no meaning for a node of
+    /// another reader or one that was relabelled.
     pub fn document_label<'b, T>(&self, blank: &'b BlankNodeId<T>) -> Option<Cow<'b, str>>
     where
         T: Bos<str> + AsRef<str>,
     {
-        BlankNodes::document_label(blank.label())
+        BlankNodeLabel::document_label(blank.label())
     }
 
     /// Whether the document gave the datatype of the literal in the quad

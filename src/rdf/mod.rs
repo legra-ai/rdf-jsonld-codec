@@ -10,7 +10,6 @@ mod recent;
 mod statement;
 mod walker;
 
-pub(crate) use blank::BlankNodes;
 pub(crate) use identities::{Identities, IdentityTables};
 pub use ordinal::NodeOrdinal;
 pub(crate) use statement::{Node, ObjectTerm, Statement, TripleTerm};

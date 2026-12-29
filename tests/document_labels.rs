@@ -79,22 +79,42 @@ async fn a_generated_node_has_no_label_even_if_the_document_uses_its_text() {
     assert!(
         generated
             .iter()
-            .all(|(label, issued, _)| label.is_none() && issued != "bg0")
+            .all(|(label, issued, _)| label.is_none() && issued != "g0")
     );
     let labelled = occurrences
         .iter()
-        .filter(|(label, issued, _)| label.as_deref() == Some("g0") && issued == "bg0");
+        .filter(|(label, issued, _)| label.as_deref() == Some("g0") && issued == "g0");
     assert_eq!(labelled.count() + generated.len(), occurrences.len());
 }
 
+/// What the reader calls the document's node `_:x`.
 #[tokio::test]
-async fn a_label_of_another_origin_is_refused() {
-    let options = ReadOptions::new(iri("urn:read"));
-    let reader = JsonLdReader::new(b"{}".as_slice(), options).unwrap();
-    for label in ["", "g1", "x6", "xzz", "xff", "other"] {
-        let Ok(id) = BlankNodeId::try_new(iri("urn:read"), label.to_owned()) else {
-            continue;
-        };
-        assert_eq!(reader.document_label(&id), None, "{label}");
+async fn a_label_changes_only_if_turtle_cannot_write_it_or_it_looks_made() {
+    for (label, issued) in [
+        ("x", "x"),
+        ("b0", "b0"),
+        ("g0", "g0"),
+        ("a-b_c", "a-b_c"),
+        ("a.b", "a.b"),
+        ("é", "é"),
+        ("0", "0"),
+        ("_-", "_-d_-"),
+        ("_-7", "_-d_-7"),
+        ("_-x61", "_-d_-x61"),
+        ("a b", "_-x612062"),
+        ("a:b", "_-x613a62"),
+        ("a.", "_-x612e"),
+        ("-a", "_-x2d61"),
+        ("", "_-x"),
+    ] {
+        let text = format!(r#"{{"@id":"_:{label}","urn:p":1}}"#);
+        let expected = (
+            Some(label.to_owned()),
+            issued.to_owned(),
+            BlankNodeOrigin::Labelled,
+        );
+        assert_eq!(read(&text).await, [expected]);
     }
+    let made = (None, "_-0".to_owned(), BlankNodeOrigin::Anonymous);
+    assert_eq!(read(r#"{"urn:p":1}"#).await, [made]);
 }
