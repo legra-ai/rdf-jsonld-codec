@@ -26,7 +26,7 @@ iri-namespace = { version = "0.2.45", optional = true }
 iri-rfc3987 = "0.3.22"
 memory-budget = { version = "0.1.35", default-features = false }
 owl-structural-model = { version = "2.3.55", features = ["format"], optional = true }
-rdf-canonical-form = { version = "0.0.19", optional = true }
+rdf-canonical-form = { version = "0.0.20", optional = true }
 rdf-structural-model = "0.7.50"
 rdf-winnow = "0.1.7"
 ryu-js = "1"
