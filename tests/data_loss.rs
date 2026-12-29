@@ -531,3 +531,25 @@ async fn a_large_graph_is_refused_at_the_lossy_member() {
         Err(DecodeError::DataLoss(lost)) if lost.kind() == LossKind::RelativeIri
     ));
 }
+
+/// The names share their text, not their places.
+#[tokio::test]
+async fn one_name_has_its_place_in_each_object() {
+    let long = "u".repeat(500);
+    for name in ["unknown", "@unknown", long.as_str()] {
+        let json = format!(
+            "{{\"@graph\":[\n{{\"@id\":\"urn:a\",\"{name}\":1}},\n\n{{\"@id\":\"urn:b\",\"{name}\":2}}\n]}}"
+        );
+        let settings = options(all_but([LossKind::UnmappedMember, LossKind::Keyword]));
+        let told = left_out(&json, settings).await;
+        let places: Vec<_> = told.iter().map(|lost| lost.position().unwrap()).collect();
+        let expected: Vec<_> = json
+            .match_indices(&format!("\"{name}\""))
+            .map(|(start, _)| start as u64)
+            .collect();
+        let bytes: Vec<_> = places.iter().map(|place| place.byte_offset()).collect();
+        let lines: Vec<_> = places.iter().map(|place| place.line().get()).collect();
+        assert_eq!(bytes, expected, "{name}");
+        assert_eq!(lines, [2, 4], "{name}");
+    }
+}

@@ -186,8 +186,7 @@ pub struct ReadOptions {
     /// [`LossKind::InvalidTerm`](crate::LossKind::InvalidTerm), with its
     /// position, also if nothing uses it:
     /// [`JsonLdReader::next_loss`](crate::JsonLdReader::next_loss) gives it, and
-    /// [`DataLoss::Refuse`] refuses it. Positions take an allocation for
-    /// each member name.
+    /// [`DataLoss::Refuse`] refuses it.
     ///
     /// The default is `false`.
     pub ignore_invalid_terms: bool,
@@ -198,8 +197,7 @@ pub struct ReadOptions {
     pub data_loss: DataLoss,
     /// Whether to count the indexes of the document for
     /// [`crate::JsonLdReader::ignored_indexes`]. They are left out in any
-    /// case. The reader then keeps a position with each member name, which
-    /// costs an allocation.
+    /// case.
     pub ignored_indexes: bool,
     /// Bounds on retained state.
     pub limits: ReadLimits,
