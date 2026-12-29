@@ -196,8 +196,14 @@ the property `rdf:reifies` and a `@triple` value instead.
   so `_:x` keeps its label when other parts of the document change.
 - `JsonLdReader::document_label` gives the label `x` that the document wrote as
   `_:x`, for every occurrence of the node, or `None` for a node that the syntax
-  implied. The label of the node itself is another one, so that it never equals
-  that of an implied node.
+  implied. The node itself has the same label, with two exceptions: one that starts
+  with `_-` gets `_-d` in front, so it never equals that of an implied node, such as
+  `_-0`; and one that Turtle can't write, such as `_:a b`, is in hexadecimal
+  (`_-x612062`). So Turtle, TriG, N-Triples and N-Quads can write every label.
+  RDF/XML can too, except for a document's own label that starts with a digit. A
+  program that must give the same file again when it reads its own output doesn't
+  keep the labels of implied nodes, but numbers them itself: see `BlankNodeLabel` in
+  `rdf-structural-model`.
 - `JsonLdReader::datatype_origin` tells whether the document gave the datatype of
   the last quad's literal with `@type`, in the value or in the context, or its
   syntax implied it. RDF counts a plain string and one of type `xsd:string` as one

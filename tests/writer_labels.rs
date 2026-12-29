@@ -84,5 +84,5 @@ async fn a_read_document_keeps_its_node_identities() {
         writer.write_quad(&quad).await.unwrap();
     }
     let text = String::from_utf8(writer.finish().await.unwrap()).unwrap();
-    assert_eq!(text.matches("\"_:bx\"").count(), 3, "{text}");
+    assert_eq!(text.matches("\"_:x\"").count(), 3, "{text}");
 }

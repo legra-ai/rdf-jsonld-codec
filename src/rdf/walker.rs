@@ -8,13 +8,13 @@ mod triple;
 use std::borrow::Cow;
 use std::collections::VecDeque;
 
-use rdf_structural_model::DatatypeOrigin;
+use rdf_structural_model::{BlankNodeLabel, DatatypeOrigin};
 
 use self::draft::Draft;
 use self::predicate::Predicate;
 use super::identities::Identities;
 use super::literal::{Constants, LiteralPolicy};
-use super::{BlankNodes, Node, NodeOrdinal};
+use super::{Node, NodeOrdinal};
 use crate::budget::Retained;
 use crate::jcs::JsonLiteralForm;
 use crate::json::{JsonObject, JsonValue, Key, ObjectIntoIter};
@@ -376,7 +376,7 @@ impl NodeFrame {
         }
         let text = match name {
             Node::Iri(name) => Cow::Borrowed(name.as_str()),
-            Node::Blank(name) => BlankNodes::document_label(name.label())
+            Node::Blank(name) => BlankNodeLabel::document_label(name.label())
                 .map_or(Cow::Borrowed("@graph"), |label| format!("_:{label}").into()),
         };
         let lost = LostData::new(LossKind::EmptyGraph, text).of_member(member);

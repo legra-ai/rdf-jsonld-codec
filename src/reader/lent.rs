@@ -3,9 +3,9 @@
 use std::borrow::Cow;
 
 use borrow_or_share::Bos;
-use rdf_structural_model::{BlankNodeId, BlankNodeOrigin, DatatypeOrigin, Quad};
+use rdf_structural_model::{BlankNodeId, BlankNodeLabel, BlankNodeOrigin, DatatypeOrigin, Quad};
 
-use crate::rdf::{BlankNodes, NodeOrdinal, RdfWalker};
+use crate::rdf::{NodeOrdinal, RdfWalker};
 
 /// One quad lent by [`super::JsonLdReader::lend_quad`], valid until the next
 /// pull.
@@ -34,7 +34,7 @@ impl<'a> LentQuad<'a> {
     where
         T: Bos<str> + AsRef<str>,
     {
-        BlankNodes::origin(blank.label())
+        BlankNodeLabel::origin(blank.label())
     }
 
     /// The label `x` that the document gave `blank`, a node of this quad, as
@@ -43,7 +43,7 @@ impl<'a> LentQuad<'a> {
     where
         T: Bos<str> + AsRef<str>,
     {
-        BlankNodes::document_label(blank.label())
+        BlankNodeLabel::document_label(blank.label())
     }
 
     /// Whether the document gave the datatype of the quad's literal, or its
