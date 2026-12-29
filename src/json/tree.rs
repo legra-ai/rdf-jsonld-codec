@@ -2,7 +2,8 @@
 
 use super::{JsonEvent, JsonObject, JsonValue, Key};
 use crate::budget::Retained;
-use crate::loss::{DataLoss, LossKind};
+use crate::loss::{DataLoss, LossKind, LostData};
+use crate::losses::LossLog;
 
 /// Retained-size bound for one assembled tree.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -10,6 +11,30 @@ pub(crate) struct TreeLimits {
     pub(crate) max_bytes: usize,
     /// Whether a repeated member name is an error.
     pub(crate) repeats: DataLoss,
+}
+
+/// The members that objects of the document repeat.
+#[derive(Default)]
+pub(crate) struct Repeats(LossLog);
+
+impl Repeats {
+    fn new(data_loss: DataLoss) -> Self {
+        Self(LossLog::new(data_loss))
+    }
+
+    /// The object with `members`, in document order. Only the last of those
+    /// with one name counts; the others are lost, which is an error if it is
+    /// refused.
+    pub(crate) fn object(&mut self, members: Vec<(Key, JsonValue)>) -> Result<JsonValue, LostData> {
+        let object = JsonObject::from_members_telling(members, |name| {
+            let lost = LostData::new(LossKind::RepeatedMember, name.as_str());
+            self.0.push(lost.of_member(name));
+        });
+        match self.0.take_refused() {
+            Some(lost) => Err(lost),
+            None => Ok(JsonValue::Object(object)),
+        }
+    }
 }
 
 /// Member-order policy applied while assembling objects.
@@ -28,8 +53,8 @@ pub(crate) enum TreeError {
     TooLarge { limit: usize },
     /// A keyword appears after a member it must precede.
     StreamingOrder { key: String },
-    /// An object repeats this member name.
-    Repeated { key: String },
+    /// An object repeats a member name.
+    Repeated(LostData),
 }
 
 /// An open container; its finished children sit in the builder's scratch
@@ -106,6 +131,7 @@ pub(crate) struct TreeBuilder {
     last_bytes: usize,
     limits: TreeLimits,
     order: KeyOrder,
+    repeats: Repeats,
 }
 
 impl TreeBuilder {
@@ -119,6 +145,7 @@ impl TreeBuilder {
             scratch,
             bytes: 0,
             last_bytes: 0,
+            repeats: Repeats::new(limits.repeats),
             limits,
             order,
         }
@@ -133,6 +160,17 @@ impl TreeBuilder {
         scratch.members.clear();
         scratch.shrink();
         scratch
+    }
+
+    /// The members that the trees so far repeat, also those that a caller
+    /// makes an object of itself.
+    pub(crate) const fn repeats(&mut self) -> &mut Repeats {
+        &mut self.repeats
+    }
+
+    /// What was lost since this was last asked.
+    pub(crate) fn take_losses(&mut self) -> LossLog {
+        self.repeats.0.take_all()
     }
 
     /// Count `bytes` retained elsewhere against the limit of the next tree.
@@ -185,14 +223,8 @@ impl TreeBuilder {
             }
             JsonEvent::EndObject => match self.scratch.stack.pop() {
                 Some(Frame::Object { start, .. }) => {
-                    if self.limits.repeats.refuses(LossKind::RepeatedMember)
-                        && let Some(key) = JsonObject::repeated(&self.scratch.members[start..])
-                    {
-                        return Err(TreeError::Repeated {
-                            key: key.as_str().to_owned(),
-                        });
-                    }
-                    JsonValue::object(self.scratch.members.drain(start..).collect())
+                    let members = self.scratch.members.drain(start..).collect();
+                    self.repeats.object(members).map_err(TreeError::Repeated)?
                 }
                 _ => JsonValue::Null,
             },

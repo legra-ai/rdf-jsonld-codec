@@ -69,21 +69,28 @@ impl JsonObject {
 
     /// An object from members in document order; the last of repeated keys
     /// wins.
-    pub(crate) fn from_members(mut members: Vec<(Key, JsonValue)>) -> Self {
-        if members.len() > SMALL {
-            return Self::own(Members::Large(members.into_iter().collect()));
-        }
+    pub(crate) fn from_members(members: Vec<(Key, JsonValue)>) -> Self {
+        Self::from_members_telling(members, |_| {})
+    }
+
+    /// As [`Self::from_members`]; `lost` gets the name of each member that a
+    /// later one takes the place of. Nobody pays for that in an object without
+    /// repeats: the members are sorted and compared anyway.
+    pub(crate) fn from_members_telling(
+        mut members: Vec<(Key, JsonValue)>,
+        mut lost: impl FnMut(&Key),
+    ) -> Self {
         // A stable sort keeps repeated keys in document order; keep the last.
         members.sort_by(|(left, _), (right, _)| left.cmp(right));
-        let mut index = 1;
-        while index < members.len() {
-            if members[index - 1].0 == members[index].0 {
-                members.remove(index - 1);
-            } else {
-                index += 1;
+        members.dedup_by(|later, kept| {
+            let repeats = later.0 == kept.0;
+            if repeats {
+                lost(&kept.0);
+                std::mem::swap(later, kept);
             }
-        }
-        Self::own(Members::Small(members))
+            repeats
+        });
+        Self::from_sorted(members)
     }
 
     /// An object from members that are in key order and have no repeats.
@@ -150,17 +157,6 @@ impl JsonObject {
             Repr::Own(members) => members,
             Repr::Shared(_) => unreachable!("the members were just made its own"),
         }
-    }
-
-    /// The first name that `members`, in document order, repeat.
-    pub(crate) fn repeated(members: &[(Key, JsonValue)]) -> Option<&Key> {
-        // bounded: the names of one bounded object.
-        let mut names: Vec<&Key> = members.iter().map(|(name, _)| name).collect();
-        names.sort_unstable();
-        names
-            .windows(2)
-            .find(|pair| pair[0] == pair[1])
-            .map(|pair| pair[0])
     }
 
     /// The insertion position of `key` among sorted `members`.

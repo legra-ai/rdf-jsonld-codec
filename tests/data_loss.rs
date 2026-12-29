@@ -43,6 +43,14 @@ async fn lost(json: &str, options: ReadOptions) -> LostData {
     }
 }
 
+/// What the reader tells that it left out of a document that it reads.
+async fn left_out(json: &str, options: ReadOptions) -> Vec<LostData> {
+    let mut reader = JsonLdReader::new(json.as_bytes(), options).unwrap();
+    while reader.next_quad().await.expect(json).is_some() {}
+    assert_eq!(reader.unreported_losses(), 0);
+    std::iter::from_fn(|| reader.next_loss()).collect()
+}
+
 /// The loss, and where the reader says that it stopped.
 async fn lost_at(json: &str, options: ReadOptions) -> (LostData, DocumentPosition) {
     let mut reader = JsonLdReader::new(json.as_bytes(), options).unwrap();
@@ -171,7 +179,11 @@ async fn a_loss_is_refused_only_on_request() {
             "ex:g",
         ),
     ] {
-        read(json, options(DataLoss::Allow)).await.expect(json);
+        let told = left_out(json, options(DataLoss::Allow)).await;
+        let told = told
+            .iter()
+            .any(|lost| (lost.kind(), lost.text()) == (kind, text));
+        assert_eq!(told, kind != LossKind::EmptyGraph, "{json}");
         let lost = lost(json, options(DataLoss::Refuse)).await;
         assert_eq!((lost.kind(), lost.text()), (kind, text), "{json}");
     }

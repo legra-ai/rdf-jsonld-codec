@@ -134,6 +134,33 @@ async fn kept_digits_are_no_loss_and_rounded_ones_are() {
     }
 }
 
+/// The digits are kept, but this type and this form have no room for them.
+#[tokio::test]
+async fn digits_that_are_rounded_later_are_told() {
+    let double = format!(r#"{{"@value":9007199254740993,"@type":"{XSD}double"}}"#);
+    let json = r#"{"@value":[9007199254740993],"@type":"@json"}"#;
+    for (value, form, told) in [
+        (double.as_str(), JsonLiteralForm::Engine, 1),
+        (json, JsonLiteralForm::Jcs, 1),
+        (json, JsonLiteralForm::Engine, 0),
+        ("9007199254740993", JsonLiteralForm::Engine, 0),
+    ] {
+        let options = ReadOptions {
+            json_literals: form,
+            ..options(IntegerForm::Digits)
+        };
+        let document = format!(r#"{{"urn:p":{value}}}"#);
+        let mut reader = JsonLdReader::new(document.as_bytes(), options).unwrap();
+        while reader.next_quad().await.unwrap().is_some() {}
+        let losses: Vec<_> = std::iter::from_fn(|| reader.next_loss()).collect();
+        assert_eq!(losses.len(), told, "{value}");
+        for lost in losses {
+            assert_eq!(lost.kind(), LossKind::RoundedInteger);
+            assert_eq!(lost.text(), "9007199254740993");
+        }
+    }
+}
+
 #[tokio::test]
 async fn canonical_json_rounds_as_rfc_8785_says() {
     let options = ReadOptions {

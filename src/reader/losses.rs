@@ -18,11 +18,10 @@ impl<R: AsyncRead + Unpin, L> JsonLdReader<R, L> {
     /// [`Self::unreported_losses`] counts the others. The same loss in a
     /// context counts once, however often the context applies.
     ///
-    /// **No loss here does not mean that nothing was lost.** Three kinds take
-    /// extra work in every document, and are only found where they are
-    /// refused: [`RepeatedMember`](crate::LossKind::RepeatedMember),
-    /// [`RoundedInteger`](crate::LossKind::RoundedInteger) and
-    /// [`EmptyGraph`](crate::LossKind::EmptyGraph).
+    /// One kind takes extra work in every document, and is only found where it
+    /// is refused: [`EmptyGraph`](crate::LossKind::EmptyGraph). No statement is
+    /// lost with it. Members that a context from elsewhere repeats are not told
+    /// either.
     ///
     /// ```
     /// # async fn read() -> Result<(), Box<dyn std::error::Error>> {
@@ -58,8 +57,8 @@ impl<R: AsyncRead + Unpin, L> JsonLdReader<R, L> {
     }
 
     /// How many losses [`Self::next_loss`] will not give, because too many
-    /// were waiting. It does not count the kinds that `next_loss` never
-    /// gives.
+    /// were waiting. It does not count empty graphs, which
+    /// `next_loss` never gives.
     #[must_use]
     pub const fn unreported_losses(&self) -> u64 {
         self.identities.losses.omitted()

@@ -226,10 +226,12 @@ impl LiteralPolicy {
         } = Qualifiers::of(&value);
         if datatype == Some("@json") {
             if self.json == JsonLiteralForm::Jcs
-                && self.data_loss.refuses(LossKind::RoundedInteger)
                 && let Some(digits) = raw.inexact_integer()
             {
-                return Converted::Lost(LostData::new(LossKind::RoundedInteger, digits));
+                if self.data_loss.refuses(LossKind::RoundedInteger) {
+                    return Converted::Lost(LostData::new(LossKind::RoundedInteger, digits));
+                }
+                losses.note(LossKind::RoundedInteger, digits);
             }
             let lexical = raw.canonical();
             let lexical = self.json.apply(&lexical).unwrap_or(lexical);
@@ -242,9 +244,11 @@ impl LiteralPolicy {
             }
             JsonValue::Number(number) => (canonical_integer(number), NativeType::Integer),
             JsonValue::Integer(digits) if datatype == Some(XSD_DOUBLE) => {
-                if self.data_loss.refuses(LossKind::RoundedInteger) && !JsonValue::is_exact(&digits)
-                {
-                    return Converted::Lost(LostData::new(LossKind::RoundedInteger, digits));
+                if !JsonValue::is_exact(&digits) {
+                    if self.data_loss.refuses(LossKind::RoundedInteger) {
+                        return Converted::Lost(LostData::new(LossKind::RoundedInteger, digits));
+                    }
+                    losses.note(LossKind::RoundedInteger, &digits);
                 }
                 let number = digits.parse().unwrap_or(f64::INFINITY);
                 (canonical_double(number), NativeType::Double)

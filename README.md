@@ -100,8 +100,8 @@ text of what is lost, up to 256 bytes of it:
 | `Direction` | a base direction that `rdf_direction` cannot write |
 | `BlankPredicate` | a blank node as a property |
 | `FreeFloating` | a value or list that belongs to no node |
-| `RoundedInteger` | an integer that a double cannot hold exactly, unless `ReadOptions::integers` keeps it (only with `Refuse`) |
-| `RepeatedMember` | the same member twice in one JSON object (only with `Refuse`) |
+| `RoundedInteger` | an integer that a double cannot hold exactly, unless `ReadOptions::integers` keeps it |
+| `RepeatedMember` | the same member twice in one JSON object; only the last counts |
 | `UnmappedMember` | a member that the context does not map to an IRI, such as a misspelt term |
 | `EmptyGraph` | a named graph without a statement in any node object with its `@id` (only with `Refuse`) |
 
@@ -116,11 +116,10 @@ while let Some(lost) = reader.next_loss() {
 }
 ```
 
-**That `next_loss` tells nothing does not mean that nothing was lost.** It never
-tells of `RoundedInteger`, `RepeatedMember` and `EmptyGraph`, which take extra work
-in every document; they are found where they are refused. And at most 1,024 losses
-wait until the caller asks. `JsonLdReader::unreported_losses` counts those that did
-not fit.
+It never tells of `EmptyGraph`, which takes extra work in every document and with
+which no statement is lost; that is found where it is refused. The other kinds cost a
+document without losses nothing. At most 1,024 losses wait until the caller asks;
+`JsonLdReader::unreported_losses` counts those that did not fit.
 
 An invalid `@base` is an error in the specification (`invalid base IRI`), while its
 test suite has a document with one that must be read. So it is that error where it
