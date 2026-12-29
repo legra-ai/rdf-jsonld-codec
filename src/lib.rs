@@ -7,6 +7,8 @@ mod context;
 mod document_writer;
 mod error;
 mod expand;
+#[cfg(feature = "format")]
+mod format;
 mod indexes;
 mod jcs;
 mod json;
@@ -28,6 +30,8 @@ pub use context::{
 #[cfg(feature = "document-writer")]
 pub use document_writer::{DocumentError, DocumentPrefixes, DocumentWriter, IriSchemes, NameRole};
 pub use error::{JsonLdError, JsonLdErrorCode};
+#[cfg(feature = "format")]
+pub use format::{JsonLdFormat, JsonLdTriples};
 pub use indexes::IgnoredIndexes;
 pub use jcs::JsonLiteralForm;
 pub use json::{JsonSyntaxError, JsonSyntaxReason};

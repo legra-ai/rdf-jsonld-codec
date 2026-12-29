@@ -28,9 +28,17 @@ struct Waiting {
     /// All kinds but [`LossKind::InvalidBase`].
     // bounded: by `LossLog::MOST`.
     others: VecDeque<LostData>,
-    omitted: u64,
+    omitted: Omitted,
     /// Losses of contexts, which are processed more than once.
     seen: Option<Seen>,
+}
+
+/// How many losses there was no room for.
+#[derive(Debug, Clone, Copy, Default)]
+struct Omitted {
+    /// Of the kind [`LossKind::UnmappedMember`].
+    unmapped_members: u64,
+    others: u64,
 }
 
 impl LossLog {
@@ -73,7 +81,10 @@ impl LossLog {
         if list.len() < Self::MOST {
             list.push_back(lost());
         } else {
-            waiting.omitted += 1;
+            match kind {
+                LossKind::UnmappedMember => waiting.omitted.unmapped_members += 1,
+                _ => waiting.omitted.others += 1,
+            }
         }
     }
 
@@ -93,7 +104,16 @@ impl LossLog {
     /// How many losses there was no room for.
     pub(crate) const fn omitted(&self) -> u64 {
         match &self.waiting {
-            Some(waiting) => waiting.omitted,
+            Some(waiting) => waiting.omitted.unmapped_members + waiting.omitted.others,
+            None => 0,
+        }
+    }
+
+    /// Of those, how many are members that the context does not map.
+    #[cfg(feature = "format")]
+    pub(crate) const fn omitted_unmapped_members(&self) -> u64 {
+        match &self.waiting {
+            Some(waiting) => waiting.omitted.unmapped_members,
             None => 0,
         }
     }
@@ -120,7 +140,8 @@ impl LossLog {
             self.push(lost);
         }
         let waiting = self.waiting.get_or_insert_default();
-        waiting.omitted += attempt.omitted;
+        waiting.omitted.unmapped_members += attempt.omitted.unmapped_members;
+        waiting.omitted.others += attempt.omitted.others;
         match (&mut waiting.seen, attempt.seen) {
             (Some(seen), Some(more)) => more.hashes.into_iter().for_each(|hash| {
                 seen.add(hash);

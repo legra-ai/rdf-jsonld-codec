@@ -148,7 +148,7 @@ pub enum LossKind {
 }
 
 impl LossKind {
-    const ALL: [Self; 13] = [
+    pub(crate) const ALL: [Self; 13] = [
         Self::Keyword,
         Self::RelativeIri,
         Self::InvalidIri,
