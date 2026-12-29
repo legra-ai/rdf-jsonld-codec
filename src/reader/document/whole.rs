@@ -13,8 +13,7 @@ use super::super::input::EventSource;
 use super::super::unit::Unit;
 use super::super::{DecodeError, ResourceLimit};
 use super::{Document, Phase};
-use crate::json::{JsonEvent, JsonObject, JsonValue, Key};
-use crate::loss::{LossKind, LostData};
+use crate::json::{JsonEvent, JsonValue, Key};
 
 /// What was retained of an object when it began to stream.
 #[derive(Default)]
@@ -104,16 +103,9 @@ impl Document {
         }
     }
 
-    fn whole_object(&self, members: Members) -> Result<JsonValue, DecodeError> {
-        if self.active.data_loss.refuses(LossKind::RepeatedMember)
-            && let Some(key) = JsonObject::repeated(&members.list)
-        {
-            return Err(DecodeError::DataLoss(LostData::new(
-                LossKind::RepeatedMember,
-                key.as_str(),
-            )));
-        }
-        Ok(JsonValue::object(members.list))
+    fn whole_object(&mut self, members: Members) -> Result<JsonValue, DecodeError> {
+        let repeats = self.builder.repeats();
+        repeats.object(members.list).map_err(DecodeError::DataLoss)
     }
 
     async fn graph_array<R: AsyncRead + Unpin>(

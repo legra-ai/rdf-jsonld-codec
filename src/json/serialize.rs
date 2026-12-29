@@ -59,7 +59,7 @@ impl JsonValue {
                 {
                     if let Some(value) = builder.push(event).map_err(|error| match error {
                         TreeError::TooLarge { limit } => JsonSyntaxError::ValueLimit { limit },
-                        TreeError::StreamingOrder { .. } | TreeError::Repeated { .. } => {
+                        TreeError::StreamingOrder { .. } | TreeError::Repeated(_) => {
                             JsonSyntaxError::UnexpectedEof
                         }
                     })? {

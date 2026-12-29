@@ -9,6 +9,7 @@ use super::window::Window;
 use super::{JsonEvent, Key, KeyInterner};
 use crate::budget::Retained;
 use crate::loss::{LossKind, LostData};
+use crate::losses::LossLog;
 
 /// Bounds applied to every token and to container nesting.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -47,8 +48,8 @@ pub(crate) struct JsonLexer {
     expect: Expect,
     limits: LexerLimits,
     names: KeyInterner,
-    /// The first integer that its double does not equal.
-    rounded: Option<LostData>,
+    /// The integers that their doubles do not equal.
+    rounded: LossLog,
     keeps_integers: bool,
     places_names: bool,
     places_bases: bool,
@@ -73,7 +74,7 @@ impl JsonLexer {
             expect: Expect::Value,
             limits,
             names: buffers.names,
-            rounded: None,
+            rounded: LossLog::default(),
             keeps_integers: false,
             places_names: false,
             places_bases: false,
@@ -107,10 +108,10 @@ impl JsonLexer {
         self
     }
 
-    /// The first integer read so far whose value [`JsonEvent::Number`] does
-    /// not have exactly.
-    pub(crate) fn rounded(&self) -> Option<&LostData> {
-        self.rounded.as_ref()
+    /// The integers whose value [`JsonEvent::Number`] does not have exactly,
+    /// since this was last asked.
+    pub(crate) const fn rounded(&mut self) -> &mut LossLog {
+        &mut self.rounded
     }
 
     /// The emptied buffers, with a window of at most `max_window` bytes.
@@ -390,7 +391,7 @@ impl JsonLexer {
         let Some(value) = self.token(scan::number, 0)? else {
             return Ok(None);
         };
-        if value.abs() >= EXACT && (self.keeps_integers || self.rounded.is_none()) {
+        if value.abs() >= EXACT {
             let text = &self.window.input()[start..self.window.position];
             let integer = !text.iter().any(|byte| matches!(byte, b'.' | b'e' | b'E'));
             if self.keeps_integers && integer {
@@ -398,10 +399,8 @@ impl JsonLexer {
                 return Ok(Some(JsonEvent::Integer(digits)));
             }
             if !value.is_finite() || (integer && format!("{value:.0}").as_bytes() != text) {
-                self.rounded = Some(LostData::new(
-                    LossKind::RoundedInteger,
-                    String::from_utf8_lossy(text),
-                ));
+                let lost = LostData::new(LossKind::RoundedInteger, String::from_utf8_lossy(text));
+                self.rounded.push(lost.at(self.window.count_to(start)));
             }
         }
         Ok(Some(JsonEvent::Number(value)))

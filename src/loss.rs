@@ -12,7 +12,8 @@ use crate::json::Key;
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum DataLoss {
     /// Leave it out, as the JSON-LD 1.1 algorithms prescribe.
-    /// [`crate::JsonLdReader::next_loss`] tells what, for most kinds.
+    /// [`crate::JsonLdReader::next_loss`] tells what, for all kinds but
+    /// [`LossKind::EmptyGraph`].
     #[default]
     Allow,
     /// Stop with [`crate::DecodeError::DataLoss`]. For one kind,
@@ -25,7 +26,7 @@ pub enum DataLoss {
     Refuse,
     /// As [`DataLoss::Refuse`], but leave out what is of one of these kinds.
     /// [`crate::JsonLdReader::next_loss`] tells of them as with
-    /// [`DataLoss::Allow`]: all kinds but the three that it never gives.
+    /// [`DataLoss::Allow`].
     ///
     /// ```
     /// use rdf_jsonld_codec::{DataLoss, LossKind, LossKinds};
@@ -212,6 +213,12 @@ impl LostData {
         self
     }
 
+    /// This loss, of the value at `position`.
+    pub(crate) const fn at(mut self, position: DocumentPosition) -> Self {
+        self.position = Some(position);
+        self
+    }
+
     /// As [`Self::of_member`], if the member is known.
     pub(crate) fn of(self, name: Option<&Key>) -> Self {
         match name {
@@ -235,9 +242,11 @@ impl LostData {
         self.kind
     }
 
-    /// Where the name of the lost member starts. `None` for a loss that is
-    /// not found by a member name; [`crate::JsonLdReader::error_position`]
-    /// then tells how far the document was read.
+    /// Where the name of the lost member starts, or the rounded integer.
+    /// `None` for a loss that is found by neither, and where the reader keeps
+    /// no places of names, as with [`DataLoss::Allow`]. After an error
+    /// [`crate::JsonLdReader::error_position`] then tells how far the document
+    /// was read, and otherwise [`crate::JsonLdReader::position`].
     #[must_use]
     pub const fn position(&self) -> Option<DocumentPosition> {
         self.position

@@ -444,7 +444,7 @@ impl<R: AsyncRead + Unpin, L: DocumentLoader> JsonLdReader<R, L> {
     async fn refill(&mut self) -> Result<bool, DecodeError> {
         let unit = match self.pending.take() {
             Some(unit) => unit,
-            None => match self.document.next_unit(&mut self.source).await? {
+            None => match self.next_unit().await? {
                 Next::Unit(unit) => unit,
                 Next::End => {
                     return match self.identities.graphs.take_first_empty() {
@@ -470,6 +470,15 @@ impl<R: AsyncRead + Unpin, L: DocumentLoader> JsonLdReader<R, L> {
             }
         }
         Ok(true)
+    }
+
+    /// Pull the next unit, and keep what was lost when its JSON was read.
+    async fn next_unit(&mut self) -> Result<Next, DecodeError> {
+        let next = self.document.next_unit(&mut self.source).await;
+        let losses = &mut self.identities.losses;
+        losses.absorb(self.document.take_losses());
+        losses.absorb(self.source.take_losses());
+        next
     }
 
     /// Run `unit`, and keep what it lost unless it has to run again. Apart from

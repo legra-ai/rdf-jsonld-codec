@@ -18,8 +18,7 @@ use crate::expand::{AddedText, Expander, Halt};
 use crate::indexes::{IgnoredIndexes, IndexTally};
 use crate::json::{JsonEvent, Key, KeyOrder, TreeBuilder, TreeError, TreeLimits, TreeScratch};
 use crate::limits::ReadLimits;
-use crate::loss::{LossKind, LostData};
-use crate::losses::LossTally;
+use crate::losses::{LossLog, LossTally};
 use whole::Backlog;
 
 /// Where the driver is in the top-level structure.
@@ -148,6 +147,12 @@ impl Document {
     pub(super) fn load(&mut self, url: &Iri<String>, bytes: usize, document: RemoteDocumentBody) {
         self.count_loaded(bytes);
         self.store.insert(url.as_str().to_owned(), document);
+    }
+
+    /// What was lost when the JSON values of the document were made, since
+    /// this was last asked.
+    pub(super) fn take_losses(&mut self) -> LossLog {
+        self.builder.take_losses()
     }
 
     /// The context in force at the top level of the document.
@@ -340,8 +345,6 @@ fn tree_error(error: TreeError) -> DecodeError {
             DecodeError::ResourceLimit(ResourceLimit::ItemBytes { limit })
         }
         TreeError::StreamingOrder { key } => DecodeError::StreamingOrder { key },
-        TreeError::Repeated { key } => {
-            DecodeError::DataLoss(LostData::new(LossKind::RepeatedMember, key))
-        }
+        TreeError::Repeated(lost) => DecodeError::DataLoss(lost),
     }
 }

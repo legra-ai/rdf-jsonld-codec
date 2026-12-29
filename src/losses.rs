@@ -98,6 +98,15 @@ impl LossLog {
         }
     }
 
+    /// What was noted so far, which this log then no longer has.
+    #[inline]
+    pub(crate) fn take_all(&mut self) -> Self {
+        Self {
+            data_loss: self.data_loss,
+            waiting: self.waiting.take(),
+        }
+    }
+
     /// Add what `attempt` noted.
     pub(crate) fn absorb(&mut self, attempt: Self) {
         if let Some(attempt) = attempt.waiting {
