@@ -17,7 +17,11 @@ pub enum DocumentError {
         graph: String,
     },
     /// An IRI whose scheme is the label of a prefix would be read as a name
-    /// with that prefix. [`DocumentPrefixes::observe`] prevents it.
+    /// with that prefix. [`DocumentPrefixes::observe`] prevents it for almost
+    /// every document: it gives such a prefix another label.
+    ///
+    /// It keeps at most 4096 schemes, of at most 256 bytes each. So this error
+    /// can still occur in a document with more schemes, or with a longer one.
     ///
     /// [`DocumentPrefixes::observe`]: crate::DocumentPrefixes::observe
     #[error("<{iri}> would be read as a name with the prefix {prefix:?}")]
