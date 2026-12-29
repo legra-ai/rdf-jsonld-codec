@@ -330,30 +330,34 @@ impl JsonLexer {
         }))
     }
 
+    /// Whether the key for `name` has to tell where it is.
+    fn places(&self, name: &[u8]) -> bool {
+        self.places_names || (self.places_bases && name == b"@base")
+    }
+
     fn key(&mut self) -> Result<Step, JsonSyntaxError> {
         let start = self.window.position;
         let Some(token) = self.token(scan::string, 2)? else {
             return Ok(Step::NeedInput);
         };
-        let is_base;
         let key = match token {
             StringToken::Plain { length } => {
-                let body = &self.window.input()[start + 1..start + 1 + length];
-                is_base = body == b"@base";
-                let name = std::str::from_utf8(body).map_err(|_| {
+                let body = start + 1..start + 1 + length;
+                let place = self
+                    .places(&self.window.input()[body.clone()])
+                    .then(|| self.window.count_to(start));
+                let name = std::str::from_utf8(&self.window.input()[body]).map_err(|_| {
                     self.invalid_at_offset(JsonSyntaxReason::InvalidUtf8, start + 1)
                 })?;
-                self.names.key(name)
+                match place {
+                    Some(place) => self.names.placed_key(name, place),
+                    None => self.names.key(name),
+                }
             }
-            StringToken::Decoded(name) => {
-                is_base = name == "@base";
-                Key::from(name)
+            StringToken::Decoded(name) if self.places(name.as_bytes()) => {
+                Key::from(name).placed(self.window.count_to(start))
             }
-        };
-        let key = if self.places_names || (is_base && self.places_bases) {
-            key.placed(self.window.count_to(start))
-        } else {
-            key
+            StringToken::Decoded(name) => Key::from(name),
         };
         self.expect = Expect::Colon;
         Ok(Step::Event(JsonEvent::Key(key)))

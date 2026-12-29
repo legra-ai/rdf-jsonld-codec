@@ -90,6 +90,8 @@ impl ReadLimits {
     /// Largest retained item. An item is one top-level array element, one
     /// streamed `@graph` member, a context, or a whole top-level object that
     /// cannot stream; it is measured as decoded payload plus 16 bytes per token.
+    /// A reader that keeps the places of member names, to tell where a loss is,
+    /// counts 32 bytes more for each new name.
     #[must_use]
     pub fn with_max_item_bytes(mut self, value: NonZeroUsize) -> Self {
         self.max_item_bytes = value.get();
