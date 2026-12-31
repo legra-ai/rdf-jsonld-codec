@@ -139,3 +139,23 @@ async fn a_reference_without_a_usable_identifier_is_no_exception() {
         }
     }
 }
+
+/// Nodes and lists that are items wait for the cells of the list around them,
+/// and then the last one comes first. All are a part of one node.
+#[tokio::test]
+async fn items_wait_for_the_cells_and_the_last_comes_first() {
+    let document = r#"{"@id":"urn:s","urn:p":{"@list":[
+        {"urn:q":1},{"@id":"urn:n","urn:q":2},{"@list":[{"urn:q":3},{"urn:q":4}]},{},
+        {"@id":"relative","urn:q":5},{"@id":"urn:g","@graph":[{"urn:q":6},{"urn:q":7}]}]}}"#;
+    let found = statements(document).await;
+    let ordinals: Vec<_> = found.iter().map(|(_, ordinal)| *ordinal).collect();
+    assert!(ordinals.iter().all(|ordinal| *ordinal == ordinals[0]));
+    let numbers: Vec<_> = found
+        .iter()
+        .filter_map(|(quad, _)| quad.split_once("lexical: \"")?.1.chars().next())
+        .collect();
+    assert_eq!(numbers, ['6', '7', '4', '3', '2', '1']);
+    // One to the list, two for each cell but that of the relative IRI, which has
+    // no first, and those of the inner list.
+    assert_eq!(found.len(), 1 + 11 + 4 + numbers.len());
+}
