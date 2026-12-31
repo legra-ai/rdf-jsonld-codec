@@ -49,7 +49,7 @@ impl ContextProcessor<'_> {
                 self.define_first(active, scope, prefix)?;
             }
         }
-        Ok(active.expand_iri(value, false, vocab))
+        active.expand_iri(value, false, vocab)
     }
 
     /// Define a term that the one being defined builds on. Each term can
@@ -210,7 +210,7 @@ impl ContextProcessor<'_> {
             let JsonValue::String(index) = index else {
                 return Err(Halt::code(Code::InvalidTermDefinition, term));
             };
-            match active.expand_iri(index, false, true) {
+            match active.expand_iri(index, false, true)? {
                 Some(iri) if is_absolute(&iri) && !active.is_keyword(&iri) => {}
                 None if active.has_ignored_prefix(index) => {}
                 _ => return Err(Halt::code(Code::InvalidTermDefinition, term)),
@@ -378,23 +378,22 @@ impl ContextProcessor<'_> {
                 return Err(Halt::term(Code::InvalidIriMapping, term));
             }
             if let Some(iri) = active.term(prefix).and_then(|def| def.iri.as_ref()) {
-                return Ok(format!("{iri}{suffix}"));
+                return active.joined(iri, suffix, term);
             }
             return Ok(term.to_owned());
         }
         if term.contains('/') {
             return active
-                .expand_iri(term, false, true)
+                .expand_iri(term, false, true)?
                 .filter(|iri| is_absolute(iri))
                 .ok_or_else(|| Halt::term(Code::InvalidIriMapping, term));
         }
         if term == "@type" {
             return Ok("@type".into());
         }
-        active
-            .vocab
-            .as_ref()
-            .map(|vocab| format!("{vocab}{term}"))
-            .ok_or_else(|| Halt::term(Code::InvalidIriMapping, term))
+        let Some(vocab) = &active.vocab else {
+            return Err(Halt::term(Code::InvalidIriMapping, term));
+        };
+        active.joined(vocab, term, term)
     }
 }

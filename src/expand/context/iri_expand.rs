@@ -1,13 +1,12 @@
 //! IRI expansion against an active context.
 
-use std::borrow::Cow;
 use std::sync::Arc;
 
 use super::{ActiveContext, NameMemo};
 use crate::error::JsonLdErrorCode as Code;
 use crate::expand::added::AddedText;
 use crate::expand::halt::{Expanded, Halt};
-use crate::expand::iri::{has_keyword_form, is_absolute, resolve};
+use crate::expand::iri::{has_keyword_form, is_absolute};
 use crate::json::{JsonValue, Key};
 
 /// How a value expands, decided without allocating.
@@ -78,6 +77,32 @@ impl ActiveContext {
         Expansion::Itself
     }
 
+    /// [`Self::classify`], which fails when what `value` expands to is longer
+    /// than it may be. Only a relative reference is left to check.
+    fn classify_within<'a>(
+        &'a self,
+        value: &'a str,
+        document_relative: bool,
+        vocab: bool,
+    ) -> Expanded<Expansion<'a>> {
+        let expansion = self.classify(value, document_relative, vocab);
+        let length = match &expansion {
+            Expansion::Itself | Expansion::Ignored | Expansion::Relative => return Ok(expansion),
+            Expansion::Term(iri) => iri.len(),
+            Expansion::Compact(prefix, suffix) => prefix.len() + suffix.len(),
+            Expansion::Vocab(mapping) => mapping.len() + value.len(),
+        };
+        self.resolved.check(length, value.len())?;
+        Ok(expansion)
+    }
+
+    /// `head` followed by `tail`, which the document has as `written`.
+    pub(super) fn joined(&self, head: &str, tail: &str, written: &str) -> Expanded<String> {
+        self.resolved
+            .check(head.len() + tail.len(), written.len())?;
+        Ok(concat(head, tail))
+    }
+
     /// Expand a term, compact IRI or relative IRI. `None` is a null mapping
     /// or a keyword-like value that must be ignored.
     pub(crate) fn expand_iri(
@@ -85,44 +110,42 @@ impl ActiveContext {
         value: &str,
         document_relative: bool,
         vocab: bool,
-    ) -> Option<String> {
-        self.expand_iri_borrowed(value, document_relative, vocab)
-            .map(Cow::into_owned)
-    }
-
-    /// [`Self::expand_iri`] borrowing keywords and term IRIs, which are
-    /// most of the keys a document repeats.
-    pub(crate) fn expand_iri_borrowed<'a>(
-        &'a self,
-        value: &'a str,
-        document_relative: bool,
-        vocab: bool,
-    ) -> Option<Cow<'a, str>> {
-        Some(match self.classify(value, document_relative, vocab) {
-            Expansion::Itself => Cow::Borrowed(value),
-            Expansion::Ignored => return None,
-            Expansion::Term(iri) => Cow::Borrowed(iri.as_str()),
-            Expansion::Compact(prefix, suffix) => Cow::Owned(concat(prefix, suffix)),
-            Expansion::Vocab(mapping) => Cow::Owned(concat(mapping, value)),
-            Expansion::Relative => Cow::Owned(resolve(value, self.base.as_deref())),
-        })
+    ) -> Expanded<Option<String>> {
+        Ok(Some(
+            match self.classify_within(value, document_relative, vocab)? {
+                Expansion::Itself => value.to_owned(),
+                Expansion::Ignored => return Ok(None),
+                Expansion::Term(iri) => iri.as_str().to_owned(),
+                Expansion::Compact(prefix, suffix) => concat(prefix, suffix),
+                Expansion::Vocab(mapping) => concat(mapping, value),
+                Expansion::Relative => self.resolved.resolve(value, self.base.as_deref())?,
+            },
+        ))
     }
 
     /// [`Self::expand_iri`] for an object member name, as a shared key.
     /// Term IRIs and repeated expansions cost no allocation. An
     /// [`AddedText::check`] has to follow.
-    pub(crate) fn expand_key(&self, key: &Key, memo: &NameMemo, added: &AddedText) -> Option<Key> {
-        Some(match self.classify(key, false, true) {
+    pub(crate) fn expand_key(
+        &self,
+        key: &Key,
+        memo: &NameMemo,
+        added: &AddedText,
+    ) -> Expanded<Option<Key>> {
+        Ok(Some(match self.classify_within(key, false, true)? {
             Expansion::Itself => key.clone(),
-            Expansion::Ignored => return None,
+            Expansion::Ignored => return Ok(None),
             Expansion::Term(iri) => iri.clone(),
             Expansion::Compact(prefix, suffix) => match prefix.shared() {
                 Some(prefix) => memo.joined(prefix, suffix, key, added),
                 None => Key::from(added.count(concat(prefix, suffix), key)),
             },
             Expansion::Vocab(mapping) => memo.joined(mapping, key, key, added),
-            Expansion::Relative => Key::from(added.count(resolve(key, self.base.as_deref()), key)),
-        })
+            Expansion::Relative => {
+                let resolved = self.resolved.resolve(key, self.base.as_deref())?;
+                Key::from(added.count(resolved, key))
+            }
+        }))
     }
 
     /// [`Self::expand_iri`] for a part of the expanded item. The IRI of a term
@@ -134,13 +157,13 @@ impl ActiveContext {
         vocab: bool,
         added: &AddedText,
     ) -> Expanded<Option<JsonValue>> {
-        let joined = match self.classify(value, document_relative, vocab) {
+        let joined = match self.classify_within(value, document_relative, vocab)? {
             Expansion::Itself => return Ok(Some(JsonValue::String(value.to_owned()))),
             Expansion::Ignored => return Ok(None),
             Expansion::Term(iri) => return Ok(Some(JsonValue::Shared(iri.clone()))),
             Expansion::Compact(prefix, suffix) => concat(prefix, suffix),
             Expansion::Vocab(mapping) => concat(mapping, value),
-            Expansion::Relative => resolve(value, self.base.as_deref()),
+            Expansion::Relative => self.resolved.resolve(value, self.base.as_deref())?,
         };
         let joined = added.count(joined, value);
         added.check()?;

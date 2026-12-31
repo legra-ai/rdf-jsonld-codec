@@ -6,6 +6,7 @@ use memory_budget::reader::{MemoryBudget, MemoryBudgetError};
 
 use crate::allowance::Allowance;
 use crate::budget::MemoryPlan;
+use crate::expand::resolved_limit::ResolvedLimit;
 
 /// Resource bounds applied while reading one document.
 ///
@@ -20,6 +21,7 @@ pub struct ReadLimits {
     pub(crate) max_context_steps: Option<usize>,
     pub(crate) max_context_bytes: Allowance,
     pub(crate) max_expanded_bytes: Allowance,
+    pub(crate) max_resolved_iri_bytes: ResolvedLimit,
     pub(crate) max_remote_context_depth: usize,
     pub(crate) memory: MemoryPlan,
 }
@@ -34,6 +36,7 @@ impl Default for ReadLimits {
             max_context_steps: None,
             max_context_bytes: Allowance::Growing,
             max_expanded_bytes: Allowance::Growing,
+            max_resolved_iri_bytes: ResolvedLimit::default(),
             max_remote_context_depth: 32,
             memory: MemoryPlan::DEFAULT_PLAN,
         }
@@ -163,6 +166,20 @@ impl ReadLimits {
         self
     }
 
+    /// Longest IRI that a term, a prefix, `@vocab` or a base makes longer than
+    /// what the document has in its place. By default there is no such limit.
+    ///
+    /// An IRI that is written in full is not longer than that, so only
+    /// [`Self::with_max_value_bytes`] applies to it. When the base itself is
+    /// longer than this, a relative reference is
+    /// [`ResourceLimit::BaseIri`](crate::ResourceLimit::BaseIri), however short
+    /// its IRI.
+    #[must_use]
+    pub fn with_max_resolved_iri_bytes(mut self, value: NonZeroUsize) -> Self {
+        self.max_resolved_iri_bytes = ResolvedLimit::new(value.get());
+        self
+    }
+
     /// Deepest chain of remote contexts; beyond it a `context overflow`.
     #[must_use]
     pub fn with_max_remote_context_depth(mut self, value: NonZeroUsize) -> Self {
@@ -206,6 +223,11 @@ impl ReadLimits {
     /// `None` for the default, which grows with the document.
     pub fn max_expanded_bytes(&self) -> Option<usize> {
         self.max_expanded_bytes.fixed()
+    }
+
+    /// `None` for the default: no limit of its own.
+    pub fn max_resolved_iri_bytes(&self) -> Option<usize> {
+        self.max_resolved_iri_bytes.bytes()
     }
 
     pub fn max_remote_context_depth(&self) -> usize {

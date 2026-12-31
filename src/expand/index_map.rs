@@ -44,9 +44,7 @@ impl Expander<'_> {
         for (index, values) in map {
             let (map_context, is_scoped) =
                 self.index_scope(active, node.as_ref(), container, index)?;
-            let none = active
-                .expand_iri_borrowed(index, false, true)
-                .is_some_and(|name| name == "@none");
+            let none = active.is_alias_of(index, "@none");
             let items = Stack::with_room(|| {
                 self.array(
                     &map_context,

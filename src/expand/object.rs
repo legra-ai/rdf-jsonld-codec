@@ -87,8 +87,7 @@ impl Expander<'_> {
                     .items()
                     .last()
                     .and_then(JsonValue::as_str)
-                    .and_then(|last| current.expand_iri_borrowed(last, false, true))
-                    .is_some_and(|kind| kind == "@json");
+                    .is_some_and(|last| current.is_alias_of(last, "@json"));
             }
         }
         let mut entries = Entries {

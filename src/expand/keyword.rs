@@ -15,7 +15,7 @@ impl Expander<'_> {
             if key == "@context" {
                 continue;
             }
-            let Some(expanded) = entries.active.expand_key(key, self.names, self.added) else {
+            let Some(expanded) = entries.active.expand_key(key, self.names, self.added)? else {
                 if has_keyword_form(key) {
                     self.contexts
                         .losses

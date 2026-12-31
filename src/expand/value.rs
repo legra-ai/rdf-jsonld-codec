@@ -69,6 +69,8 @@ impl Expander<'_> {
         // bounded: a value object has at most three of its four members.
         let mut members = Vec::with_capacity(count);
         if let Some(kind) = typed {
+            // The value does not write its datatype: the term has it.
+            active.resolved.check(kind.len(), 0)?;
             members.push((Key::from("@type"), JsonValue::Shared(kind.clone())));
         }
         if let Some(language) = language {
