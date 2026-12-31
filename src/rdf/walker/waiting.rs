@@ -1,23 +1,41 @@
 //! [`Waiting`] — what a list keeps of its items until all its cells are written.
 
 use super::list::Waiter;
-use super::{List, Reference};
+use super::{List, Reference, Task};
 use crate::json::JsonValue;
 
-/// The nodes and lists that wait at the same time for their turn to be walked,
-/// because the cells of the list around them come first.
+/// What the nodes and lists take that wait at the same time for their turn to be
+/// walked, because the cells of the list around them come first.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct Waiting {
-    count: usize,
-    /// The nodes that keep their identity: those with an identifier, and the last
-    /// few.
-    kept: usize,
+    /// The places for items that wait.
+    items: usize,
+    /// The places for identities that these keep.
+    nodes: usize,
+    /// The lists that they are items of, one in another.
+    lists: usize,
 }
 
 impl Waiting {
-    /// The items of one list.
+    /// The items of one list. When few are left, each has a place, whatever it is:
+    /// see [`List::FEW`].
     pub(crate) fn items_of(list: &[JsonValue]) -> Self {
-        let mut waiting = Self::default();
+        let (waiting, labelled) = Self::count(list);
+        if waiting == 0 {
+            return Self::default();
+        }
+        let few = 1 + list.len().min(List::FEW);
+        Self {
+            items: waiting.max(few),
+            nodes: labelled + few,
+            lists: 1,
+        }
+    }
+
+    /// How many items of a list wait, and how many of them are nodes with an
+    /// identifier.
+    pub(super) fn count(list: &[JsonValue]) -> (usize, usize) {
+        let (mut waiting, mut labelled) = (0, 0);
         for object in list.iter().filter_map(JsonValue::as_object) {
             let mut has_id = false;
             let mut is_list = false;
@@ -33,24 +51,19 @@ impl Waiting {
             }
             let is_reference = has_id && object.len() == 1;
             if !is_value && !is_reference {
-                waiting.count += 1;
-                waiting.kept += usize::from(has_id && !is_list);
+                waiting += 1;
+                labelled += usize::from(has_id && !is_list);
             }
         }
-        waiting.kept += list.len().min(List::FEW);
-        waiting
-    }
-
-    /// How many wait, and how many nodes among them keep their identity.
-    pub(super) const fn counts(self) -> (usize, usize) {
-        (self.count, self.kept)
+        (waiting, labelled)
     }
 
     /// These, while `inner` wait for their turn too.
     pub(crate) const fn with(self, inner: Self) -> Self {
         Self {
-            count: self.count + inner.count,
-            kept: self.kept + inner.kept,
+            items: self.items + inner.items,
+            nodes: self.nodes + inner.nodes,
+            lists: self.lists + inner.lists,
         }
     }
 
@@ -65,6 +78,8 @@ impl Waiting {
 
     /// The most that they take.
     pub(crate) const fn bytes(self) -> usize {
-        self.count * size_of::<Waiter>() + self.kept * size_of::<Reference>()
+        // The stack of tasks doubles, and has the old place too until it has moved.
+        const LIST: usize = size_of::<List>() + 3 * size_of::<Task>();
+        self.items * size_of::<Waiter>() + self.nodes * size_of::<Reference>() + self.lists * LIST
     }
 }

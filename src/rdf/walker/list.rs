@@ -84,7 +84,10 @@ impl List {
             // In exact places.
             let (waiting, nodes) = match self.items.as_slice() {
                 few if few.len() <= Self::FEW => (few.len(), few.len()),
-                items => Waiting::items_of(items).counts(),
+                items => {
+                    let (waiting, labelled) = Waiting::count(items);
+                    (waiting, labelled + Self::FEW)
+                }
             };
             self.waiting.reserve_exact(1 + waiting);
             self.nodes.reserve_exact(1 + nodes);
