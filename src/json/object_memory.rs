@@ -54,6 +54,16 @@ impl JsonObject {
         }
     }
 
+    /// What the places of the members take, also of shared ones.
+    fn retained_bytes(&self) -> usize {
+        let places = if self.len() > SMALL {
+            Self::tree_bytes(self.len())
+        } else {
+            Self::list_bytes(self.len())
+        };
+        places + usize::from(self.is_shared()) * Self::SHARED_BYTES
+    }
+
     /// Hold the members of an object that [`Self::from_members`] will make of a
     /// list with `count` of them, which is held already.
     pub(crate) fn hold_members(count: usize, memory: &ItemMemory) -> Result<(), ResourceLimit> {
@@ -156,6 +166,23 @@ impl JsonValue {
                 }
                 Self::Object(members) => JsonObject::list_bytes(members.len()),
                 Self::Null | Self::Boolean(_) | Self::Number(_) | Self::Shared(_) => 0,
+            })
+            .sum()
+    }
+
+    /// What this value takes besides itself, with what it shares. A name that
+    /// repeats counts each time.
+    pub(crate) fn retained_bytes(&self) -> usize {
+        self.descendants()
+            .map(|(name, value)| {
+                name.map_or(0, Key::retained_bytes)
+                    + match value {
+                        Self::String(text) | Self::Integer(text) => text.len(),
+                        Self::Shared(text) => text.retained_bytes(),
+                        Self::Array(items) => items.len() * size_of::<Self>(),
+                        Self::Object(members) => members.retained_bytes(),
+                        Self::Null | Self::Boolean(_) | Self::Number(_) => 0,
+                    }
             })
             .sum()
     }

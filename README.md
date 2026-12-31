@@ -530,7 +530,7 @@ document and come on top:
 | The item being read | `with_max_item_bytes`, 16 MiB by default: its text and 16 bytes for each token, names too. A name or string that is too much is refused while it is being read |
 | Its expansion, and the statements walked from it | the item, and `with_max_expanded_bytes` for the text that expansion adds, which [grows](#limits-that-grow) by default. Together with the item up to about 30 times what the item counts |
 | All of that for one item, if you want a limit in bytes of memory | `with_max_item_memory_bytes`, which has no default |
-| Active contexts in use, with those they nest in, and the remembered results of contexts of terms and of other documents; besides them one other context | `with_max_context_bytes`, which [grows](#limits-that-grow) by default |
+| Active contexts in use, with those they nest in, the JSON of the last one, and the remembered results of contexts of terms and of other documents; besides them one other context | `with_max_context_bytes`, which [grows](#limits-that-grow) by default |
 | Remote contexts loaded for the document | the `ContextLimits` of the resolver, which also has a cache of its own |
 | Member names, vocabulary expansions and predicate IRIs seen | 1024 entries, and 1 MiB of names, in each of three tables, fixed |
 | Stack for nodes, lists and contexts that nest deeper than the thread's stack | `with_max_depth`; see below |
@@ -581,7 +581,9 @@ keep them. Put `@context` first and `@graph` last, or set a higher limit.
 While such an array begins to stream, the reader can hold up to 2¼ times this limit:
 the nodes that waited, the node read last, and the one being expanded. The reader
 also remembers the JSON of the context that it processed last, for the next item may
-repeat it. That can take up to this limit once more, so then up to 3¼ times in all.
+repeat it. That can take up to this limit once more, but it counts towards
+`with_max_context_bytes`, and is not remembered when it does not fit there. An item
+that repeats such a context then has it processed again.
 
 ### Time for contexts
 
