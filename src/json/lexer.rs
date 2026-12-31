@@ -165,7 +165,7 @@ impl JsonLexer {
     /// window ends, without its escapes. 0 if it does not end in one.
     pub(crate) fn unfinished_text(&self) -> usize {
         match self.window.rest() {
-            [b'"', ..] => self.partial.text(),
+            [b'"', ..] => self.partial.text,
             _ => 0,
         }
     }
@@ -456,15 +456,11 @@ impl JsonLexer {
             Scan::Done(token, length) if length <= most => {
                 self.window.position += length;
                 self.partial.seen = 0;
+                self.partial.text = 0;
                 Ok(Some(token))
             }
             Scan::Incomplete if bounded.len() <= most => Ok(None),
-            Scan::Done(_, length) => {
-                // As if its last byte were still to come.
-                self.partial.seen = length - 1;
-                Err(JsonSyntaxError::ValueLimit { limit })
-            }
-            Scan::Incomplete => Err(JsonSyntaxError::ValueLimit { limit }),
+            Scan::Done(..) | Scan::Incomplete => Err(JsonSyntaxError::ValueLimit { limit }),
             Scan::Invalid(reason, at) => Err(self.invalid_at(reason, at)),
         }
     }

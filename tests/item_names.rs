@@ -205,6 +205,32 @@ fn names_with_escapes() {
     takes(&format!("[{{\"{escaped}\":1}}]"), item + 32, "}]");
 }
 
+/// A string can be too long for a token as it is written and for an item by its
+/// text. Which one it exceeds does not depend on how the input is cut.
+#[test]
+fn escapes_count_as_text_in_a_token_that_is_too_long() {
+    const TOKEN: usize = 600;
+    // The end of the first string is the first byte too much.
+    for escapes in [101, 102, 1000] {
+        let string = "\\u0078".repeat(escapes);
+        for document in [
+            format!("{{\"{string}\":1}}"),
+            format!("{{\"urn:p\":\"{string}\"}}"),
+            format!("[{{\"urn:p\":{{\"{string}\":1}}}}]"),
+        ] {
+            for (limit, item) in [(50, true), (90, true), (250, false), (5000, false)] {
+                for size in [usize::MAX, 7, 1] {
+                    let outcome = Outcome::of(&document, size, limit, TOKEN - 1 + escapes % 2 * 6);
+                    let (error, _) = outcome.failure.as_ref().unwrap();
+                    let is_item = outcome.too_large(limit).is_some();
+                    assert_eq!(is_item, item, "{limit}, by {size}, {escapes}: {error}");
+                    assert!(is_item || matches!(error, DecodeError::Json(_)), "{error}");
+                }
+            }
+        }
+    }
+}
+
 /// A graph streams as before when it is larger than an item: then each of its
 /// members has the limit to itself.
 #[test]
