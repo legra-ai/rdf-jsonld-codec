@@ -533,6 +533,7 @@ document and come on top:
 | Remote contexts loaded for the document | the `ContextLimits` of the resolver, which also has a cache of its own |
 | Member names, vocabulary expansions and predicate IRIs seen | 1024 entries, and 1 MiB of names, in each of three tables, fixed |
 | Stack for nodes, lists and contexts that nest deeper than the thread's stack | `with_max_depth`; see below |
+| Stack for terms of a context that are each defined with the next | 256 terms, fixed: `ReadLimits::MAX_TERM_CHAIN` |
 
 The source has its own memory: `tokio::fs::File` buffers as much as the
 reader asks for.
@@ -550,6 +551,10 @@ not raise the limits without end. With all defaults, neither limit exceeds
 
 `with_max_context_terms` has no default: the memory limit bounds the number of
 terms, and the next one the time that they take.
+
+A term can be defined with another, and that with a third. Such a chain has at
+most 256 terms (`ReadLimits::MAX_TERM_CHAIN`), also where it goes on in the context
+of a term. Chains in real contexts have two or three.
 
 ### Time for contexts
 
