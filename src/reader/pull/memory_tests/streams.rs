@@ -7,6 +7,9 @@ use crate::{DataLoss, DecodeError, JsonLiteralForm};
 
 const LIMIT: usize = 4 * 1024 * 1024;
 
+/// Enough for the contexts here, without their JSON when that is long.
+const CONTEXTS: usize = 256 * 1024;
+
 /// The largest number up to `most` that `fits`.
 fn largest(most: usize, fits: impl Fn(usize) -> bool) -> usize {
     let (mut low, mut high) = (0, most);
@@ -22,9 +25,17 @@ fn largest(most: usize, fits: impl Fn(usize) -> bool) -> usize {
 }
 
 fn read(document: &str) -> Cost {
+    read_within(document, None)
+}
+
+/// Read with a limit for contexts too, if any.
+fn read_within(document: &str, contexts: Option<usize>) -> Cost {
     let mut options = options(DataLoss::Allow, JsonLiteralForm::Engine);
     let limit = NonZeroUsize::new(LIMIT).unwrap();
     options.limits = options.limits.with_max_item_memory_bytes(limit);
+    if let Some(contexts) = contexts.and_then(NonZeroUsize::new) {
+        options.limits = options.limits.with_max_context_bytes(contexts);
+    }
     Cost::of(document, usize::MAX, options)
 }
 
@@ -99,18 +110,34 @@ fn a_graph_that_begins_to_stream_holds_two_items_and_what_waited() {
             .outcome
             .is_ok()
     });
-    // The reader remembers the JSON of the last context, here an item's worth.
-    for (what, context, items) in [("short", short, 0), ("long", context(empty), 1)] {
-        let cost = read(&format!(
-            r#"{{"@context":{context},"@graph":[{waiting},{last}]}}"#
-        ));
+    // The reader remembers the JSON of the last context, here an item's worth, if
+    // it fits beside the contexts in use.
+    let long = context(empty);
+    for (what, context, contexts, besides) in [
+        ("a short context", &short, None, 0),
+        ("a long context", &long, None, LIMIT),
+        ("a long context, limited", &long, Some(CONTEXTS), 0),
+    ] {
+        let document = format!(r#"{{"@context":{context},"@graph":[{waiting},{last}]}}"#);
+        let cost = read_within(&document, contexts);
         cost.outcome.unwrap();
         let given = cost.given;
-        let most = LIMIT * 9 / 4 + items * LIMIT;
-        assert!(given <= most + BESIDES, "{what} context: {given} of {most}");
-        assert!(
-            given >= most - LIMIT / 10,
-            "{what} context: {given} of {most}"
-        );
+        let most = LIMIT * 9 / 4 + besides;
+        assert!(given <= most + BESIDES, "{what}: {given} of {most}");
+        assert!(given >= most - LIMIT / 10, "{what}: {given} of {most}");
     }
+}
+
+/// A context whose JSON does not fit is processed again for each item, and the
+/// document says the same.
+#[test]
+fn a_context_that_is_not_remembered_is_processed_again() {
+    let context = context(20_000);
+    let item = format!(r#"{{"@context":{context},"p":["a","b"]}}"#);
+    let document = format!("[{}]", repeated(&item, 5));
+    let remembered = read(&document);
+    let again = read_within(&document, Some(CONTEXTS));
+    assert_eq!(remembered.outcome.unwrap(), 10);
+    assert_eq!(again.outcome.unwrap(), 10);
+    assert!(again.given + 500_000 < remembered.given);
 }

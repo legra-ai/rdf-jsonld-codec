@@ -135,8 +135,8 @@ impl ReadLimits {
     /// expanded.
     ///
     /// The reader also remembers the JSON of the context that it processed last, for
-    /// the next item may repeat it. That can take up to this limit once more, for
-    /// as long as it is remembered, so then up to 3¼ times in all.
+    /// the next item may repeat it. That counts towards
+    /// [`Self::with_max_context_bytes`], and can take up to this limit once more.
     ///
     /// Then nothing may follow such an array. If a `@context`, an `@id` or another
     /// member does, the document is refused with
@@ -197,6 +197,11 @@ impl ReadLimits {
     /// What is left is for the results of the contexts of terms, which the
     /// reader remembers for the next use. They give way to contexts in use, so
     /// they never make a document exceed this limit.
+    ///
+    /// The JSON of the context processed last is remembered too, if it fits beside
+    /// the contexts in use. If it does not, an item that repeats that context has
+    /// it processed again, which takes more time and more of
+    /// [`Self::with_max_context_steps`].
     #[must_use]
     pub fn with_max_context_bytes(mut self, value: NonZeroUsize) -> Self {
         self.max_context_bytes = Allowance::Fixed(value.get());

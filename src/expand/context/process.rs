@@ -5,6 +5,7 @@ use std::sync::Arc;
 use iri_rfc3987::Iri;
 
 use super::define_scope::DefineScope;
+use super::memo::Entry;
 use super::previous::Previous;
 use super::scope_memo::Source;
 use super::{ActiveContext, ContextMemo, ContextSteps, Direction, RemoteStore};
@@ -66,10 +67,21 @@ impl ContextProcessor<'_> {
         let output = self.process_with(active, local, base_url, &mut Vec::new(), flags)?;
         let (placed_now, lost_now) = self.losses.of_contexts();
         // The same context elsewhere has losses of its own to tell.
-        if memoizable && placed == placed_now {
-            let is_whole = lost == lost_now;
-            self.memo
-                .put(active, local, base_url, &output, self.limits, is_whole);
+        if memoizable
+            && placed == placed_now
+            && let Some(local_bytes) = self.memo.room_for(local, output.bytes, self.max_bytes)
+        {
+            self.memo.put(Entry {
+                input: active.clone(),
+                local: local.clone(),
+                local_bytes,
+                base_url: base_url.cloned(),
+                output: output.clone(),
+                max_terms: self.limits.max_context_terms,
+                is_whole: lost == lost_now,
+                inherited: false,
+            });
+            self.memo.leave_room_for(output.bytes, self.max_bytes);
         }
         Ok(output)
     }
