@@ -130,6 +130,13 @@ impl RdfWalker {
         {
             return self.triple_term(node, ids).map(ObjectDraft::Triple);
         }
+        if object.is_reference()
+            && let Some(id) = object.remove("@id")
+        {
+            // A reference has nothing to walk.
+            return Self::identify(Some(id), ids)
+                .map(|node| ObjectDraft::Node(NodeDraft::Own(node)));
+        }
         let frame = NodeFrame::new(object, graph, ids);
         self.open(frame);
         self.subject_of(self.frames.len() - 1)

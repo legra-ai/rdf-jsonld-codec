@@ -13,4 +13,4 @@ mod walker;
 pub(crate) use identities::{Identities, IdentityTables};
 pub use ordinal::NodeOrdinal;
 pub(crate) use statement::{Node, ObjectTerm, Statement, TripleTerm};
-pub(crate) use walker::{RdfWalker, WalkerBuffers};
+pub(crate) use walker::{RdfWalker, Waiting, WalkerBuffers};

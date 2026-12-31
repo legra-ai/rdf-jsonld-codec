@@ -13,7 +13,8 @@ use super::super::input::EventSource;
 use super::super::unit::Unit;
 use super::super::{DecodeError, ResourceLimit};
 use super::{Document, Phase};
-use crate::json::{JsonEvent, JsonValue, Key, TreeBuilder};
+use crate::json::{JsonEvent, JsonObject, JsonValue, Key, TreeBuilder};
+use crate::memory::Parsed;
 
 /// What was retained of an object when it began to stream.
 #[derive(Default)]
@@ -21,16 +22,21 @@ pub(super) struct Backlog {
     context: Option<JsonValue>,
     // bounded: by the item limit and one more item.
     members: std::vec::IntoIter<JsonValue>,
+    /// The memory of the context and of each member.
+    // bounded: one for each of these.
+    parsed: std::vec::IntoIter<Parsed>,
 }
 
 impl Iterator for Backlog {
-    type Item = Unit;
+    /// A unit and what it takes of memory.
+    type Item = (Unit, Parsed);
 
-    fn next(&mut self) -> Option<Unit> {
-        match self.context.take() {
-            Some(context) => Some(Unit::Context(context)),
-            None => self.members.next().map(Unit::GraphMember),
-        }
+    fn next(&mut self) -> Option<Self::Item> {
+        let unit = match self.context.take() {
+            Some(context) => Unit::Context(context),
+            None => self.members.next().map(Unit::GraphMember)?,
+        };
+        Some((unit, self.parsed.next().unwrap_or_default()))
     }
 }
 
@@ -74,6 +80,10 @@ enum Graph {
 }
 
 impl Document {
+    /// The part of the memory of an item that the items of an array may take
+    /// that wait for its end.
+    const KEPT_PART: usize = 4;
+
     /// Read the object whose start was the last event: all of it, or up to
     /// where it begins to stream.
     pub(super) async fn top_level_object<R: AsyncRead + Unpin>(
@@ -88,13 +98,17 @@ impl Document {
                         TreeBuilder::weight_of_name(&key),
                         self.limits.max_item_bytes,
                     )?;
+                    self.hold_names(source.take_name_bytes())?;
                     let first = Self::event(source, self.room(members.bytes)).await?;
                     let value = if key.as_str() == "@graph" && first == JsonEvent::StartArray {
                         match self.graph_array(source, &mut members).await? {
                             Graph::Whole(items) => items,
                             Graph::Streams => {
                                 self.phase = Phase::Graph;
-                                return self.backlog.next().ok_or(DecodeError::Stopped);
+                                let (unit, parsed) =
+                                    self.backlog.next().ok_or(DecodeError::Stopped)?;
+                                self.builder.memory().restart(parsed);
+                                return Ok(unit);
                             }
                         }
                     } else {
@@ -102,11 +116,16 @@ impl Document {
                         let value = self.tree(source, first, None).await?;
                         members.bytes = self.builder.last_bytes();
                         if key.as_str() == "@context" {
+                            self.hold(value.sharing_bytes())?;
                             value.into_shared_context()
                         } else {
                             value
                         }
                     };
+                    let memory = self.builder.memory();
+                    memory
+                        .grow(&mut members.list, 1)
+                        .map_err(DecodeError::ResourceLimit)?;
                     members.list.push((key, value));
                 }
                 // Only a member name or the end can follow here.
@@ -119,6 +138,8 @@ impl Document {
     }
 
     fn whole_object(&mut self, members: Members) -> Result<JsonValue, DecodeError> {
+        JsonObject::hold_members(members.list.len(), self.builder.memory())
+            .map_err(DecodeError::ResourceLimit)?;
         let repeats = self.builder.repeats();
         repeats.object(members.list).map_err(DecodeError::DataLoss)
     }
@@ -132,33 +153,64 @@ impl Document {
         let streams = members.allow_streaming();
         // bounded: by the item limit and one more item.
         let mut items = Vec::new();
+        // While the array may stream each item has the memory to itself too, and
+        // those that are kept have a part of it besides.
+        let before = self.builder.memory().parsed();
+        let most_kept = self.builder.memory().limit() / Self::KEPT_PART;
+        let mut kept = Parsed::default();
+        // Without a limit nobody asks for them.
+        let is_sized = streams && self.builder.memory().is_limited();
+        // bounded: one for each item, if the array may stream.
+        let mut sizes = Vec::new();
+        if is_sized && !members.list.is_empty() {
+            sizes.push(before);
+        }
         let bracket = JsonValue::weight(0);
         if !streams {
             members.count(bracket, limit)?;
         }
         loop {
-            let before = if streams { 0 } else { members.bytes };
-            let first = Self::event(source, self.room(before)).await?;
+            let counted = if streams {
+                self.builder.memory().restart(Parsed::default());
+                0
+            } else {
+                members.bytes
+            };
+            let first = Self::event(source, self.room(counted)).await?;
             if first == JsonEvent::EndArray {
-                if !streams {
+                if streams {
+                    self.builder.memory().restart(before.with(kept));
+                } else {
                     members.count(bracket, limit)?;
                 }
                 return Ok(Graph::Whole(JsonValue::array(items)));
             }
             // An item of an array that may stream has the whole limit to
             // itself, as it will have once the array streams.
-            self.builder.count_first(before);
-            items.push(self.tree(source, first, None).await?);
+            self.builder.count_first(counted);
+            let item = self.tree(source, first, None).await?;
+            let memory = self.builder.memory();
+            let parsed = memory.parsed();
+            memory
+                .grow(&mut items, 1)
+                .and_then(|()| memory.grow(&mut sizes, usize::from(is_sized)))
+                .map_err(DecodeError::ResourceLimit)?;
+            if is_sized {
+                sizes.push(parsed);
+            }
+            kept = kept.with(memory.parsed());
+            items.push(item);
             let counted = self.builder.last_bytes();
             members.bytes = if streams {
                 members.bytes + counted
             } else {
                 counted
             };
-            if streams && members.bytes > limit {
+            if streams && (members.bytes > limit || kept.bytes() > most_kept) {
                 self.backlog = Backlog {
                     context: members.list.pop().map(|(_, context)| context),
                     members: items.into_iter(),
+                    parsed: sizes.into_iter(),
                 };
                 return Ok(Graph::Streams);
             }

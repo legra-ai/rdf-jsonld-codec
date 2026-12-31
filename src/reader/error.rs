@@ -22,6 +22,9 @@ pub enum ResourceLimit {
     ContextSteps { limit: usize },
     #[error("expansion adds more than {limit} bytes to the text of one JSON-LD item")]
     ExpandedBytes { limit: usize },
+    /// See [`crate::ReadLimits::with_max_item_memory_bytes`].
+    #[error("one JSON-LD item takes more than {limit} bytes of memory")]
+    ItemMemory { limit: usize },
     /// An IRI that is longer than what the document has in its place.
     #[error("an expanded IRI exceeds {limit} bytes")]
     ResolvedIri { limit: usize },
@@ -48,7 +51,11 @@ pub enum DecodeError {
     /// Only with [`crate::DataLoss::Refuse`].
     #[error("the document would lose data: {0}")]
     DataLoss(LostData),
-    #[error("{key:?} breaks the streaming document member order")]
+    /// The member `key` comes after data that was already read with what was known
+    /// by then. [`crate::JsonLdReader::error_position`] tells where it is.
+    #[error(
+        "{key:?} comes too late in a document that streams: put \"@context\" first and \"@graph\" last"
+    )]
     StreamingOrder { key: String },
     #[error("remote context loading is disabled: {0}")]
     RemoteContext(#[source] JsonLdError),

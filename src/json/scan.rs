@@ -28,6 +28,9 @@ pub(super) enum StringToken {
 pub(super) struct Partial {
     /// How much of the token needs no other look.
     pub(super) seen: usize,
+    /// How many bytes of text a string has up to there, or all of it when its
+    /// end was found.
+    pub(super) text: usize,
     /// The text up to there, once a string has an escape.
     // bounded: by the token.
     decoded: Option<Vec<u8>>,
@@ -69,14 +72,6 @@ impl Partial {
         next
     }
 
-    /// The bytes of text in the part of a string that was seen.
-    pub(super) fn text(&self) -> usize {
-        match &self.decoded {
-            Some(decoded) => decoded.len(),
-            None => self.seen.saturating_sub(1),
-        }
-    }
-
     /// Go on at `seen` when there is more of the token.
     fn pause<T>(&mut self, seen: usize) -> Scan<T> {
         self.seen = seen;
@@ -102,9 +97,13 @@ pub(super) fn string(window: &[u8], complete: bool, partial: &mut Partial) -> Sc
     let end = partial.end_of_run(window, start, is_plain);
     match end {
         Some(end) if window[end] == b'"' => {
+            partial.text = end - 1;
             Scan::Done(StringToken::Plain { length: end - 1 }, end + 1)
         }
-        None if !complete => partial.pause(window.len()),
+        None if !complete => {
+            partial.text = window.len() - 1;
+            partial.pause(window.len())
+        }
         _ => {
             let end = end.unwrap_or(window.len());
             escaped(window, complete, partial, window[1..end].to_vec(), end)
@@ -127,6 +126,9 @@ fn escaped(
         };
         match byte {
             b'"' => {
+                partial.text = decoded.len();
+                // It is kept, and takes the same however the input was cut.
+                decoded.shrink_to_fit();
                 return match String::from_utf8(decoded) {
                     Ok(text) => Scan::Done(StringToken::Decoded(text), index + 1),
                     Err(_) => Scan::Invalid(JsonSyntaxReason::InvalidUtf8, index),
@@ -147,6 +149,7 @@ fn escaped(
         }
     };
     if matches!(scan, Scan::Incomplete) {
+        partial.text = decoded.len();
         partial.decoded = Some(decoded);
         return partial.pause(index);
     }

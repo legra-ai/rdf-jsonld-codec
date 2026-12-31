@@ -130,22 +130,34 @@ impl ActiveContext {
         &self,
         key: &Key,
         memo: &NameMemo,
-        added: &AddedText,
+        added: &AddedText<'_>,
     ) -> Expanded<Option<Key>> {
         Ok(Some(match self.classify_within(key, false, true)? {
             Expansion::Itself => key.clone(),
             Expansion::Ignored => return Ok(None),
             Expansion::Term(iri) => iri.clone(),
             Expansion::Compact(prefix, suffix) => match prefix.shared() {
-                Some(prefix) => memo.joined(prefix, suffix, key, added),
-                None => Key::from(added.count(concat(prefix, suffix), key)),
+                Some(prefix) => memo.joined(prefix, suffix, key, added)?,
+                None => {
+                    let joined = added.joined(prefix, suffix, key)?;
+                    added.memory.hold_shared(joined.len())?;
+                    Key::from(joined)
+                }
             },
-            Expansion::Vocab(mapping) => memo.joined(mapping, key, key, added),
+            Expansion::Vocab(mapping) => memo.joined(mapping, key, key, added)?,
             Expansion::Relative => {
-                let resolved = self.resolved.resolve(key, self.base.as_deref())?;
-                Key::from(added.count(resolved, key))
+                let resolved = self.held_relative(key, added)?;
+                added.memory.hold_shared(resolved.len())?;
+                Key::from(resolved)
             }
         }))
+    }
+
+    /// `reference` resolved against the base.
+    fn held_relative(&self, reference: &str, added: &AddedText<'_>) -> Expanded<String> {
+        let base = self.base.as_deref();
+        let bytes = base.map_or(0, |base| base.as_str().len());
+        added.resolved(bytes, reference, || self.resolved.resolve(reference, base))
     }
 
     /// [`Self::expand_iri`] for a part of the expanded item. The IRI of a term
@@ -155,17 +167,19 @@ impl ActiveContext {
         value: &str,
         document_relative: bool,
         vocab: bool,
-        added: &AddedText,
+        added: &AddedText<'_>,
     ) -> Expanded<Option<JsonValue>> {
         let joined = match self.classify_within(value, document_relative, vocab)? {
-            Expansion::Itself => return Ok(Some(JsonValue::String(value.to_owned()))),
+            Expansion::Itself => {
+                added.memory.hold(value.len())?;
+                return Ok(Some(JsonValue::String(value.to_owned())));
+            }
             Expansion::Ignored => return Ok(None),
             Expansion::Term(iri) => return Ok(Some(JsonValue::Shared(iri.clone()))),
-            Expansion::Compact(prefix, suffix) => concat(prefix, suffix),
-            Expansion::Vocab(mapping) => concat(mapping, value),
-            Expansion::Relative => self.resolved.resolve(value, self.base.as_deref())?,
+            Expansion::Compact(prefix, suffix) => added.joined(prefix, suffix, value)?,
+            Expansion::Vocab(mapping) => added.joined(mapping, value, value)?,
+            Expansion::Relative => self.held_relative(value, added)?,
         };
-        let joined = added.count(joined, value);
         added.check()?;
         Ok(Some(JsonValue::String(joined)))
     }

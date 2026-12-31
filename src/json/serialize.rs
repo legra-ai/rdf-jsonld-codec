@@ -49,6 +49,7 @@ impl JsonValue {
         let mut builder = TreeBuilder::new(
             TreeLimits {
                 max_bytes: usize::MAX,
+                max_memory: usize::MAX,
                 repeats: DataLoss::Allow,
             },
             KeyOrder::Any,
@@ -59,9 +60,9 @@ impl JsonValue {
                 {
                     if let Some(value) = builder.push(event).map_err(|error| match error {
                         TreeError::TooLarge { limit } => JsonSyntaxError::ValueLimit { limit },
-                        TreeError::StreamingOrder { .. } | TreeError::Repeated(_) => {
-                            JsonSyntaxError::UnexpectedEof
-                        }
+                        TreeError::StreamingOrder { .. }
+                        | TreeError::TooMuchMemory(_)
+                        | TreeError::Repeated(_) => JsonSyntaxError::UnexpectedEof,
                     })? {
                         root = Some(value);
                     }

@@ -1,21 +1,24 @@
 //! A pull walker that turns one expanded item into statements on demand.
 
+mod buffers;
 mod draft;
 mod predicate;
 mod terms;
 mod triple;
+mod waiting;
 
 use std::borrow::Cow;
 use std::collections::VecDeque;
 
 use rdf_structural_model::{BlankNodeLabel, DatatypeOrigin};
 
+pub(crate) use self::buffers::WalkerBuffers;
 use self::draft::Draft;
 use self::predicate::Predicate;
+pub(crate) use self::waiting::Waiting;
 use super::identities::Identities;
-use super::literal::{Constants, LiteralPolicy};
+use super::literal::LiteralPolicy;
 use super::{Node, NodeOrdinal};
-use crate::budget::Retained;
 use crate::jcs::JsonLiteralForm;
 use crate::json::{JsonObject, JsonValue, Key, ObjectIntoIter};
 use crate::loss::{DataLoss, LossKind, LostData};
@@ -64,6 +67,8 @@ struct RareParts {
 pub(super) enum Task {
     /// A top-level, graph or included member object, not yet identified.
     Member(JsonValue, GraphRef),
+    /// Such objects, one after another.
+    Members(std::vec::IntoIter<JsonValue>, GraphRef),
     /// The top node frame, whose identity is known. The task stays below
     /// the tasks of the node's values, which read its subject and graph.
     Node,
@@ -77,15 +82,6 @@ pub(super) enum Task {
     },
     /// The remaining items of a list, starting at the given cell.
     List(Node, std::vec::IntoIter<JsonValue>, GraphRef),
-}
-
-/// The allocations of a walker between two documents.
-#[derive(Default)]
-pub(crate) struct WalkerBuffers {
-    tasks: Vec<Task>,
-    frames: Vec<NodeFrame>,
-    ready: VecDeque<Draft>,
-    constants: Option<Constants>,
 }
 
 /// Walks one expanded item without materializing its statements.
@@ -138,19 +134,6 @@ impl RdfWalker {
         }
     }
 
-    /// The emptied buffers and the constant terms.
-    pub(crate) fn into_buffers(mut self) -> WalkerBuffers {
-        self.clear();
-        self.tasks.shrink_to(Retained::SCRATCH);
-        self.frames.shrink_to(Retained::SCRATCH);
-        WalkerBuffers {
-            tasks: self.tasks,
-            frames: self.frames,
-            ready: self.ready,
-            constants: Some(self.policy.into_constants()),
-        }
-    }
-
     fn clear(&mut self) {
         self.tasks.clear();
         self.frames.clear();
@@ -168,12 +151,10 @@ impl RdfWalker {
     pub(crate) fn walk(&mut self, item: JsonValue) {
         self.clear();
         match item {
-            JsonValue::Array(members) => self.tasks.extend(
-                members
-                    .into_iter()
-                    .rev()
-                    .map(|member| Task::Member(member, GraphRef::Default)),
-            ),
+            JsonValue::Array(members) => {
+                self.tasks
+                    .push(Task::Members(members.into_iter(), GraphRef::Default));
+            }
             member => self.tasks.push(Task::Member(member, GraphRef::Default)),
         }
     }
@@ -204,12 +185,15 @@ impl RdfWalker {
                 let Some(Task::Member(member, graph)) = self.tasks.pop() else {
                     unreachable!("the top task is a member");
                 };
-                if self.unlabelled == 0 {
-                    self.ordinal.advance();
-                }
-                if let JsonValue::Object(object) = member {
-                    let frame = NodeFrame::new(object, graph, ids);
-                    self.open(frame);
+                self.member(member, graph, ids);
+            }
+            Task::Members(members, graph) => {
+                let graph = *graph;
+                match members.next() {
+                    Some(member) => self.member(member, graph, ids),
+                    None => {
+                        self.tasks.pop();
+                    }
                 }
             }
             Task::Node => {
@@ -241,6 +225,17 @@ impl RdfWalker {
         }
     }
 
+    /// Walk `member` next, if it is a node.
+    fn member(&mut self, member: JsonValue, graph: GraphRef, ids: &mut Identities) {
+        if self.unlabelled == 0 {
+            self.ordinal.advance();
+        }
+        if let JsonValue::Object(object) = member {
+            let frame = NodeFrame::new(object, graph, ids);
+            self.open(frame);
+        }
+    }
+
     /// Walk the node of `frame` next.
     pub(super) fn open(&mut self, frame: NodeFrame) {
         self.unlabelled += usize::from(frame.unlabelled);
@@ -255,13 +250,10 @@ impl RdfWalker {
     /// Act on one part of the node frame at `owner`.
     fn part(&mut self, part: Part, owner: usize, ids: &mut Identities) {
         match part {
-            Part::Members(members, graph) => self.tasks.extend(
-                members
-                    .into_array()
-                    .into_iter()
-                    .rev()
-                    .map(|member| Task::Member(member, graph)),
-            ),
+            Part::Members(members, graph) => {
+                let members = members.into_array().into_iter();
+                self.tasks.push(Task::Members(members, graph));
+            }
             Part::Edges(key, values, reverse) => {
                 let predicate = Predicate::of(key, ids);
                 self.edges(owner, predicate, values, reverse);

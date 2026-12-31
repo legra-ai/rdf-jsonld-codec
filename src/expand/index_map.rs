@@ -9,6 +9,7 @@ use crate::error::JsonLdErrorCode as Code;
 use crate::expand::iri::TRIPLE;
 use crate::json::{JsonObject, JsonValue, Key};
 use crate::loss::LossKind;
+use crate::memory::ItemMemory;
 use crate::stack::Stack;
 
 /// What a key of the map adds to each of its items. They share its text, for
@@ -72,17 +73,29 @@ impl Expander<'_> {
                     index,
                 )?
             };
+            let places = items.capacity() * size_of::<JsonValue>();
             for mut item in items {
                 if container.has(Container::GRAPH) && !is_graph_object(&item) {
-                    item = graph_object(item, index);
+                    item = self.graph_object(item, index)?;
                 }
                 if let JsonValue::Object(object) = &mut item {
-                    entry.add_to(object, index_key)?;
+                    entry.add_to(object, index_key, self.memory)?;
                 }
+                self.memory.grow(&mut result, 1)?;
                 result.push(item);
             }
+            self.memory.release(places);
         }
         Ok(JsonValue::array(result))
+    }
+
+    /// The graph that the member `name` implies around `value`.
+    pub(super) fn graph_object(&self, value: JsonValue, name: &Key) -> Expanded<JsonValue> {
+        let name = Key::from("@graph").in_place_of(name);
+        self.memory.hold(name.place_bytes())?;
+        let items = JsonValue::array(value.into_items(self.memory)?);
+        let graph = JsonObject::of([(name, items)], self.memory)?;
+        Ok(JsonValue::Object(graph))
     }
 
     fn index_entry(
@@ -94,17 +107,19 @@ impl Expander<'_> {
     ) -> Expanded<IndexEntry> {
         let expand = |vocab| {
             let iri = active.expand_value(index, false, vocab, self.added)?;
-            Expanded::Ok(iri.map(JsonValue::into_shared_text))
+            let iri = iri.map(|iri| iri.into_held_text(self.memory));
+            Expanded::Ok(iri.transpose()?)
         };
         Ok(
             if container.has(Container::INDEX) && index_key != "@index" {
                 let property = active.expand_value(index_key, false, true, self.added)?;
-                match property.and_then(JsonValue::into_text) {
-                    Some(property) => IndexEntry::Property(
-                        property.into(),
+                let property = property.map(|property| property.into_held_text(self.memory));
+                match property.transpose()? {
+                    Some(JsonValue::Shared(property)) => IndexEntry::Property(
+                        property,
                         self.value(active, Some(index_key), &JsonValue::Shared(index.clone()))?,
                     ),
-                    None => {
+                    _ => {
                         if active.is_ignored(index_key) {
                             self.contexts.losses.lose(LossKind::InvalidIri, index_key)?;
                         }
@@ -114,7 +129,10 @@ impl Expander<'_> {
             } else if container.has(Container::INDEX) {
                 IndexEntry::Index(index.clone())
             } else if container.has(Container::ID) {
-                IndexEntry::Id(self.reference(active, index, false)?.into_shared_text())
+                IndexEntry::Id(
+                    self.reference(active, index, false)?
+                        .into_held_text(self.memory)?,
+                )
             } else if container.has(Container::TYPE) {
                 match expand(true)? {
                     Some(kind) => IndexEntry::Type(kind),
@@ -134,7 +152,7 @@ impl Expander<'_> {
 impl IndexEntry {
     /// Add this entry to `item`, for the key `index_key` of a property-valued
     /// index.
-    fn add_to(&self, item: &mut JsonObject, index_key: &str) -> Expanded<()> {
+    fn add_to(&self, item: &mut JsonObject, index_key: &str, memory: &ItemMemory) -> Expanded<()> {
         match self {
             Self::Nothing => {}
             Self::Property(property, value) => {
@@ -144,30 +162,44 @@ impl IndexEntry {
                 if item.contains_key(TRIPLE) {
                     return Err(Halt::code(Code::InvalidTripleTerm, index_key));
                 }
-                let mut values = vec![value.clone()];
-                if let Some(existing) = item.remove(property.as_str()) {
-                    values.extend(existing.into_array());
-                }
-                item.insert(property.clone(), JsonValue::array(values));
+                let first = value.held_copy(memory)?;
+                Self::put_first(item, property.clone(), first, memory)?;
             }
             Self::Index(index) => {
                 if !item.contains_key("@index") {
-                    item.insert("@index".into(), JsonValue::Shared(index.clone()));
+                    item.put("@index".into(), JsonValue::Shared(index.clone()), memory)?;
                 }
             }
             Self::Id(id) => {
                 if !item.contains_key("@id") {
-                    item.insert("@id".into(), id.clone());
+                    item.put("@id".into(), id.clone(), memory)?;
                 }
             }
             Self::Type(kind) => {
-                let mut types = vec![kind.clone()];
-                if let Some(existing) = item.remove("@type") {
-                    types.extend(existing.into_array());
-                }
-                item.insert("@type".into(), JsonValue::array(types));
+                Self::put_first(item, "@type".into(), kind.clone(), memory)?;
             }
         }
+        Ok(())
+    }
+
+    /// Give the member `name` of `item` the value `first` before those it has.
+    fn put_first(
+        item: &mut JsonObject,
+        name: Key,
+        first: JsonValue,
+        memory: &ItemMemory,
+    ) -> Expanded<()> {
+        let existing = item.remove(name.as_str());
+        let existing = existing.map(|value| value.into_items(memory)).transpose()?;
+        let existing = existing.unwrap_or_default();
+        let count = 1 + existing.len();
+        memory.hold(count * size_of::<JsonValue>())?;
+        // bounded: by the item, which has these values already.
+        let mut values = Vec::with_capacity(count);
+        values.push(first);
+        memory.release_list(&existing);
+        values.extend(existing);
+        item.put(name, JsonValue::array(values), memory)?;
         Ok(())
     }
 }
@@ -179,12 +211,4 @@ fn is_graph_object(value: &JsonValue) -> bool {
                 .keys()
                 .all(|key| matches!(key.as_str(), "@graph" | "@id" | "@index" | "@context"))
     })
-}
-
-/// The graph that the member `name` implies around `value`.
-pub(super) fn graph_object(value: JsonValue, name: &Key) -> JsonValue {
-    JsonValue::Object(JsonObject::from([(
-        Key::from("@graph").in_place_of(name),
-        JsonValue::array(value.into_array()),
-    )]))
 }

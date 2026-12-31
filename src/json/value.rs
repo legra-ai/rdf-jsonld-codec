@@ -50,6 +50,15 @@ impl JsonValue {
         }
     }
 
+    /// What [`Self::into_shared_context`] takes for this context.
+    pub(crate) fn sharing_bytes(&self) -> usize {
+        self.items()
+            .iter()
+            .filter(|context| context.as_object().is_some())
+            .count()
+            * JsonObject::SHARED_BYTES
+    }
+
     pub(crate) fn as_str(&self) -> Option<&str> {
         match self {
             Self::String(text) => Some(text),
