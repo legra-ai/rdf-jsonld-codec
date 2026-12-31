@@ -178,6 +178,16 @@ impl TreeBuilder {
         self.bytes = bytes;
     }
 
+    /// What the tree so far counts, with what was counted first.
+    pub(crate) const fn bytes(&self) -> usize {
+        self.bytes
+    }
+
+    /// What the member name `key` counts, in every object.
+    pub(crate) fn weight_of_name(key: &Key) -> usize {
+        JsonValue::weight(key.len() + key.place_bytes())
+    }
+
     /// What the last finished tree counted, with what was counted first.
     pub(crate) const fn last_bytes(&self) -> usize {
         self.last_bytes
@@ -185,13 +195,12 @@ impl TreeBuilder {
 
     /// Feed one event. Returns the finished tree at its closing event.
     pub(crate) fn push(&mut self, event: JsonEvent) -> Result<Option<JsonValue>, TreeError> {
-        let payload = match &event {
-            JsonEvent::Key(name) => name.len() + name.place_bytes(),
-            JsonEvent::String(text) => text.len(),
-            JsonEvent::Integer(digits) => digits.len(),
-            _ => 0,
+        self.bytes += match &event {
+            JsonEvent::Key(name) => Self::weight_of_name(name),
+            JsonEvent::String(text) => JsonValue::weight(text.len()),
+            JsonEvent::Integer(digits) => JsonValue::weight(digits.len()),
+            _ => JsonValue::weight(0),
         };
-        self.bytes += JsonValue::weight(payload);
         if self.bytes > self.limits.max_bytes {
             return Err(TreeError::TooLarge {
                 limit: self.limits.max_bytes,

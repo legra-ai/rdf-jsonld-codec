@@ -527,7 +527,7 @@ document and come on top:
 | Memory | Limit |
 | --- | --- |
 | A JSON token longer than the window, which grows to hold it | `with_max_value_bytes`, 1 MiB by default |
-| The item being read | `with_max_item_bytes`, 16 MiB by default: its text and 16 bytes for each token |
+| The item being read | `with_max_item_bytes`, 16 MiB by default: its text and 16 bytes for each token, names too. A name or string that is too much is refused while it is being read |
 | Its expansion, and the statements walked from it | the item, and `with_max_expanded_bytes` for the text that expansion adds, which [grows](#limits-that-grow) by default |
 | Active contexts in use, with those they nest in, and the remembered results of contexts of terms and of other documents; besides them one other context | `with_max_context_bytes`, which [grows](#limits-that-grow) by default |
 | Remote contexts loaded for the document | the `ContextLimits` of the resolver, which also has a cache of its own |

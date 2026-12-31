@@ -54,7 +54,6 @@ pub(crate) struct JsonLexer {
     places_names: bool,
     places_bases: bool,
     /// Where the last token starts in the window.
-    #[cfg(feature = "document-writer")]
     token: usize,
 }
 
@@ -78,7 +77,6 @@ impl JsonLexer {
             keeps_integers: false,
             places_names: false,
             places_bases: false,
-            #[cfg(feature = "document-writer")]
             token: 0,
         }
     }
@@ -157,6 +155,21 @@ impl JsonLexer {
         self.window.position_of(error)
     }
 
+    /// Where the last token starts, which may be incomplete. For the last
+    /// token only while its bytes are still here.
+    pub(crate) fn token_position(&self) -> DocumentPosition {
+        self.window.place(self.token)
+    }
+
+    /// The bytes of text that the string or name has so far in which the
+    /// window ends, without its escapes. 0 if it does not end in one.
+    pub(crate) fn unfinished_text(&self) -> usize {
+        match self.window.rest() {
+            [b'"', ..] => self.partial.text(),
+            _ => 0,
+        }
+    }
+
     /// Make [`Self::position_of`] cheap for where this lexer has got to. After
     /// it, no earlier place can be asked for.
     pub(crate) fn count(&mut self) {
@@ -213,10 +226,7 @@ impl JsonLexer {
             let Some(&byte) = self.window.input().get(self.window.position) else {
                 return self.exhausted();
             };
-            #[cfg(feature = "document-writer")]
-            {
-                self.token = self.window.position;
-            }
+            self.token = self.window.position;
             match self.expect {
                 Expect::Done => return Err(self.invalid(JsonSyntaxReason::TrailingContent)),
                 Expect::Colon => {
@@ -449,7 +459,12 @@ impl JsonLexer {
                 Ok(Some(token))
             }
             Scan::Incomplete if bounded.len() <= most => Ok(None),
-            Scan::Done(..) | Scan::Incomplete => Err(JsonSyntaxError::ValueLimit { limit }),
+            Scan::Done(_, length) => {
+                // As if its last byte were still to come.
+                self.partial.seen = length - 1;
+                Err(JsonSyntaxError::ValueLimit { limit })
+            }
+            Scan::Incomplete => Err(JsonSyntaxError::ValueLimit { limit }),
             Scan::Invalid(reason, at) => Err(self.invalid_at(reason, at)),
         }
     }

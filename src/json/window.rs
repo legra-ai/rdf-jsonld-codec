@@ -52,7 +52,7 @@ impl Window {
 
     /// The document position of the byte at `index`, which is not before
     /// `counted`.
-    fn place(&self, index: usize) -> DocumentPosition {
+    pub(super) fn place(&self, index: usize) -> DocumentPosition {
         let text = &self.bytes[self.counted..index];
         #[cfg(test)]
         self.counting
