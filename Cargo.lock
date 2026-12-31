@@ -1189,9 +1189,9 @@ dependencies = [
 
 [[package]]
 name = "jstrict"
-version = "0.16.2"
+version = "0.16.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0cf8bbb86bd7a41874dc054e65e864ae8797497bfcdc520e612e4416b4987d45"
+checksum = "7c4d06f60aa4d7eefb116bca7818e440f85f76e5f0c932a2090f61ff2da1f218"
 dependencies = [
  "compact_str",
  "contextual",
