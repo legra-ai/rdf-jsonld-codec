@@ -1,7 +1,7 @@
 //! References in lists: which statements they give, and in which order.
 
 use iri_rfc3987::Iri;
-use rdf_jsonld_codec::{JsonLdReader, NodeOrdinal, ReadOptions};
+use rdf_jsonld_codec::{DataLoss, DecodeError, JsonLdReader, NodeOrdinal, ReadOptions};
 use rdf_structural_model::GeneralizedTerm;
 
 /// The statements of `document`, each with the node it belongs to.
@@ -96,4 +96,46 @@ async fn the_order_is_fixed() {
         "_-2 rest nil",
     ];
     assert_eq!(found, expected);
+}
+
+/// Statements, and how reading ended.
+async fn end(document: &str, data_loss: DataLoss) -> (Vec<String>, Option<String>) {
+    let mut options = ReadOptions::new(Iri::parse("urn:scope").unwrap().into());
+    options.data_loss = data_loss;
+    let mut reader = JsonLdReader::new(document.as_bytes(), options).unwrap();
+    let mut found = Vec::new();
+    loop {
+        match reader.next_quad().await {
+            Ok(Some(quad)) => found.push(format!("{quad:?}")),
+            Ok(None) => return (found, None),
+            // Without its place, which an index before it moves.
+            Err(DecodeError::DataLoss(lost)) => {
+                return (found, Some(format!("{:?} {}", lost.kind(), lost.text())));
+            }
+            Err(error) => return (found, Some(error.to_string())),
+        }
+    }
+}
+
+/// A reference without a usable identifier ends as a node without one does.
+#[tokio::test]
+async fn a_reference_without_a_usable_identifier_is_no_exception() {
+    for (id, is_error, is_lost) in [
+        ("null", true, true),
+        (r#""@unknown""#, false, true),
+        (r#""not an IRI""#, false, true),
+        (r#""urn:a b""#, false, true),
+        (r#""relative""#, false, true),
+        (r#""urn:o""#, false, false),
+    ] {
+        for (data_loss, fails) in [(DataLoss::Allow, is_error), (DataLoss::Refuse, is_lost)] {
+            for (document, _) in DOCUMENTS {
+                let short = document.replace("REF", &format!(r#"{{"@id":{id}}}"#));
+                let node = document.replace("REF", &format!(r#"{{"@id":{id},"@index":"i"}}"#));
+                let short = end(&short, data_loss).await;
+                assert_eq!(short, end(&node, data_loss).await, "{id} in {document}");
+                assert_eq!(short.1.is_some(), fails, "{id} in {document}: {short:?}");
+            }
+        }
+    }
 }
