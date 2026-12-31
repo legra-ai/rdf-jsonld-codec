@@ -53,14 +53,15 @@ impl ContextProcessor<'_> {
     }
 
     /// Define a term that the one being defined builds on. Each term can
-    /// build on another, so this takes room on the stack.
+    /// build on another, so this takes room on the stack, and has a limit.
     fn define_first(
         &self,
         active: &mut ActiveContext,
         scope: &mut DefineScope<'_>,
         term: &str,
     ) -> Expanded<()> {
-        Stack::with_room(|| self.define(active, scope, term))
+        self.steps
+            .behind(|| Stack::with_room(|| self.define(active, scope, term)))
     }
 
     pub(crate) fn define(
@@ -101,6 +102,7 @@ impl ContextProcessor<'_> {
             scope.defined.insert(term.to_owned(), true);
             return Ok(());
         }
+        scope.start()?;
         let previous = active.terms.remove(term);
         let expanded;
         let (map, simple) = match value {
@@ -113,8 +115,7 @@ impl ContextProcessor<'_> {
         };
         let Some(definition) = self.build(active, scope, term, map, simple)? else {
             // A keyword-like IRI mapping: ignore the term entirely.
-            scope.has_changes |= previous.is_some();
-            scope.defined.insert(term.to_owned(), true);
+            scope.leave_out(term, previous.is_some());
             return Ok(());
         };
         let is_ignored = definition.is_ignored;

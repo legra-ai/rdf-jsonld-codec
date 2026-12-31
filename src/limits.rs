@@ -69,6 +69,12 @@ impl ReadLimits {
         Ok(self)
     }
 
+    /// The most terms in a chain where each is defined with the next, as in
+    /// `{"a": "b:a", "b": "c:b", "c": "urn:c:"}`. It goes on in the context of
+    /// a term. Such chains have two or three terms; a longer one than this is
+    /// [`crate::ResourceLimit::TermChain`].
+    pub const MAX_TERM_CHAIN: usize = 256;
+
     /// The highest [`Self::with_max_depth`]. Documents nested this deep are
     /// read within a 2 MiB stack, which grows on the heap; the README says by
     /// how much.
@@ -101,7 +107,8 @@ impl ReadLimits {
         self
     }
 
-    /// Most term definitions in one active context. By default there is no such
+    /// Most term definitions in one active context, with those that it has from
+    /// the contexts around it. By default there is no such
     /// limit: [`Self::with_max_context_bytes`] and
     /// [`Self::with_max_context_steps`] bound what the terms cost.
     #[must_use]

@@ -5,13 +5,16 @@ use crate::error::JsonLdError;
 use crate::json::JsonSyntaxError;
 use crate::loss::LostData;
 
-/// A configured bound of [`crate::ReadLimits`] that the document exceeded.
+/// A bound of [`crate::ReadLimits`] that the document exceeded.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum ResourceLimit {
     #[error("a retained JSON-LD item exceeds {limit} bytes")]
     ItemBytes { limit: usize },
     #[error("an active context exceeds {limit} term definitions")]
     ContextTerms { limit: usize },
+    /// The limit is [`crate::ReadLimits::MAX_TERM_CHAIN`].
+    #[error("more than {limit} terms of a context are each defined with the next")]
+    TermChain { limit: usize },
     #[error("the active contexts take more than {limit} bytes")]
     ContextBytes { limit: usize },
     /// The limit is what all of the document until here could take.

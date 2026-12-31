@@ -325,7 +325,8 @@ impl ContextProcessor<'_> {
             Some(JsonValue::Boolean(value)) => *value,
             Some(_) => return Err(Halt::code(Code::InvalidProtectedValue, "@protected")),
         };
-        let mut scope = DefineScope::new(object, base_url, protected, flags, remote);
+        let mut scope = DefineScope::new(object, base_url, protected, flags, remote)
+            .with_most_terms(self.limits.max_context_terms, &result.terms);
         let before = (result.terms.clone(), result.bytes);
         for key in object.keys() {
             if matches!(
@@ -346,11 +347,6 @@ impl ContextProcessor<'_> {
         if !scope.has_changes {
             // The same context again takes no memory.
             (result.terms, result.bytes) = before;
-        }
-        if let Some(limit) = self.limits.max_context_terms
-            && result.terms.len() > limit
-        {
-            return Err(Halt::Limit(ResourceLimit::ContextTerms { limit }));
         }
         Ok(())
     }
