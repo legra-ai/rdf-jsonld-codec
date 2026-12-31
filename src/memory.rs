@@ -94,7 +94,9 @@ impl ItemMemory {
         self.waiting.set(Waiting::default());
     }
 
-    /// Go back to `bytes`, for all that was held since is dropped.
+    /// Go back to `bytes`, for all that was held since is dropped: the value
+    /// expands to null. Names that were expanded for it stay in the memo, which has
+    /// a fixed limit of its own.
     pub(crate) fn back_to(&self, bytes: usize) {
         self.held.set(bytes);
     }

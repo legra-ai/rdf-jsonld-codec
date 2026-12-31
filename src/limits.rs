@@ -120,7 +120,8 @@ impl ReadLimits {
     /// All that the item takes counts before it is taken: its text, the places of
     /// its members and values, and larger places while a list moves to one. So
     /// one long literal can take most of the limit, and many small members reach
-    /// it with little text. What the reader keeps from item to item is not a part
+    /// it with little text. A value that expands to null gives back all that it
+    /// held. What the reader keeps from item to item is not a part
     /// of it, such as its input window and tables of names, and neither are
     /// processed contexts, which have [`Self::with_max_context_bytes`].
     ///
