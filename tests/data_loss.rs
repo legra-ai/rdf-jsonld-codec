@@ -137,6 +137,16 @@ async fn a_loss_is_refused_only_on_request() {
             "not a tag",
         ),
         (
+            r#"{"@id":"ex:s","ex:p":{"@value":"o","@type":"http://www.w3.org/1999/02/22-rdf-syntax-ns#langString"}}"#,
+            LossKind::MissingLanguage,
+            "o",
+        ),
+        (
+            r#"{"@id":"ex:s","ex:p":{"@value":7,"@type":"http://www.w3.org/1999/02/22-rdf-syntax-ns#dirLangString"}}"#,
+            LossKind::MissingLanguage,
+            "7",
+        ),
+        (
             r#"{"@id":"ex:s","ex:p":{"@value":"o","@language":"en","@direction":"rtl"}}"#,
             LossKind::Direction,
             "rtl",
@@ -191,6 +201,44 @@ async fn a_loss_is_refused_only_on_request() {
 
 fn all_but(kinds: impl IntoIterator<Item = LossKind>) -> DataLoss {
     DataLoss::RefuseExcept(kinds.into_iter().collect::<LossKinds>())
+}
+
+/// The value of a language-tagged string is cut like any other text.
+#[tokio::test]
+async fn a_long_value_without_its_language_is_cut() {
+    let json = format!(
+        r#"{{"@id":"ex:s","ex:p":{{"@value":"{}","@type":"http://www.w3.org/1999/02/22-rdf-syntax-ns#langString"}}}}"#,
+        "é".repeat(1000)
+    );
+    let told = left_out(&json, options(DataLoss::Allow)).await;
+    let [lost] = &told[..] else {
+        panic!("{told:?}");
+    };
+    assert_eq!(lost.kind(), LossKind::MissingLanguage);
+    assert_eq!(lost.text(), "é".repeat(128));
+}
+
+/// A program can name what it refuses instead of all that it allows.
+#[tokio::test]
+async fn only_the_given_kinds_can_be_refused() {
+    let kinds = LossKinds::from([LossKind::MissingLanguage, LossKind::RepeatedMember]);
+    let settings = || options(DataLoss::refuse_only(kinds));
+    let allowed = r#"{"@id":"ex:s","unmapped":1,"ex:q":{"@id":"other"},"ex:p":{"@value":"o","@language":"e n"}}"#;
+    read(allowed, settings()).await.unwrap();
+    let told: Vec<_> = left_out(allowed, settings()).await;
+    assert_eq!(told.len(), 3);
+    for (json, kind) in [
+        (
+            r#"{"@id":"ex:s","ex:p":{"@value":"o","@type":"http://www.w3.org/1999/02/22-rdf-syntax-ns#langString"}}"#,
+            LossKind::MissingLanguage,
+        ),
+        (
+            r#"{"@id":"ex:s","ex:p":"a","ex:p":"b"}"#,
+            LossKind::RepeatedMember,
+        ),
+    ] {
+        assert_eq!(lost(json, settings()).await.kind(), kind, "{json}");
+    }
 }
 
 /// Ordinary JSON may have members that are not data.

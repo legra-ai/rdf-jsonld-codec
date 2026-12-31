@@ -39,6 +39,21 @@ pub enum DataLoss {
 }
 
 impl DataLoss {
+    /// Refuse what is of one of these kinds, and leave out all else. A kind
+    /// that a later version of this crate adds is left out as well.
+    ///
+    /// ```
+    /// use rdf_jsonld_codec::{DataLoss, LossKind, LossKinds};
+    ///
+    /// let kinds = LossKinds::from([LossKind::MissingLanguage, LossKind::RoundedInteger]);
+    /// let data_loss = DataLoss::refuse_only(kinds);
+    /// # let _ = data_loss;
+    /// ```
+    #[must_use]
+    pub const fn refuse_only(kinds: LossKinds) -> Self {
+        Self::RefuseExcept(kinds.others())
+    }
+
     /// Whether a loss of `kind` stops the reader.
     pub(crate) const fn refuses(self, kind: LossKind) -> bool {
         match self {
@@ -72,6 +87,11 @@ impl LossKinds {
     #[must_use]
     pub const fn contains(self, kind: LossKind) -> bool {
         self.0 & Self::bit(kind) != 0
+    }
+
+    /// The kinds that are not in the set.
+    const fn others(self) -> Self {
+        Self(!self.0 & ((1 << LossKind::ALL.len()) - 1))
     }
 
     const fn bit(kind: LossKind) -> u32 {
@@ -123,6 +143,9 @@ pub enum LossKind {
     InvalidTerm,
     /// Text that is not a language tag.
     InvalidLanguage,
+    /// A value of type `rdf:langString` or `rdf:dirLangString`, which need a
+    /// language, and there is none. [`LostData::text`] is the value.
+    MissingLanguage,
     /// A base direction that [`crate::ReadOptions::rdf_direction`] cannot
     /// express for this value.
     Direction,
@@ -148,13 +171,14 @@ pub enum LossKind {
 }
 
 impl LossKind {
-    pub(crate) const ALL: [Self; 13] = [
+    pub(crate) const ALL: [Self; 14] = [
         Self::Keyword,
         Self::RelativeIri,
         Self::InvalidIri,
         Self::InvalidBase,
         Self::InvalidTerm,
         Self::InvalidLanguage,
+        Self::MissingLanguage,
         Self::Direction,
         Self::BlankPredicate,
         Self::FreeFloating,
@@ -173,6 +197,7 @@ impl LossKind {
             Self::InvalidBase => "not a valid base IRI",
             Self::InvalidTerm => "a term without a valid IRI, which is ignored",
             Self::InvalidLanguage => "not a valid language tag",
+            Self::MissingLanguage => "a language-tagged string without a language",
             Self::Direction => "a base direction that cannot be kept",
             Self::BlankPredicate => "a blank node used as a predicate",
             Self::FreeFloating => "not the value of a property",
@@ -281,8 +306,10 @@ mod tests {
                 assert!(DataLoss::Refuse.refuses(other));
                 assert!(!DataLoss::Allow.refuses(other));
                 assert_eq!(DataLoss::RefuseExcept(set).refuses(other), other != kind);
+                assert_eq!(DataLoss::refuse_only(set).refuses(other), other == kind);
             }
         }
         assert_eq!(LossKinds::default(), LossKinds::NONE);
+        assert_eq!(LossKinds::NONE.others(), LossKinds::from(LossKind::ALL));
     }
 }
