@@ -73,11 +73,13 @@ impl Expander<'_> {
             }
             JsonValue::Object(object) => {
                 let before = self.memory.held();
+                let other = self.memory.begin_object();
                 let expanded =
                     Stack::with_room(|| self.object(active, property, object, base_url, from_map))?;
                 if expanded == JsonValue::Null {
                     self.memory.back_to(before);
                 }
+                self.memory.end_object(other, &expanded);
                 Ok(expanded)
             }
             scalar => {
