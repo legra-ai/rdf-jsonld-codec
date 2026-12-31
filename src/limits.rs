@@ -111,7 +111,7 @@ impl ReadLimits {
 
     /// Most memory of one item, as it is parsed and expanded. By default there is
     /// no such limit: then [`Self::with_max_item_bytes`] bounds it at a
-    /// multiple, up to about 40 times. Items of many small values take
+    /// multiple, up to about 30 times. Items of many small values take
     /// the most.
     ///
     /// A JSON literal in the form of RFC 8785 counts up to about three times what it

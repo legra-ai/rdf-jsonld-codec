@@ -10,6 +10,7 @@ use tokio::io::{AsyncRead, ReadBuf};
 use super::JsonLdReader;
 use crate::{DataLoss, DecodeError, JsonLiteralForm, ReadOptions, ResourceLimit};
 
+mod deep;
 mod kinds;
 mod streams;
 

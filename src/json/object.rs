@@ -199,6 +199,12 @@ impl JsonObject {
         }
     }
 
+    /// Take the value of `key`, which leaves null in its place.
+    pub(crate) fn take(&mut self, key: &str) -> Option<JsonValue> {
+        let value = self.get_mut(key)?;
+        Some(std::mem::replace(value, JsonValue::Null))
+    }
+
     pub(crate) fn contains_key(&self, key: &str) -> bool {
         self.get(key).is_some()
     }

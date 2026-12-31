@@ -19,11 +19,23 @@ impl BlankNodes {
 
     /// A new identifier not tied to any document label.
     pub(crate) fn fresh(&mut self) -> BlankNodeId {
-        // In one exact allocation: a document can have many of these.
-        let digits = self.counter.checked_ilog10().unwrap_or(0) as usize + 1;
-        let mut label = String::with_capacity("_-".len() + digits);
-        BlankNodeLabel::Anonymous(self.counter).push_onto(&mut label);
+        let number = self.next_number();
+        self.numbered(number)
+    }
+
+    /// The number of a new identifier, which [`Self::numbered`] gives.
+    pub(super) const fn next_number(&mut self) -> u64 {
+        let number = self.counter;
         self.counter += 1;
+        number
+    }
+
+    /// The identifier with a number that this issued.
+    pub(super) fn numbered(&self, number: u64) -> BlankNodeId {
+        // In one exact allocation: a document can have many of these.
+        let digits = number.checked_ilog10().unwrap_or(0) as usize + 1;
+        let mut label = String::with_capacity("_-".len() + digits);
+        BlankNodeLabel::Anonymous(number).push_onto(&mut label);
         self.issue(label)
     }
 

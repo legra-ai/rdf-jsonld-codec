@@ -528,7 +528,7 @@ document and come on top:
 | --- | --- |
 | A JSON token longer than the window, which grows to hold it | `with_max_value_bytes`, 1 MiB by default |
 | The item being read | `with_max_item_bytes`, 16 MiB by default: its text and 16 bytes for each token, names too. A name or string that is too much is refused while it is being read |
-| Its expansion, and the statements walked from it | the item, and `with_max_expanded_bytes` for the text that expansion adds, which [grows](#limits-that-grow) by default. Together with the item up to about 40 times what the item counts |
+| Its expansion, and the statements walked from it | the item, and `with_max_expanded_bytes` for the text that expansion adds, which [grows](#limits-that-grow) by default. Together with the item up to about 30 times what the item counts |
 | All of that for one item, if you want a limit in bytes of memory | `with_max_item_memory_bytes`, which has no default |
 | Active contexts in use, with those they nest in, and the remembered results of contexts of terms and of other documents; besides them one other context | `with_max_context_bytes`, which [grows](#limits-that-grow) by default |
 | Remote contexts loaded for the document | the `ContextLimits` of the resolver, which also has a cache of its own |
@@ -562,7 +562,7 @@ of a term. Chains in real contexts have two or three.
 `with_max_item_bytes` limits the size of an item, not the memory that it takes.
 An item of many small values takes the most for its size: each value has a place
 in the parsed item and in the expanded one, and a string can get a language and a
-direction from its context. So an item takes up to about 40 times what it counts
+direction from its context. So an item takes up to about 30 times what it counts
 towards that limit; most take 2 to 15 times as much.
 
 `with_max_item_memory_bytes` limits the memory of one item. All that it takes
