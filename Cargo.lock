@@ -85,7 +85,7 @@ checksum = "6e901a724a9fd2aa266ab483043db8bab67a718e484e0342d6ed281580eb6563"
 dependencies = [
  "fs2",
  "tempfile",
- "thiserror 2.0.24",
+ "thiserror 2.0.26",
  "tokio",
  "uuid",
 ]
@@ -300,7 +300,7 @@ version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "71958f69fb2de856c5dd51ac9377e986ca1aa5919f931bf5395a807277f889a0"
 dependencies = [
- "thiserror 2.0.24",
+ "thiserror 2.0.26",
 ]
 
 [[package]]
@@ -723,7 +723,7 @@ dependencies = [
  "smallvec",
  "static-automata",
  "str-newtype 3.0.1",
- "thiserror 2.0.24",
+ "thiserror 2.0.26",
 ]
 
 [[package]]
@@ -770,7 +770,7 @@ dependencies = [
  "memchr",
  "pct",
  "simdutf8",
- "thiserror 2.0.24",
+ "thiserror 2.0.26",
 ]
 
 [[package]]
@@ -1075,7 +1075,7 @@ dependencies = [
  "jsonld-syntax",
  "jstrict",
  "rdfx",
- "thiserror 2.0.24",
+ "thiserror 2.0.26",
 ]
 
 [[package]]
@@ -1093,7 +1093,7 @@ dependencies = [
  "jstrict",
  "rdfx",
  "smallvec",
- "thiserror 2.0.24",
+ "thiserror 2.0.26",
 ]
 
 [[package]]
@@ -1133,7 +1133,7 @@ dependencies = [
  "rdfx",
  "ryu-js 1.0.4",
  "smallvec",
- "thiserror 2.0.24",
+ "thiserror 2.0.26",
  "tracing",
 ]
 
@@ -1151,7 +1151,7 @@ dependencies = [
  "jstrict",
  "rdfx",
  "smallvec",
- "thiserror 2.0.24",
+ "thiserror 2.0.26",
 ]
 
 [[package]]
@@ -1165,7 +1165,7 @@ dependencies = [
  "jstrict",
  "ld-core",
  "rdfx",
- "thiserror 2.0.24",
+ "thiserror 2.0.26",
  "xsd-rs",
 ]
 
@@ -1184,7 +1184,7 @@ dependencies = [
  "rdfx",
  "smallvec",
  "smol_str",
- "thiserror 2.0.24",
+ "thiserror 2.0.26",
 ]
 
 [[package]]
@@ -1223,7 +1223,7 @@ dependencies = [
  "serde",
  "static-automata",
  "str-newtype 2.0.0",
- "thiserror 2.0.24",
+ "thiserror 2.0.26",
 ]
 
 [[package]]
@@ -1246,7 +1246,7 @@ dependencies = [
  "rdfx",
  "rpds",
  "serde",
- "thiserror 2.0.24",
+ "thiserror 2.0.26",
  "xsd-rs",
 ]
 
@@ -1260,7 +1260,7 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.12",
- "thiserror 2.0.24",
+ "thiserror 2.0.26",
 ]
 
 [[package]]
@@ -1344,7 +1344,7 @@ dependencies = [
  "btree-indexmap",
  "linked-data-derive",
  "rdf-syntax",
- "thiserror 2.0.24",
+ "thiserror 2.0.26",
  "xsd-types",
 ]
 
@@ -1546,7 +1546,7 @@ dependencies = [
  "rdf-structural-model",
  "rhusky",
  "serde",
- "thiserror 2.0.24",
+ "thiserror 2.0.26",
  "tokio",
 ]
 
@@ -1646,7 +1646,7 @@ dependencies = [
  "oxiri",
  "oxrdf",
  "ryu-js 1.0.4",
- "thiserror 1.0.69",
+ "thiserror 2.0.26",
  "tokio",
 ]
 
@@ -1659,7 +1659,7 @@ dependencies = [
  "oxilangtag",
  "oxiri",
  "rand",
- "thiserror 1.0.69",
+ "thiserror 2.0.26",
 ]
 
 [[package]]
@@ -1876,7 +1876,7 @@ dependencies = [
  "serde_bytes",
  "sha2",
  "sort-governor",
- "thiserror 2.0.24",
+ "thiserror 2.0.26",
 ]
 
 [[package]]
@@ -1905,7 +1905,7 @@ dependencies = [
  "sophia_jsonld",
  "sort-governor",
  "stacker",
- "thiserror 2.0.24",
+ "thiserror 2.0.26",
  "tokio",
  "xsd-datatypes",
 ]
@@ -1922,7 +1922,7 @@ dependencies = [
  "memory-budget",
  "rdf-structural-model",
  "rdf-winnow",
- "thiserror 2.0.24",
+ "thiserror 2.0.26",
  "tokio",
  "winnow",
 ]
@@ -1937,7 +1937,7 @@ dependencies = [
  "iri-rfc3987",
  "rhusky",
  "serde",
- "thiserror 2.0.24",
+ "thiserror 2.0.26",
 ]
 
 [[package]]
@@ -2016,7 +2016,7 @@ dependencies = [
  "raw-btree 0.4.0",
  "replace_with",
  "slab",
- "thiserror 2.0.24",
+ "thiserror 2.0.26",
 ]
 
 [[package]]
@@ -2310,7 +2310,7 @@ dependencies = [
  "serde",
  "sophia_bcp47",
  "sophia_iri",
- "thiserror 2.0.24",
+ "thiserror 2.0.26",
 ]
 
 [[package]]
@@ -2322,7 +2322,7 @@ dependencies = [
  "mownstr",
  "regex",
  "serde",
- "thiserror 2.0.24",
+ "thiserror 2.0.26",
 ]
 
 [[package]]
@@ -2334,7 +2334,7 @@ dependencies = [
  "oxiri",
  "regex",
  "serde",
- "thiserror 2.0.24",
+ "thiserror 2.0.26",
 ]
 
 [[package]]
@@ -2352,7 +2352,7 @@ dependencies = [
  "sophia_api",
  "sophia_iri",
  "sophia_term",
- "thiserror 2.0.24",
+ "thiserror 2.0.26",
  "tokio",
 ]
 
@@ -2377,7 +2377,7 @@ dependencies = [
  "rhusky",
  "rmp-serde",
  "serde",
- "thiserror 2.0.24",
+ "thiserror 2.0.26",
  "tokio",
  "tracing",
  "uuid",
@@ -2415,7 +2415,7 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 2.0.119",
- "thiserror 2.0.24",
+ "thiserror 2.0.26",
 ]
 
 [[package]]
@@ -2530,7 +2530,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f4b329435c3f08287c109b35a2be639bb5502c82c5d38d5edea1d5e9ffd4c0c7"
 dependencies = [
  "itoa",
- "thiserror 2.0.24",
+ "thiserror 2.0.26",
 ]
 
 [[package]]
@@ -2544,11 +2544,11 @@ dependencies = [
 
 [[package]]
 name = "thiserror"
-version = "2.0.24"
+version = "2.0.26"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c21300cb2a837045128c2d4c73955e9e85128ad08d789c1b41c24ee1b116d8d6"
+checksum = "eed097e7ea265c0cc610729d5a2542355ca5767d9611d32047dd348bb81eb622"
 dependencies = [
- "thiserror-impl 2.0.24",
+ "thiserror-impl 2.0.26",
 ]
 
 [[package]]
@@ -2564,9 +2564,9 @@ dependencies = [
 
 [[package]]
 name = "thiserror-impl"
-version = "2.0.24"
+version = "2.0.26"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a34eeede7ab47a68da2c8682932c532f95f05d48040854615b1abea0beb3f2a1"
+checksum = "9123361536d497a5b4cf8fec9ff0206aeeb0279cf109811f238a64a956fa8e16"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -2594,9 +2594,9 @@ checksum = "9e1c906769ad99c88eaa54e728060edef082f8e358ff32030cb7c7d315e81109"
 
 [[package]]
 name = "tokio"
-version = "1.55.0"
+version = "1.55.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ecb21a858e7bdbe77dd1bc4a733743458aa1264d26f127ee7de297c57de2af1e"
+checksum = "a24fcb985fb3225094813ef0a31bf46ac93c9cae3c875f0930cf111b55c347ec"
 dependencies = [
  "bytes",
  "pin-project-lite",
@@ -2871,7 +2871,7 @@ dependencies = [
  "ordered-float",
  "pretty_dtoa",
  "tempora",
- "thiserror 2.0.24",
+ "thiserror 2.0.26",
 ]
 
 [[package]]
