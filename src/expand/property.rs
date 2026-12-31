@@ -102,10 +102,7 @@ impl Expander<'_> {
         };
         let mut result = Vec::new();
         for (language, values) in map {
-            let none = language == "@none"
-                || active
-                    .expand_iri_borrowed(language, false, true)
-                    .is_some_and(|name| name == "@none");
+            let none = active.is_alias_of(language, "@none");
             for item in values.items() {
                 let JsonValue::String(_) = item else {
                     if *item == JsonValue::Null {

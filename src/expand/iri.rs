@@ -94,12 +94,11 @@ pub(crate) fn ends_with_gen_delim(value: &str) -> bool {
 /// base the text is kept.
 pub(crate) fn resolve(reference: &str, base: Option<&Iri<String>>) -> String {
     match base {
+        // Nothing of the base is used, so it need not be read.
+        Some(_) if has_scheme(reference) => {
+            Reference::parse(reference).resolve(&Reference::default())
+        }
         Some(base) => Reference::parse(reference).resolve(&Reference::parse(base.as_str())),
         None => reference.to_owned(),
     }
-}
-
-/// Resolve to an absolute IRI, failing when the result is not absolute.
-pub(crate) fn resolve_absolute(reference: &str, base: Option<&Iri<String>>) -> Option<Iri<String>> {
-    Iri::parse_owned(resolve(reference, base)).ok()
 }

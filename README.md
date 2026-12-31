@@ -608,6 +608,13 @@ or names use one text of 500 KB:
 | a `@vocab` or prefix, with one name in 400 nodes | 6 MiB | read |
 | a `@vocab`, prefix or `@base`, with 400 different names in one item | 39 MiB | refused at 31 MiB |
 
+`with_max_resolved_iri_bytes` limits each single IRI that is longer than what the
+document has in its place, because a term, a prefix, `@vocab` or a base adds to
+it. A longer one gets `ResourceLimit::ResolvedIri`. An IRI that is written in full
+has only the limit of a value. When the base itself is longer than the setting,
+a relative reference gets `ResourceLimit::BaseIri`. By default there is no such
+limit.
+
 Ordinary documents stay far below the limit. Expansion adds 0.5 MiB to the
 vocabulary of schema.org, a file of 1.5 MB, and 19 MiB to an item with 720,000
 short references to a namespace of 30 bytes.

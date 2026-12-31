@@ -8,6 +8,7 @@ use super::previous::Previous;
 use super::term::{Direction, TermDefinition};
 use super::terms::Terms;
 use crate::expand::iri::{KeywordSet, is_blank};
+use crate::expand::resolved_limit::ResolvedLimit;
 use crate::loss::DataLoss;
 use crate::reader::ProcessingMode;
 
@@ -33,6 +34,7 @@ pub(crate) struct ActiveContext {
     pub(crate) data_loss: DataLoss,
     /// Whether a term needs no simple definition to be a prefix.
     pub(crate) expanded_term_prefixes: bool,
+    pub(crate) resolved: ResolvedLimit,
 }
 
 impl ActiveContext {
@@ -56,7 +58,14 @@ impl ActiveContext {
             keywords,
             data_loss,
             expanded_term_prefixes,
+            resolved: ResolvedLimit::default(),
         }
+    }
+
+    /// This context with a limit on what names in it may expand to.
+    pub(crate) fn within(mut self, resolved: ResolvedLimit) -> Self {
+        self.resolved = resolved;
+        self
     }
 
     pub(crate) fn term(&self, name: &str) -> Option<&TermDefinition> {
@@ -91,5 +100,6 @@ impl ActiveContext {
             self.data_loss,
             self.expanded_term_prefixes,
         )
+        .within(self.resolved)
     }
 }

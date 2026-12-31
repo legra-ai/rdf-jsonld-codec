@@ -10,6 +10,7 @@ mod keyword;
 mod object;
 mod property;
 mod reference;
+pub(crate) mod resolved_limit;
 mod scope;
 mod triple;
 mod value;

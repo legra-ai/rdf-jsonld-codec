@@ -10,7 +10,7 @@ use super::scope_memo::Source;
 use super::{ActiveContext, ContextMemo, ContextSteps, Direction, RemoteStore};
 use crate::error::JsonLdErrorCode as Code;
 use crate::expand::halt::{Expanded, Halt};
-use crate::expand::iri::{has_scheme, is_absolute, is_blank, resolve, resolve_absolute};
+use crate::expand::iri::{has_scheme, is_absolute, is_blank, resolve};
 use crate::json::{JsonObject, JsonValue};
 use crate::limits::ReadLimits;
 use crate::losses::LossTally;
@@ -156,7 +156,7 @@ impl ContextProcessor<'_> {
         remote: &mut Vec<String>,
         flags: ProcessFlags,
     ) -> Expanded<ActiveContext> {
-        let Some(url) = resolve_absolute(reference, base_url.map(Arc::as_ref)) else {
+        let Some(url) = self.url(reference, base_url)? else {
             return Err(Halt::code(Code::LoadingRemoteContextFailed, reference));
         };
         if !flags.validate_scoped && remote.iter().any(|seen| seen == url.as_str()) {
@@ -194,12 +194,6 @@ impl ContextProcessor<'_> {
         };
         remote.pop();
         processed
-    }
-
-    /// Take the steps for resolving a reference to `url`.
-    fn take_url(&self, url: &Iri<String>, base_url: Option<&Arc<Iri<String>>>) -> Expanded<()> {
-        let base = base_url.map_or(0, |base| base.as_str().len());
-        self.steps.take_text(url.as_str().len() + base)
     }
 
     pub(crate) fn load(&self, url: &Iri<String>) -> Expanded<Arc<super::RemoteDocumentBody>> {
@@ -249,7 +243,7 @@ impl ContextProcessor<'_> {
                 }
                 JsonValue::String(text) => {
                     let base = match &result.base {
-                        Some(current) => resolve_absolute(text, Some(current)),
+                        Some(current) => result.resolved.resolve_absolute(text, Some(current))?,
                         None if has_scheme(text) => None,
                         None => return Err(invalid(text)),
                     };
@@ -284,7 +278,7 @@ impl ContextProcessor<'_> {
                 JsonValue::String(text) if !result.is_1_0() && !result.has_ignored_prefix(text) => {
                     Some(
                         result
-                            .expand_iri(text, true, true)
+                            .expand_iri(text, true, true)?
                             .unwrap_or_default()
                             .into(),
                     )
@@ -370,7 +364,7 @@ impl ContextProcessor<'_> {
         let JsonValue::String(reference) = import else {
             return Err(Halt::code(Code::InvalidImportValue, "@import"));
         };
-        let url = resolve_absolute(reference, base_url.map(Arc::as_ref)).ok_or_else(|| {
+        let url = self.url(reference, base_url)?.ok_or_else(|| {
             Halt::code(
                 Code::LoadingRemoteContextFailed,
                 resolve(reference, base_url.map(Arc::as_ref)),

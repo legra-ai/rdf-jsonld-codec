@@ -19,6 +19,12 @@ pub enum ResourceLimit {
     ContextSteps { limit: usize },
     #[error("expansion adds more than {limit} bytes to the text of one JSON-LD item")]
     ExpandedBytes { limit: usize },
+    /// An IRI that is longer than what the document has in its place.
+    #[error("an expanded IRI exceeds {limit} bytes")]
+    ResolvedIri { limit: usize },
+    /// The base itself is longer than an IRI may be that it makes longer.
+    #[error("the base IRI exceeds {limit} bytes, so nothing is resolved against it")]
+    BaseIri { limit: usize },
 }
 
 /// Failure to produce the next complete RDF quad.

@@ -252,7 +252,8 @@ impl<R: AsyncRead + Unpin, L: DocumentLoader> JsonLdReader<R, L> {
             },
             options.data_loss,
             options.expanded_term_prefixes,
-        );
+        )
+        .within(options.limits.max_resolved_iri_bytes);
         let pending = match &options.expand_context {
             None => None,
             Some(ExpandContext::Iri(iri)) => Some(Unit::CallerContext(JsonValue::String(
