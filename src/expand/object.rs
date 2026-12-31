@@ -96,7 +96,7 @@ impl Expander<'_> {
             property,
             base_url,
             json_type,
-            result: JsonObject::with_capacity(element.len()),
+            result: JsonObject::with_room(element.len(), self.memory)?,
             nests: BTreeSet::new(),
         };
         self.entries(&mut entries, element)?;
@@ -211,7 +211,8 @@ impl Expander<'_> {
             }
         } else if let Some(kind) = result.get_mut("@type") {
             if !matches!(kind, JsonValue::Array(_)) {
-                *kind = JsonValue::array(vec![std::mem::replace(kind, JsonValue::Null)]);
+                let first = std::mem::replace(kind, JsonValue::Null);
+                *kind = JsonValue::single(first, self.memory)?;
             }
         } else if result.contains_key("@set") || result.contains_key("@list") {
             if result
@@ -222,6 +223,7 @@ impl Expander<'_> {
                 return Err(Halt::code(Code::InvalidSetOrListObject, "@set or @list"));
             }
             if let Some(set) = result.remove("@set") {
+                self.memory.release(result.place_bytes());
                 return Ok(set);
             }
         }

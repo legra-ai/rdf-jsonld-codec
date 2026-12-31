@@ -19,7 +19,7 @@ mod terms;
 mod tree;
 
 pub(crate) use active::ActiveContext;
-pub(crate) use iri_expand::split_compact;
+pub(crate) use iri_expand::{concat, split_compact};
 pub(crate) use memo::ContextMemo;
 pub(crate) use name_memo::NameMemo;
 pub(crate) use previous::Previous;

@@ -21,6 +21,9 @@ use crate::losses::LossLog;
 pub(super) struct ItemRoom {
     pub(super) taken: usize,
     pub(super) limit: usize,
+    /// The memory that it takes, and may take.
+    pub(super) held: usize,
+    pub(super) most_held: usize,
 }
 
 /// Reads bytes only when the lexer needs them, straight into its window.
@@ -154,6 +157,7 @@ impl<R: AsyncRead + Unpin> EventSource<R> {
         &mut self,
         room: ItemRoom,
     ) -> Result<Option<JsonEvent>, DecodeError> {
+        self.lexer.limit_text(room.text());
         loop {
             match self.lexer.next() {
                 Ok(Step::Event(event)) => return self.exact(event).map(Some),
@@ -165,24 +169,39 @@ impl<R: AsyncRead + Unpin> EventSource<R> {
     }
 
     /// Whether the string or name that is being read takes more than `room`.
-    fn exceeds(&self, room: ItemRoom) -> bool {
+    fn exceeds(&self, room: ItemRoom) -> Option<ResourceLimit> {
         let text = self.lexer.unfinished_text();
-        text > 0 && room.taken.saturating_add(JsonValue::weight(text)) > room.limit
+        if text == 0 {
+            None
+        } else if room.taken.saturating_add(JsonValue::weight(text)) > room.limit {
+            Some(ResourceLimit::ItemBytes { limit: room.limit })
+        } else if room.held.saturating_add(text) > room.most_held {
+            Some(ResourceLimit::ItemMemory {
+                limit: room.most_held,
+            })
+        } else {
+            None
+        }
+    }
+
+    /// The bytes of memory that new names took since this was last asked.
+    pub(super) const fn take_name_bytes(&mut self) -> usize {
+        self.lexer.take_name_bytes()
     }
 
     /// A token that is too long for the item and for a token exceeds the item,
     /// as it does when it arrives in pieces.
     fn refused(&self, error: JsonSyntaxError, room: ItemRoom) -> DecodeError {
-        match error {
-            JsonSyntaxError::ValueLimit { .. } if self.exceeds(room) => room.exceeded(),
-            error => DecodeError::Json(error),
+        match (&error, self.exceeds(room)) {
+            (JsonSyntaxError::ValueLimit { .. }, Some(limit)) => DecodeError::ResourceLimit(limit),
+            _ => DecodeError::Json(error),
         }
     }
 
     /// Read the next input, if what is being read can still fit in `room`.
     pub(super) async fn fill_item(&mut self, room: ItemRoom) -> Result<(), DecodeError> {
-        if self.exceeds(room) {
-            return Err(room.exceeded());
+        if let Some(limit) = self.exceeds(room) {
+            return Err(DecodeError::ResourceLimit(limit));
         }
         self.fill().await
     }
@@ -201,6 +220,7 @@ impl<R: AsyncRead + Unpin> EventSource<R> {
     /// The next event already in the window, without reading: `None` when
     /// more input is needed, and an error at the end of the document.
     pub(super) fn buffered(&mut self, room: ItemRoom) -> Result<Option<JsonEvent>, DecodeError> {
+        self.lexer.limit_text(room.text());
         match self
             .lexer
             .next()
@@ -233,16 +253,21 @@ impl<R: AsyncRead + Unpin> EventSource<R> {
 }
 
 impl ItemRoom {
+    /// The most text that fits.
+    const fn text(self) -> usize {
+        self.most_held.saturating_sub(self.held)
+    }
+}
+
+#[cfg(feature = "document-writer")]
+impl ItemRoom {
     /// For a text without items.
-    #[cfg(feature = "document-writer")]
     const ENDLESS: Self = Self {
         taken: 0,
         limit: usize::MAX,
+        held: 0,
+        most_held: usize::MAX,
     };
-
-    const fn exceeded(self) -> DecodeError {
-        DecodeError::ResourceLimit(ResourceLimit::ItemBytes { limit: self.limit })
-    }
 }
 
 fn read_error(error: io::Error) -> DecodeError {

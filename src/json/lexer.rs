@@ -51,6 +51,8 @@ pub(crate) struct JsonLexer {
     /// The integers that their doubles do not equal.
     rounded: LossLog,
     keeps_integers: bool,
+    /// The most text that the next string or name may have.
+    text_room: usize,
     places_names: bool,
     places_bases: bool,
     /// Where the last token starts in the window.
@@ -75,6 +77,7 @@ impl JsonLexer {
             names: buffers.names,
             rounded: LossLog::default(),
             keeps_integers: false,
+            text_room: usize::MAX,
             places_names: false,
             places_bases: false,
             token: 0,
@@ -168,6 +171,16 @@ impl JsonLexer {
             [b'"', ..] => self.partial.text,
             _ => 0,
         }
+    }
+
+    /// Let the next string or name have no more than `bytes` of text.
+    pub(crate) const fn limit_text(&mut self, bytes: usize) {
+        self.text_room = bytes;
+    }
+
+    /// The bytes of memory that new names took since this was last asked.
+    pub(crate) const fn take_name_bytes(&mut self) -> usize {
+        self.names.take_new_bytes()
     }
 
     /// Make [`Self::position_of`] cheap for where this lexer has got to. After
@@ -364,10 +377,16 @@ impl JsonLexer {
                     None => self.names.key(name),
                 }
             }
-            StringToken::Decoded(name) if self.places(name.as_bytes()) => {
-                Key::from(name).placed(self.window.count_to(start))
+            StringToken::Decoded(name) => {
+                let place = self
+                    .places(name.as_bytes())
+                    .then(|| self.window.count_to(start));
+                let key = self.names.new_key(Key::from(name));
+                match place {
+                    Some(place) => self.names.place(key, place),
+                    None => key,
+                }
             }
-            StringToken::Decoded(name) => Key::from(name),
         };
         self.expect = Expect::Colon;
         Ok(Step::Event(JsonEvent::Key(key)))
@@ -453,7 +472,7 @@ impl JsonLexer {
         let bounded = &window[..window.len().min(most.saturating_add(1))];
         let is_cut = bounded.len() < window.len();
         match scanner(bounded, self.complete && !is_cut, &mut self.partial) {
-            Scan::Done(token, length) if length <= most => {
+            Scan::Done(token, length) if length <= most && self.partial.text <= self.text_room => {
                 self.window.position += length;
                 self.partial.seen = 0;
                 self.partial.text = 0;

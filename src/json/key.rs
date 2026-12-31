@@ -126,7 +126,7 @@ impl Key {
     }
 
     /// What this key takes of memory for its place besides itself.
-    pub(super) fn place_bytes(&self) -> usize {
+    pub(crate) fn place_bytes(&self) -> usize {
         match &self.0 {
             // The two counts of an `Arc`, and what it holds.
             Repr::Placed(_, place) if place.is_first => {

@@ -528,7 +528,8 @@ document and come on top:
 | --- | --- |
 | A JSON token longer than the window, which grows to hold it | `with_max_value_bytes`, 1 MiB by default |
 | The item being read | `with_max_item_bytes`, 16 MiB by default: its text and 16 bytes for each token, names too. A name or string that is too much is refused while it is being read |
-| Its expansion, and the statements walked from it | the item, and `with_max_expanded_bytes` for the text that expansion adds, which [grows](#limits-that-grow) by default |
+| Its expansion, and the statements walked from it | the item, and `with_max_expanded_bytes` for the text that expansion adds, which [grows](#limits-that-grow) by default. Together with the item up to about 40 times what the item counts |
+| All of that for one item, if you want a limit in bytes of memory | `with_max_item_memory_bytes`, which has no default |
 | Active contexts in use, with those they nest in, and the remembered results of contexts of terms and of other documents; besides them one other context | `with_max_context_bytes`, which [grows](#limits-that-grow) by default |
 | Remote contexts loaded for the document | the `ContextLimits` of the resolver, which also has a cache of its own |
 | Member names, vocabulary expansions and predicate IRIs seen | 1024 entries, and 1 MiB of names, in each of three tables, fixed |
@@ -555,6 +556,27 @@ terms, and the next one the time that they take.
 A term can be defined with another, and that with a third. Such a chain has at
 most 256 terms (`ReadLimits::MAX_TERM_CHAIN`), also where it goes on in the context
 of a term. Chains in real contexts have two or three.
+
+### Memory of one item
+
+`with_max_item_bytes` limits the size of an item, not the memory that it takes.
+An item of many small values takes the most for its size: each value has a place
+in the parsed item and in the expanded one, and a string can get a language and a
+direction from its context. So an item takes up to about 40 times what it counts
+towards that limit; most take 2 to 15 times as much.
+
+`with_max_item_memory_bytes` limits the memory of one item. All that it takes
+counts before it is taken, also the second place of a list while it grows. An item
+that needs more gets `ResourceLimit::ItemMemory`, before any of its statements.
+There is no such limit by default. The count does not depend on how the input
+arrives, nor on documents that were read before. A JSON literal in the form of
+RFC 8785 counts up to about three times what it takes while it is written.
+
+The nodes of a top-level `@graph` may take a quarter of this limit while they wait
+for the end of the array. A larger array streams, and then no member may follow it:
+a `@context` or `@id` after it is refused with `DecodeError::StreamingOrder` and its
+position. The statements before that error were made without that member, so do not
+keep them. Put `@context` first and `@graph` last, or set a higher limit.
 
 ### Time for contexts
 

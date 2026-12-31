@@ -127,6 +127,8 @@ fn escaped(
         match byte {
             b'"' => {
                 partial.text = decoded.len();
+                // It is kept, and takes the same however the input was cut.
+                decoded.shrink_to_fit();
                 return match String::from_utf8(decoded) {
                     Ok(text) => Scan::Done(StringToken::Decoded(text), index + 1),
                     Err(_) => Scan::Invalid(JsonSyntaxReason::InvalidUtf8, index),

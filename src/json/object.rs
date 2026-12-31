@@ -10,10 +10,13 @@ use crate::expand::iri::TRIPLE;
 
 /// Most members kept in the sorted vector; a larger object moves to a
 /// B-tree so that inserts stay logarithmic.
-const SMALL: usize = 32;
+pub(super) const SMALL: usize = 32;
 
 /// Most members searched by a linear scan.
-const LINEAR: usize = 8;
+pub(super) const LINEAR: usize = 8;
+
+/// A member of an object.
+pub(super) type Member = (Key, JsonValue);
 
 /// A JSON object with members in UTF-8 key order; a repeated key keeps its
 /// last value.
@@ -40,9 +43,9 @@ impl Default for Repr {
 }
 
 #[derive(Clone)]
-enum Members {
+pub(super) enum Members {
     // bounded: at most SMALL members.
-    Small(Vec<(Key, JsonValue)>),
+    Small(Vec<Member>),
     // bounded: by the item byte limit of the tree it belongs to.
     Large(BTreeMap<Key, JsonValue>),
 }
@@ -148,7 +151,7 @@ impl JsonObject {
 
     /// The members, which this object then no longer shares.
     #[inline]
-    fn members_mut(&mut self) -> &mut Members {
+    pub(super) fn members_mut(&mut self) -> &mut Members {
         if let Repr::Shared(members) = &mut self.0 {
             let own = std::mem::take(Arc::make_mut(members));
             self.0 = Repr::Own(own);
@@ -160,7 +163,7 @@ impl JsonObject {
     }
 
     /// The insertion position of `key` among sorted `members`.
-    fn find(members: &[(Key, JsonValue)], key: &str) -> Result<usize, usize> {
+    pub(super) fn find(members: &[(Key, JsonValue)], key: &str) -> Result<usize, usize> {
         members.binary_search_by(|(name, _)| name.as_str().cmp(key))
     }
 

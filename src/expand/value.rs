@@ -42,7 +42,7 @@ impl Expander<'_> {
         };
         if let (Some(vocab), Some(text)) = (vocab, value.as_str()) {
             let id = (Key::from("@id"), self.reference(active, text, vocab)?);
-            return Ok(JsonValue::Object(JsonObject::from([id])));
+            return Ok(JsonValue::Object(JsonObject::of([id], self.memory)?));
         }
         let typed =
             type_mapping.filter(|kind| !matches!(kind.as_str(), "@id" | "@vocab" | "@none"));
@@ -66,6 +66,7 @@ impl Expander<'_> {
             + usize::from(typed.is_some())
             + usize::from(language.is_some())
             + usize::from(direction.is_some());
+        self.memory.hold(JsonObject::list_bytes(count))?;
         // bounded: a value object has at most three of its four members.
         let mut members = Vec::with_capacity(count);
         if let Some(kind) = typed {
@@ -80,7 +81,7 @@ impl Expander<'_> {
             let direction = Key::from(direction.as_str());
             members.push((Key::from("@direction"), JsonValue::Shared(direction)));
         }
-        members.push((Key::from("@value"), value.clone()));
+        members.push((Key::from("@value"), value.held_copy(self.memory)?));
         Ok(JsonValue::object(members))
     }
 }

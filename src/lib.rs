@@ -18,6 +18,7 @@ mod limit;
 mod limits;
 mod loss;
 mod losses;
+mod memory;
 mod rdf;
 mod reader;
 mod stack;
