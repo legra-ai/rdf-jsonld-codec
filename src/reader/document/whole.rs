@@ -13,7 +13,7 @@ use super::super::input::EventSource;
 use super::super::unit::Unit;
 use super::super::{DecodeError, ResourceLimit};
 use super::{Document, Phase};
-use crate::json::{JsonEvent, JsonValue, Key};
+use crate::json::{JsonEvent, JsonValue, Key, TreeBuilder};
 
 /// What was retained of an object when it began to stream.
 #[derive(Default)]
@@ -43,6 +43,17 @@ struct Members {
 }
 
 impl Members {
+    /// Count `bytes` more, for a name or the bracket of an array.
+    fn count(&mut self, bytes: usize, limit: usize) -> Result<(), DecodeError> {
+        self.bytes = self.bytes.saturating_add(bytes);
+        if self.bytes > limit {
+            return Err(DecodeError::ResourceLimit(ResourceLimit::ItemBytes {
+                limit,
+            }));
+        }
+        Ok(())
+    }
+
     /// Whether a `@graph` that comes next may stream: it is the default
     /// graph so far, and its context, if any, is known.
     fn allow_streaming(&self) -> bool {
@@ -71,9 +82,13 @@ impl Document {
     ) -> Result<Unit, DecodeError> {
         let mut members = Members::default();
         loop {
-            match Self::event(source).await? {
+            match Self::event(source, self.room(members.bytes)).await? {
                 JsonEvent::Key(key) => {
-                    let first = Self::event(source).await?;
+                    members.count(
+                        TreeBuilder::weight_of_name(&key),
+                        self.limits.max_item_bytes,
+                    )?;
+                    let first = Self::event(source, self.room(members.bytes)).await?;
                     let value = if key.as_str() == "@graph" && first == JsonEvent::StartArray {
                         match self.graph_array(source, &mut members).await? {
                             Graph::Whole(items) => items,
@@ -117,15 +132,22 @@ impl Document {
         let streams = members.allow_streaming();
         // bounded: by the item limit and one more item.
         let mut items = Vec::new();
+        let bracket = JsonValue::weight(0);
+        if !streams {
+            members.count(bracket, limit)?;
+        }
         loop {
-            let first = Self::event(source).await?;
+            let before = if streams { 0 } else { members.bytes };
+            let first = Self::event(source, self.room(before)).await?;
             if first == JsonEvent::EndArray {
+                if !streams {
+                    members.count(bracket, limit)?;
+                }
                 return Ok(Graph::Whole(JsonValue::array(items)));
             }
             // An item of an array that may stream has the whole limit to
             // itself, as it will have once the array streams.
-            self.builder
-                .count_first(if streams { 0 } else { members.bytes });
+            self.builder.count_first(before);
             items.push(self.tree(source, first, None).await?);
             let counted = self.builder.last_bytes();
             members.bytes = if streams {
@@ -133,12 +155,7 @@ impl Document {
             } else {
                 counted
             };
-            if members.bytes > limit {
-                if !streams {
-                    return Err(DecodeError::ResourceLimit(ResourceLimit::ItemBytes {
-                        limit,
-                    }));
-                }
+            if streams && members.bytes > limit {
                 self.backlog = Backlog {
                     context: members.list.pop().map(|(_, context)| context),
                     members: items.into_iter(),

@@ -7,7 +7,7 @@ use std::sync::Arc;
 use iri_rfc3987::Iri;
 use tokio::io::AsyncRead;
 
-use super::input::EventSource;
+use super::input::{EventSource, ItemRoom};
 use super::unit::{Outcome, Unit};
 use super::{DecodeError, InputForm, ResourceLimit};
 use crate::expand::context::{
@@ -216,7 +216,7 @@ impl Document {
             return Ok(Next::Unit(unit));
         }
         loop {
-            let Some(event) = source.next().await? else {
+            let Some(event) = source.next_of_item(self.room(0)).await? else {
                 self.phase = Phase::End;
                 return Ok(Next::End);
             };
@@ -277,14 +277,14 @@ impl Document {
     ) -> Result<Option<Next>, DecodeError> {
         match &*key {
             "@context" if !context_seen => {
-                let event = Self::event(source).await?;
+                let event = Self::event(source, self.room(0)).await?;
                 let context = self.tree(source, event, None).await?;
                 self.phase = Phase::Object { context_seen: true };
                 Ok(Some(Next::Unit(Unit::Context(
                     context.into_shared_context(),
                 ))))
             }
-            "@graph" => match Self::event(source).await? {
+            "@graph" => match Self::event(source, self.room(0)).await? {
                 JsonEvent::StartArray => {
                     self.phase = Phase::Graph;
                     Ok(None)
@@ -304,10 +304,21 @@ impl Document {
         }
     }
 
+    /// The room of an item that has `taken` bytes of it.
+    const fn room(&self, taken: usize) -> ItemRoom {
+        ItemRoom {
+            taken,
+            limit: self.limits.max_item_bytes,
+        }
+    }
+
+    /// The next event of an item that has no more than `room`.
     async fn event<R: AsyncRead + Unpin>(
         source: &mut EventSource<R>,
+        room: ItemRoom,
     ) -> Result<JsonEvent, DecodeError> {
-        source.next().await?.ok_or(DecodeError::Json(
+        let event = source.next_of_item(room).await?;
+        event.ok_or(DecodeError::Json(
             crate::json::JsonSyntaxError::UnexpectedEof,
         ))
     }
@@ -329,12 +340,12 @@ impl Document {
         }
         // Events already in the window are assembled without awaiting.
         loop {
-            while let Some(event) = source.buffered()? {
+            while let Some(event) = source.buffered(self.room(self.builder.bytes()))? {
                 if let Some(value) = self.builder.push(event).map_err(tree_error)? {
                     return Ok(value);
                 }
             }
-            source.fill().await?;
+            source.fill_item(self.room(self.builder.bytes())).await?;
         }
     }
 }

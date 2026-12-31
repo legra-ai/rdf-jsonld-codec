@@ -69,6 +69,14 @@ impl Partial {
         next
     }
 
+    /// The bytes of text in the part of a string that was seen.
+    pub(super) fn text(&self) -> usize {
+        match &self.decoded {
+            Some(decoded) => decoded.len(),
+            None => self.seen.saturating_sub(1),
+        }
+    }
+
     /// Go on at `seen` when there is more of the token.
     fn pause<T>(&mut self, seen: usize) -> Scan<T> {
         self.seen = seen;
