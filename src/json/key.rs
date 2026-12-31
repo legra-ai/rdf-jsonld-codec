@@ -10,6 +10,7 @@ use std::sync::Arc;
 use rdf_structural_model::DocumentPosition;
 
 use crate::expand::iri::KEYWORDS;
+use crate::memory::ItemMemory;
 
 /// An object member name. Expansion writes keyword members such as `@id`
 /// and `@value` on every node and value object; those borrow a static name.
@@ -92,6 +93,17 @@ impl Key {
         KEYWORDS.iter().find(|keyword| **keyword == name)
     }
 
+    /// The most that this name takes besides the key.
+    pub(super) fn retained_bytes(&self) -> usize {
+        match &self.0 {
+            Repr::Static(_) | Repr::PlacedKeyword(..) => 0,
+            Repr::Shared(name) => ItemMemory::shared(name.len()),
+            Repr::Placed(name, _) => {
+                ItemMemory::shared(name.len()) + ItemMemory::shared(size_of::<Arc<str>>())
+            }
+        }
+    }
+
     /// This name, written at `place`. A name that is neither a keyword nor
     /// placed before takes an allocation; [`Self::thin_at`] takes none.
     pub(crate) fn placed(self, place: DocumentPosition) -> Self {
@@ -126,7 +138,7 @@ impl Key {
     }
 
     /// What this key takes of memory for its place besides itself.
-    pub(super) fn place_bytes(&self) -> usize {
+    pub(crate) fn place_bytes(&self) -> usize {
         match &self.0 {
             // The two counts of an `Arc`, and what it holds.
             Repr::Placed(_, place) if place.is_first => {

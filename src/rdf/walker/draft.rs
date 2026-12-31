@@ -2,7 +2,7 @@
 
 use rdf_structural_model::{DatatypeOrigin, GraphName, Quad, Triple};
 
-use super::{GraphRef, Predicate, RdfWalker, Task};
+use super::{GraphRef, List, Predicate, RdfWalker, Task};
 use crate::rdf::literal::{LiteralDraft, Word};
 use crate::rdf::{Node, ObjectTerm, Statement, TripleTerm};
 
@@ -15,6 +15,12 @@ pub(super) enum NodeDraft {
     /// The shared predicate of the edges task at an index.
     Predicate(usize),
     Word(Word),
+    /// The next cell of the list on top.
+    Cell,
+    /// The item that waits last in the list on top.
+    Waiting,
+    /// The subject of the statement that waits after this one.
+    OfNext,
 }
 
 /// The object of a waiting statement.
@@ -142,12 +148,28 @@ impl RdfWalker {
                 _ => unreachable!("the task has a shared predicate"),
             },
             NodeDraft::Word(word) => self.policy.constants.vocabulary.node(*word),
+            NodeDraft::Cell => self.list().and_then(List::cell).expect("a next cell"),
+            NodeDraft::Waiting => {
+                let node = self.list().and_then(List::last_waiting);
+                node.expect("a well-formed node that waits")
+            }
+            NodeDraft::OfNext => self.node(&self.ready[1].subject),
+        }
+    }
+
+    /// The list on top.
+    fn list(&self) -> Option<&List> {
+        match self.tasks.last() {
+            Some(Task::List(list)) => Some(list),
+            _ => None,
         }
     }
 
     fn own(&self, draft: NodeDraft) -> Node {
         match draft {
             NodeDraft::Own(node) => node,
+            // This one was taken off the front already.
+            NodeDraft::OfNext => self.node(&self.waiting().subject).clone(),
             other => self.node(&other).clone(),
         }
     }

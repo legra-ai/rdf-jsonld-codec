@@ -17,6 +17,7 @@ pub struct ReadLimits {
     pub(crate) max_depth: usize,
     pub(crate) max_value_bytes: usize,
     pub(crate) max_item_bytes: usize,
+    pub(crate) max_item_memory_bytes: Option<usize>,
     pub(crate) max_context_terms: Option<usize>,
     pub(crate) max_context_steps: Option<usize>,
     pub(crate) max_context_bytes: Allowance,
@@ -32,6 +33,7 @@ impl Default for ReadLimits {
             max_depth: 256,
             max_value_bytes: 1024 * 1024,
             max_item_bytes: 16 * 1024 * 1024,
+            max_item_memory_bytes: None,
             max_context_terms: None,
             max_context_steps: None,
             max_context_bytes: Allowance::Growing,
@@ -69,6 +71,12 @@ impl ReadLimits {
         Ok(self)
     }
 
+    /// The most terms in a chain where each is defined with the next, as in
+    /// `{"a": "b:a", "b": "c:b", "c": "urn:c:"}`. It goes on in the context of
+    /// a term. Such chains have two or three terms; a longer one than this is
+    /// [`crate::ResourceLimit::TermChain`].
+    pub const MAX_TERM_CHAIN: usize = 256;
+
     /// The highest [`Self::with_max_depth`]. Documents nested this deep are
     /// read within a 2 MiB stack, which grows on the heap; the README says by
     /// how much.
@@ -101,7 +109,51 @@ impl ReadLimits {
         self
     }
 
-    /// Most term definitions in one active context. By default there is no such
+    /// Most memory of one item, as it is parsed and expanded. By default there is
+    /// no such limit: then [`Self::with_max_item_bytes`] bounds it at a
+    /// multiple, up to about 30 times. Items of many small values take
+    /// the most.
+    ///
+    /// A JSON literal in the form of RFC 8785 counts up to about three times what it
+    /// takes while it is written.
+    ///
+    /// All that the item takes counts before it is taken: its text, the places of
+    /// its members and values, and larger places while a list moves to one. So
+    /// one long literal can take most of the limit, and many small members reach
+    /// it with little text. A value that expands to null gives back all that it
+    /// held. What the reader keeps from item to item is not a part
+    /// of it, such as its input window and tables of names, and neither are
+    /// processed contexts, which have [`Self::with_max_context_bytes`].
+    ///
+    /// The nodes of a top-level `@graph` wait for its end, for an `@id` can follow
+    /// that names it. They may take a quarter of the limit, besides the node that
+    /// is being read. With more, the array streams as it does when it is larger
+    /// than an item, and each node has the limit to itself.
+    ///
+    /// While such an array begins to stream, the reader can hold up to 2¼ times this
+    /// limit: the nodes that waited, the node read last, and the one being
+    /// expanded.
+    ///
+    /// The reader also remembers the JSON of the context that it processed last, for
+    /// the next item may repeat it. That counts towards
+    /// [`Self::with_max_context_bytes`], and can take up to this limit once more.
+    ///
+    /// Then nothing may follow such an array. If a `@context`, an `@id` or another
+    /// member does, the document is refused with
+    /// [`DecodeError::StreamingOrder`](crate::DecodeError::StreamingOrder), which
+    /// names the member, and
+    /// [`JsonLdReader::error_position`](crate::JsonLdReader::error_position) tells
+    /// where it is. The statements before that error were made without that
+    /// member, so do not keep them. Put `@context` first and `@graph` last, or
+    /// set a higher limit.
+    #[must_use]
+    pub fn with_max_item_memory_bytes(mut self, value: NonZeroUsize) -> Self {
+        self.max_item_memory_bytes = Some(value.get());
+        self
+    }
+
+    /// Most term definitions in one active context, with those that it has from
+    /// the contexts around it. By default there is no such
     /// limit: [`Self::with_max_context_bytes`] and
     /// [`Self::with_max_context_steps`] bound what the terms cost.
     #[must_use]
@@ -145,6 +197,11 @@ impl ReadLimits {
     /// What is left is for the results of the contexts of terms, which the
     /// reader remembers for the next use. They give way to contexts in use, so
     /// they never make a document exceed this limit.
+    ///
+    /// The JSON of the context processed last is remembered too, if it fits beside
+    /// the contexts in use. If it does not, an item that repeats that context has
+    /// it processed again, which takes more time and more of
+    /// [`Self::with_max_context_steps`].
     #[must_use]
     pub fn with_max_context_bytes(mut self, value: NonZeroUsize) -> Self {
         self.max_context_bytes = Allowance::Fixed(value.get());
@@ -203,6 +260,11 @@ impl ReadLimits {
 
     pub fn max_item_bytes(&self) -> usize {
         self.max_item_bytes
+    }
+
+    /// `None` for the default: no limit of its own.
+    pub fn max_item_memory_bytes(&self) -> Option<usize> {
+        self.max_item_memory_bytes
     }
 
     /// `None` for the default: no limit of its own.

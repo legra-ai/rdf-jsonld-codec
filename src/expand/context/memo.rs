@@ -12,19 +12,22 @@ use crate::expand::iri::is_absolute;
 use crate::json::JsonValue;
 use crate::limits::ReadLimits;
 
-struct Entry {
-    input: ActiveContext,
-    local: JsonValue,
-    base_url: Option<Arc<Iri<String>>>,
-    output: ActiveContext,
+/// The last context, and what it resulted in.
+pub(super) struct Entry {
+    pub(super) input: ActiveContext,
+    pub(super) local: JsonValue,
+    /// What `local` takes of memory.
+    pub(super) local_bytes: usize,
+    pub(super) base_url: Option<Arc<Iri<String>>>,
+    pub(super) output: ActiveContext,
     /// The term limit the output was accepted under.
-    max_terms: Option<usize>,
+    pub(super) max_terms: Option<usize>,
     /// Whether the context lost nothing, so that there is nothing to tell in
     /// another document.
-    is_whole: bool,
+    pub(super) is_whole: bool,
     /// Whether an earlier document left this entry; see
     /// [`ContextMemo::recycled`].
-    inherited: bool,
+    pub(super) inherited: bool,
 }
 
 impl Entry {
@@ -76,7 +79,8 @@ impl Entry {
 /// is pure, so reuse is exact.
 #[derive(Default)]
 pub(crate) struct ContextMemo {
-    // bounded: one entry, holding one bounded local context.
+    // bounded: one entry, whose local context is within what
+    // `ReadLimits::max_context_bytes` leaves.
     entry: RefCell<Option<Entry>>,
     // bounded: by what `ReadLimits::max_context_bytes` leaves.
     pub(super) scopes: RefCell<ScopeMemo>,
@@ -97,36 +101,48 @@ impl ContextMemo {
             .output_for(input, local, base_url, limits, max_bytes)
     }
 
-    pub(super) fn put(
+    /// What `local` takes, if it fits within `max_bytes` beside active contexts of
+    /// `bytes`. The last context has made place for it then.
+    pub(super) fn room_for(
         &self,
-        input: &ActiveContext,
         local: &JsonValue,
-        base_url: Option<&Arc<Iri<String>>>,
-        output: &ActiveContext,
-        limits: &ReadLimits,
-        is_whole: bool,
-    ) {
-        *self.entry.borrow_mut() = Some(Entry {
-            input: input.clone(),
-            local: local.clone(),
-            base_url: base_url.cloned(),
-            output: output.clone(),
-            max_terms: limits.max_context_terms,
-            is_whole,
-            inherited: false,
-        });
+        bytes: usize,
+        max_bytes: usize,
+    ) -> Option<usize> {
+        *self.entry.borrow_mut() = None;
+        let local_bytes = local.retained_bytes();
+        (local_bytes <= max_bytes.saturating_sub(bytes)).then_some(local_bytes)
     }
 
-    /// Give up the results for terms, unless they fit within `max_bytes`
-    /// beside active contexts of `bytes`.
+    pub(super) fn put(&self, entry: Entry) {
+        *self.entry.borrow_mut() = Some(entry);
+    }
+
+    /// Give up the last context, and then the results for terms, unless they fit
+    /// within `max_bytes` beside active contexts of `bytes`.
+    ///
+    /// The last context stays if it can: without it the next item that repeats it
+    /// gets a new active context, for which no result is known.
     pub(super) fn leave_room_for(&self, bytes: usize, max_bytes: usize) {
         let most = max_bytes.saturating_sub(bytes);
-        self.scopes.borrow_mut().shrink_to(most);
+        if self.local_bytes() > most {
+            *self.entry.borrow_mut() = None;
+        }
+        self.scopes
+            .borrow_mut()
+            .shrink_to(most - self.local_bytes());
+    }
+
+    /// What the last context takes, as it was written.
+    pub(super) fn local_bytes(&self) -> usize {
+        let entry = self.entry.borrow();
+        entry.as_ref().map_or(0, |entry| entry.local_bytes)
     }
 
     /// An item of `bytes` of JSON is done. The results may still hold it.
     pub(crate) fn finish_item(&self, bytes: usize, max_bytes: usize) {
-        self.scopes.borrow_mut().finish_item(bytes, max_bytes);
+        let most = max_bytes.saturating_sub(self.local_bytes());
+        self.scopes.borrow_mut().finish_item(bytes, most);
     }
 
     /// The memo for another document, whose base IRI, loaded documents and

@@ -47,5 +47,11 @@ impl From<JsonLdError> for Halt {
     }
 }
 
+impl From<ResourceLimit> for Halt {
+    fn from(limit: ResourceLimit) -> Self {
+        Self::Limit(limit)
+    }
+}
+
 /// Shorthand result for expansion and context processing.
 pub(crate) type Expanded<T> = Result<T, Halt>;

@@ -527,12 +527,14 @@ document and come on top:
 | Memory | Limit |
 | --- | --- |
 | A JSON token longer than the window, which grows to hold it | `with_max_value_bytes`, 1 MiB by default |
-| The item being read | `with_max_item_bytes`, 16 MiB by default: its text and 16 bytes for each token |
-| Its expansion, and the statements walked from it | the item, and `with_max_expanded_bytes` for the text that expansion adds, which [grows](#limits-that-grow) by default |
-| Active contexts in use, with those they nest in, and the remembered results of contexts of terms and of other documents; besides them one other context | `with_max_context_bytes`, which [grows](#limits-that-grow) by default |
+| The item being read | `with_max_item_bytes`, 16 MiB by default: its text and 16 bytes for each token, names too. A name or string that is too much is refused while it is being read |
+| Its expansion, and the statements walked from it | the item, and `with_max_expanded_bytes` for the text that expansion adds, which [grows](#limits-that-grow) by default. Together with the item up to about 30 times what the item counts |
+| All of that for one item, if you want a limit in bytes of memory | `with_max_item_memory_bytes`, which has no default |
+| Active contexts in use, with those they nest in, the JSON of the last one, and the remembered results of contexts of terms and of other documents; besides them one other context | `with_max_context_bytes`, which [grows](#limits-that-grow) by default |
 | Remote contexts loaded for the document | the `ContextLimits` of the resolver, which also has a cache of its own |
 | Member names, vocabulary expansions and predicate IRIs seen | 1024 entries, and 1 MiB of names, in each of three tables, fixed |
 | Stack for nodes, lists and contexts that nest deeper than the thread's stack | `with_max_depth`; see below |
+| Stack for terms of a context that are each defined with the next | 256 terms, fixed: `ReadLimits::MAX_TERM_CHAIN` |
 
 The source has its own memory: `tokio::fs::File` buffers as much as the
 reader asks for.
@@ -550,6 +552,38 @@ not raise the limits without end. With all defaults, neither limit exceeds
 
 `with_max_context_terms` has no default: the memory limit bounds the number of
 terms, and the next one the time that they take.
+
+A term can be defined with another, and that with a third. Such a chain has at
+most 256 terms (`ReadLimits::MAX_TERM_CHAIN`), also where it goes on in the context
+of a term. Chains in real contexts have two or three.
+
+### Memory of one item
+
+`with_max_item_bytes` limits the size of an item, not the memory that it takes.
+An item of many small values takes the most for its size: each value has a place
+in the parsed item and in the expanded one, and a string can get a language and a
+direction from its context. So an item takes up to about 30 times what it counts
+towards that limit; most take 2 to 15 times as much.
+
+`with_max_item_memory_bytes` limits the memory of one item. All that it takes
+counts before it is taken, also the second place of a list while it grows. An item
+that needs more gets `ResourceLimit::ItemMemory`, before any of its statements.
+There is no such limit by default. The count does not depend on how the input
+arrives, nor on documents that were read before. A JSON literal in the form of
+RFC 8785 counts up to about three times what it takes while it is written.
+
+The nodes of a top-level `@graph` may take a quarter of this limit while they wait
+for the end of the array. A larger array streams, and then no member may follow it:
+a `@context` or `@id` after it is refused with `DecodeError::StreamingOrder` and its
+position. The statements before that error were made without that member, so do not
+keep them. Put `@context` first and `@graph` last, or set a higher limit.
+
+While such an array begins to stream, the reader can hold up to 2¼ times this limit:
+the nodes that waited, the node read last, and the one being expanded. The reader
+also remembers the JSON of the context that it processed last, for the next item may
+repeat it. That can take up to this limit once more, but it counts towards
+`with_max_context_bytes`, and is not remembered when it does not fit there. An item
+that repeats such a context then has it processed again.
 
 ### Time for contexts
 

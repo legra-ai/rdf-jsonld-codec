@@ -12,6 +12,7 @@ mod key;
 mod lexer;
 mod name_table;
 mod object;
+mod object_memory;
 mod release;
 mod scan;
 mod serialize;

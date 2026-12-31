@@ -108,6 +108,22 @@ impl<V> NameTable<V> {
         self.entries[place].as_ref()
     }
 
+    /// The name as remembered, and its value to change.
+    pub(crate) fn get_mut(&mut self, name: &str) -> Option<(&Key, &mut V)> {
+        let place = self.find(Self::hash(name), |known| known.as_str() == name)?;
+        self.entries[place]
+            .as_mut()
+            .map(|(name, value)| (&*name, value))
+    }
+
+    /// The table with `change` applied to each value.
+    pub(crate) fn with_values(mut self, change: impl Fn(&mut V)) -> Self {
+        for (_, value) in self.entries.iter_mut().flatten() {
+            change(value);
+        }
+        self
+    }
+
     /// Remember `value` for `name`, in place of an earlier value; the entry
     /// holds `text` bytes of text.
     pub(crate) fn insert(&mut self, name: Key, value: V, text: usize) {

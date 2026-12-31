@@ -60,7 +60,10 @@ impl ContextProcessor<'_> {
             _base_url: base_url.cloned(),
             output: output.clone(),
         };
-        let most = self.max_bytes.saturating_sub(output.bytes);
+        let most = self
+            .max_bytes
+            .saturating_sub(output.bytes)
+            .saturating_sub(self.memo.local_bytes());
         self.memo.scopes.borrow_mut().put(key, entry, most);
         Ok(output)
     }

@@ -3,6 +3,7 @@
 use std::cell::Cell;
 
 use crate::expand::halt::{Expanded, Halt};
+use crate::limits::ReadLimits;
 use crate::reader::ResourceLimit;
 
 /// The steps of context processing, as they are taken. Each takes about as
@@ -22,6 +23,8 @@ pub(crate) struct ContextSteps {
     before: usize,
     /// Whether the bytes to come are of another item.
     is_finished: bool,
+    /// The definitions that wait for one that they build on.
+    waiting: Cell<usize>,
 }
 
 impl ContextSteps {
@@ -40,6 +43,7 @@ impl ContextSteps {
             taken: Cell::new(0),
             before: 0,
             is_finished: false,
+            waiting: Cell::new(0),
         }
     }
 
@@ -81,6 +85,20 @@ impl ContextSteps {
     #[inline]
     pub(super) fn take_text(&self, bytes: usize) -> Expanded<()> {
         self.take(bytes / Self::TEXT)
+    }
+
+    /// Run `define` while the definition of another term waits for it. All
+    /// that wait count, also those of the contexts around this one.
+    pub(super) fn behind<T>(&self, define: impl FnOnce() -> Expanded<T>) -> Expanded<T> {
+        let waiting = self.waiting.get() + 1;
+        let limit = ReadLimits::MAX_TERM_CHAIN;
+        if waiting == limit {
+            return Err(Halt::Limit(ResourceLimit::TermChain { limit }));
+        }
+        self.waiting.set(waiting);
+        let result = define();
+        self.waiting.set(waiting - 1);
+        result
     }
 
     /// The steps that `process` takes, with its result.

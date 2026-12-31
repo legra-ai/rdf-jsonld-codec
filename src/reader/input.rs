@@ -5,14 +5,26 @@ use std::io;
 use rdf_structural_model::DocumentPosition;
 use tokio::io::{AsyncRead, AsyncReadExt};
 
-use super::{DecodeError, IntegerForm};
+use super::{DecodeError, IntegerForm, ResourceLimit};
 #[cfg(feature = "document-writer")]
 use crate::ReadLimits;
 use crate::budget::MemoryPlan;
-use crate::json::{JsonEvent, JsonLexer, LexerBuffers, LexerLimits, Step};
+use crate::json::{
+    JsonEvent, JsonLexer, JsonSyntaxError, JsonValue, LexerBuffers, LexerLimits, Step,
+};
 use crate::limit::{LimitReached, LimitedInput};
 use crate::loss::{DataLoss, LossKind};
 use crate::losses::LossLog;
+
+/// How much of the document one item has, and may have.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct ItemRoom {
+    pub(super) taken: usize,
+    pub(super) limit: usize,
+    /// The memory that it takes, and may take.
+    pub(super) held: usize,
+    pub(super) most_held: usize,
+}
 
 /// Reads bytes only when the lexer needs them, straight into its window.
 pub(crate) struct EventSource<R> {
@@ -98,6 +110,10 @@ impl<R: AsyncRead + Unpin> EventSource<R> {
             DecodeError::Json(error) => Some(self.lexer.position_of(Some(error))),
             DecodeError::Syntax(error) if error.position().is_some() => error.position(),
             DecodeError::DataLoss(lost) if lost.position().is_some() => lost.position(),
+            // The same place whether or not all of the token was here.
+            DecodeError::ResourceLimit(ResourceLimit::ItemBytes { .. }) => {
+                Some(self.lexer.token_position())
+            }
             _ => Some(self.lexer.position_of(None)),
         }
     }
@@ -129,14 +145,65 @@ impl<R: AsyncRead + Unpin> EventSource<R> {
     }
 
     /// The next event, or `None` after the complete top-level value.
+    #[cfg(feature = "document-writer")]
     pub(crate) async fn next(&mut self) -> Result<Option<JsonEvent>, DecodeError> {
+        self.next_of_item(ItemRoom::ENDLESS).await
+    }
+
+    /// The next event of an item that has no more than `room`, or `None` after
+    /// the complete top-level value. A string or name that takes more is
+    /// refused before all of it was read.
+    pub(super) async fn next_of_item(
+        &mut self,
+        room: ItemRoom,
+    ) -> Result<Option<JsonEvent>, DecodeError> {
+        self.lexer.limit_text(room.text());
         loop {
-            match self.lexer.next().map_err(DecodeError::Json)? {
-                Step::Event(event) => return self.exact(event).map(Some),
-                Step::End => return Ok(None),
-                Step::NeedInput => self.fill().await?,
+            match self.lexer.next() {
+                Ok(Step::Event(event)) => return self.exact(event).map(Some),
+                Ok(Step::End) => return Ok(None),
+                Ok(Step::NeedInput) => self.fill_item(room).await?,
+                Err(error) => return Err(self.refused(error, room)),
             }
         }
+    }
+
+    /// Whether the string or name that is being read takes more than `room`.
+    fn exceeds(&self, room: ItemRoom) -> Option<ResourceLimit> {
+        let text = self.lexer.unfinished_text();
+        if text == 0 {
+            None
+        } else if room.taken.saturating_add(JsonValue::weight(text)) > room.limit {
+            Some(ResourceLimit::ItemBytes { limit: room.limit })
+        } else if room.held.saturating_add(text) > room.most_held {
+            Some(ResourceLimit::ItemMemory {
+                limit: room.most_held,
+            })
+        } else {
+            None
+        }
+    }
+
+    /// The bytes of memory that new names took since this was last asked.
+    pub(super) const fn take_name_bytes(&mut self) -> usize {
+        self.lexer.take_name_bytes()
+    }
+
+    /// A token that is too long for the item and for a token exceeds the item,
+    /// as it does when it arrives in pieces.
+    fn refused(&self, error: JsonSyntaxError, room: ItemRoom) -> DecodeError {
+        match (&error, self.exceeds(room)) {
+            (JsonSyntaxError::ValueLimit { .. }, Some(limit)) => DecodeError::ResourceLimit(limit),
+            _ => DecodeError::Json(error),
+        }
+    }
+
+    /// Read the next input, if what is being read can still fit in `room`.
+    pub(super) async fn fill_item(&mut self, room: ItemRoom) -> Result<(), DecodeError> {
+        if let Some(limit) = self.exceeds(room) {
+            return Err(DecodeError::ResourceLimit(limit));
+        }
+        self.fill().await
     }
 
     /// `event`, unless it is an integer that was rounded.
@@ -152,8 +219,13 @@ impl<R: AsyncRead + Unpin> EventSource<R> {
 
     /// The next event already in the window, without reading: `None` when
     /// more input is needed, and an error at the end of the document.
-    pub(super) fn buffered(&mut self) -> Result<Option<JsonEvent>, DecodeError> {
-        match self.lexer.next().map_err(DecodeError::Json)? {
+    pub(super) fn buffered(&mut self, room: ItemRoom) -> Result<Option<JsonEvent>, DecodeError> {
+        self.lexer.limit_text(room.text());
+        match self
+            .lexer
+            .next()
+            .map_err(|error| self.refused(error, room))?
+        {
             Step::Event(event) => self.exact(event).map(Some),
             Step::NeedInput => Ok(None),
             Step::End => Err(DecodeError::Json(
@@ -163,7 +235,7 @@ impl<R: AsyncRead + Unpin> EventSource<R> {
     }
 
     /// Read the next input chunk into the lexer window.
-    pub(super) async fn fill(&mut self) -> Result<(), DecodeError> {
+    async fn fill(&mut self) -> Result<(), DecodeError> {
         let room = self.lexer.room(self.window);
         let size = room.len();
         let count = self.input.read(room).await.map_err(read_error)?;
@@ -178,6 +250,24 @@ impl<R: AsyncRead + Unpin> EventSource<R> {
         }
         Ok(())
     }
+}
+
+impl ItemRoom {
+    /// The most text that fits.
+    const fn text(self) -> usize {
+        self.most_held.saturating_sub(self.held)
+    }
+}
+
+#[cfg(feature = "document-writer")]
+impl ItemRoom {
+    /// For a text without items.
+    const ENDLESS: Self = Self {
+        taken: 0,
+        limit: usize::MAX,
+        held: 0,
+        most_held: usize::MAX,
+    };
 }
 
 fn read_error(error: io::Error) -> DecodeError {

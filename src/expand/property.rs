@@ -1,10 +1,8 @@
 //! Property entries of a map element (Expansion algorithm steps 13.5 to 14).
 
 use super::context::{ActiveContext, Container, Mapping, ProcessFlags};
-use super::expander::{Expander, list_object};
+use super::expander::Expander;
 use super::halt::{Expanded, Halt};
-use super::index_map::graph_object;
-use super::keyword::append;
 use super::object::Entries;
 use crate::error::JsonLdErrorCode as Code;
 use crate::json::{JsonObject, JsonValue, Key};
@@ -24,10 +22,11 @@ impl Expander<'_> {
         let mut expanded = if definition.and_then(|def| def.type_mapping.as_deref())
             == Some("@json")
         {
-            JsonValue::Object(JsonObject::from([
-                (Key::from("@value"), value.clone()),
+            let members = [
+                (Key::from("@value"), self.json_value(value)?),
                 (Key::from("@type"), JsonValue::Shared("@json".into())),
-            ]))
+            ];
+            JsonValue::Object(JsonObject::of(members, self.memory)?)
         } else if let (true, JsonValue::Object(map)) = (container.has(Container::LANGUAGE), value) {
             self.language_map(active, key, map)?
         } else if let (true, JsonValue::Object(map)) = (
@@ -39,13 +38,15 @@ impl Expander<'_> {
             self.in_list(false)
                 .index_map(entries, key, container, map)?
         } else {
-            self.in_list(container.has(Container::LIST)).expand(
-                active,
-                Some(key),
-                value,
-                entries.base_url,
-                false,
-            )?
+            let list = container.has(Container::LIST);
+            let waiting = list.then(|| self.memory.begin_list());
+            let expanded =
+                self.in_list(list)
+                    .expand(active, Some(key), value, entries.base_url, false)?;
+            if let Some(waiting) = waiting {
+                self.memory.end_list(waiting, expanded.items());
+            }
+            expanded
         };
         if expanded == JsonValue::Null {
             return Ok(());
@@ -54,19 +55,17 @@ impl Expander<'_> {
             .as_object()
             .is_some_and(|o| o.contains_key("@list"));
         if container.has(Container::LIST) && !is_list {
-            expanded = list_object(expanded.into_array());
+            expanded = self.list_object(expanded)?;
         }
         if container.has(Container::GRAPH)
             && !container.has(Container::ID)
             && !container.has(Container::INDEX)
         {
-            expanded = JsonValue::array(
-                expanded
-                    .into_array()
-                    .into_iter()
-                    .map(|item| graph_object(item, key))
-                    .collect(),
-            );
+            let mut items = expanded.into_items(self.memory)?;
+            for item in &mut items {
+                *item = self.graph_object(std::mem::replace(item, JsonValue::Null), key)?;
+            }
+            expanded = JsonValue::array(items);
         }
         if definition.is_some_and(|def| def.reverse) {
             let mut map = match entries.result.remove("@reverse") {
@@ -78,14 +77,21 @@ impl Expander<'_> {
                     return Err(Halt::code(Code::InvalidReversePropertyValue, key));
                 }
             }
-            append(&mut map, property, expanded);
+            self.append(&mut map, property, expanded)?;
             entries
                 .result
-                .insert("@reverse".into(), JsonValue::Object(map));
+                .put("@reverse".into(), JsonValue::Object(map), self.memory)?;
         } else {
-            append(&mut entries.result, property, expanded);
+            self.append(&mut entries.result, property, expanded)?;
         }
         Ok(())
+    }
+
+    /// A copy of `value`, which becomes a JSON literal.
+    pub(super) fn json_value(&self, value: &JsonValue) -> Expanded<JsonValue> {
+        self.memory
+            .expect_literal(value.literal_bytes(self.json_literals));
+        Ok(value.held_copy(self.memory)?)
     }
 
     fn language_map(
@@ -110,14 +116,17 @@ impl Expander<'_> {
                     }
                     return Err(Halt::code(Code::InvalidLanguageMapValue, key));
                 };
-                let mut value = JsonObject::from([(Key::from("@value"), item.clone())]);
+                let text = (Key::from("@value"), item.held_copy(self.memory)?);
+                let mut value = JsonObject::of([text], self.memory)?;
                 if !none {
-                    value.insert("@language".into(), JsonValue::Shared(language.clone()));
+                    let language = JsonValue::Shared(language.clone());
+                    value.put("@language".into(), language, self.memory)?;
                 }
                 if let Some(direction) = direction {
                     let direction = JsonValue::Shared(direction.as_str().into());
-                    value.insert("@direction".into(), direction);
+                    value.put("@direction".into(), direction, self.memory)?;
                 }
+                self.memory.grow(&mut result, 1)?;
                 result.push(JsonValue::Object(value));
             }
         }
@@ -126,6 +135,8 @@ impl Expander<'_> {
 
     pub(super) fn nested(&self, entries: &mut Entries<'_>, element: &JsonObject) -> Expanded<()> {
         let nests = std::mem::take(&mut entries.nests);
+        let bytes = nests.iter().map(|nest| Self::nest_bytes(nest)).sum();
+        self.memory.release(bytes);
         for nest in nests {
             let Some(values) = element.get(nest.as_str()) else {
                 continue;
@@ -153,6 +164,12 @@ impl Expander<'_> {
             self.nest_values(entries, &nest, values)?;
         }
         Ok(())
+    }
+
+    /// What it takes to remember the name of a nest.
+    pub(super) const fn nest_bytes(name: &str) -> usize {
+        const PLACE: usize = 300;
+        PLACE + name.len()
     }
 
     fn nest_values(

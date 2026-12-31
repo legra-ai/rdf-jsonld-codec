@@ -9,8 +9,10 @@ use super::context::{ActiveContext, Container, ContextProcessor, NameMemo, Proce
 use super::halt::{Expanded, Halt};
 use crate::error::JsonLdErrorCode as Code;
 use crate::indexes::IndexTally;
-use crate::json::{JsonValue, Key};
+use crate::jcs::JsonLiteralForm;
+use crate::json::{JsonObject, JsonValue, Key};
 use crate::loss::LossKind;
+use crate::memory::ItemMemory;
 use crate::stack::Stack;
 
 /// Expands elements against active contexts and loaded remote documents.
@@ -19,7 +21,11 @@ pub(crate) struct Expander<'a> {
     pub(crate) contexts: ContextProcessor<'a>,
     pub(crate) names: &'a NameMemo,
     /// Counts the text that this expansion adds.
-    pub(crate) added: &'a AddedText,
+    pub(crate) added: &'a AddedText<'a>,
+    /// Counts the memory that the item takes.
+    pub(crate) memory: &'a ItemMemory,
+    /// How JSON literals are written, after expansion.
+    pub(crate) json_literals: JsonLiteralForm,
     /// Whether a value with a base direction becomes a node of its own.
     pub(crate) compound_literals: bool,
     /// Whether scoped contexts apply where RDFLib applies them.
@@ -66,10 +72,21 @@ impl Expander<'_> {
                 Stack::with_room(|| self.array(active, property, items, base_url, from_map))
             }
             JsonValue::Object(object) => {
-                Stack::with_room(|| self.object(active, property, object, base_url, from_map))
+                let before = self.memory.held();
+                let other = self.memory.begin_object();
+                let expanded =
+                    Stack::with_room(|| self.object(active, property, object, base_url, from_map))?;
+                if expanded == JsonValue::Null {
+                    self.memory.back_to(before);
+                }
+                self.memory.end_object(other, &expanded);
+                Ok(expanded)
             }
             scalar => {
                 if property.is_none() || property == Some("@graph") {
+                    let bytes = scalar.literal_bytes(JsonLiteralForm::Engine);
+                    self.memory.hold(bytes)?;
+                    self.memory.release(bytes);
                     let text = scalar.canonical();
                     self.contexts.losses.lose(LossKind::FreeFloating, &text)?;
                     return Ok(JsonValue::Null);
@@ -128,7 +145,12 @@ impl Expander<'_> {
                 })?;
                 continue;
             }
+            let inner_list = list && matches!(item, JsonValue::Array(_));
+            let waiting = inner_list.then(|| self.memory.begin_list());
             let mut expanded = self.expand(active, property, item, base_url, from_map)?;
+            if let Some(waiting) = waiting {
+                self.memory.end_list(waiting, expanded.items());
+            }
             if list
                 && active.is_1_0()
                 && expanded
@@ -141,18 +163,36 @@ impl Expander<'_> {
                 if active.is_1_0() {
                     return Err(Halt::code(Code::ListOfLists, property.unwrap_or_default()));
                 }
-                expanded = list_object(expanded.into_array());
+                expanded = self.list_object(expanded)?;
             }
             match expanded {
-                JsonValue::Array(inner) => result.extend(inner),
+                JsonValue::Array(inner) => self.move_items(inner.into_vec(), result)?,
                 JsonValue::Null => {}
-                other => result.push(other),
+                other => {
+                    self.memory.grow(result, 1)?;
+                    result.push(other);
+                }
             }
         }
         Ok(())
     }
-}
 
-pub(crate) fn list_object(items: Vec<JsonValue>) -> JsonValue {
-    JsonValue::Object([(Key::from("@list"), JsonValue::array(items))].into())
+    /// Add `items` to `result`.
+    pub(super) fn move_items(
+        &self,
+        items: Vec<JsonValue>,
+        result: &mut Vec<JsonValue>,
+    ) -> Expanded<()> {
+        self.memory.grow(result, items.len())?;
+        self.memory.release_list(&items);
+        result.extend(items);
+        Ok(())
+    }
+
+    /// The list of the items of `value`.
+    pub(super) fn list_object(&self, value: JsonValue) -> Expanded<JsonValue> {
+        let items = JsonValue::array(value.into_items(self.memory)?);
+        let list = JsonObject::of([(Key::from("@list"), items)], self.memory)?;
+        Ok(JsonValue::Object(list))
+    }
 }

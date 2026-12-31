@@ -4,11 +4,15 @@ use super::{JsonEvent, JsonObject, JsonValue, Key};
 use crate::budget::Retained;
 use crate::loss::{DataLoss, LossKind, LostData};
 use crate::losses::LossLog;
+use crate::memory::ItemMemory;
+use crate::reader::ResourceLimit;
 
 /// Retained-size bound for one assembled tree.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct TreeLimits {
     pub(crate) max_bytes: usize,
+    /// Most memory of an item, as [`ItemMemory`] counts it.
+    pub(crate) max_memory: usize,
     /// Whether a repeated member name is an error.
     pub(crate) repeats: DataLoss,
 }
@@ -53,6 +57,8 @@ pub(crate) enum TreeError {
     TooLarge { limit: usize },
     /// A keyword appears after a member it must precede.
     StreamingOrder { key: String },
+    /// The tree would take more memory than an item may.
+    TooMuchMemory(ResourceLimit),
     /// An object repeats a member name.
     Repeated(LostData),
 }
@@ -112,6 +118,32 @@ pub(crate) struct TreeScratch {
 }
 
 impl TreeScratch {
+    /// Make room in `list` for one more. The room that every builder keeps is
+    /// not a part of any tree.
+    #[inline]
+    fn grow<T>(list: &mut Vec<T>, memory: &ItemMemory) -> Result<(), ResourceLimit> {
+        if list.len() < list.capacity() || list.len() < Retained::SCRATCH {
+            return Ok(());
+        }
+        if list.capacity() <= Retained::SCRATCH {
+            memory.hold(Retained::SCRATCH * size_of::<T>())?;
+        }
+        memory.grow(list, 1)
+    }
+
+    /// What of `list` is a part of the tree.
+    const fn held<T>(list: &Vec<T>) -> usize {
+        if list.capacity() <= Retained::SCRATCH {
+            0
+        } else {
+            list.capacity() * size_of::<T>()
+        }
+    }
+
+    fn held_bytes(&self) -> usize {
+        Self::held(&self.items) + Self::held(&self.members)
+    }
+
     /// Release the room of the children beyond what trees usually need.
     fn shrink(&mut self) {
         self.items.shrink_to(Retained::SCRATCH);
@@ -132,6 +164,8 @@ pub(crate) struct TreeBuilder {
     limits: TreeLimits,
     order: KeyOrder,
     repeats: Repeats,
+    /// What the item takes that the trees belong to.
+    memory: ItemMemory,
 }
 
 impl TreeBuilder {
@@ -146,6 +180,7 @@ impl TreeBuilder {
             bytes: 0,
             last_bytes: 0,
             repeats: Repeats::new(limits.repeats),
+            memory: ItemMemory::new(limits.max_memory),
             limits,
             order,
         }
@@ -168,6 +203,11 @@ impl TreeBuilder {
         &mut self.repeats
     }
 
+    /// The memory of the item that the trees belong to.
+    pub(crate) const fn memory(&self) -> &ItemMemory {
+        &self.memory
+    }
+
     /// What was lost since this was last asked.
     pub(crate) fn take_losses(&mut self) -> LossLog {
         self.repeats.0.take_all()
@@ -178,6 +218,16 @@ impl TreeBuilder {
         self.bytes = bytes;
     }
 
+    /// What the tree so far counts, with what was counted first.
+    pub(crate) const fn bytes(&self) -> usize {
+        self.bytes
+    }
+
+    /// What the member name `key` counts, in every object.
+    pub(crate) fn weight_of_name(key: &Key) -> usize {
+        JsonValue::weight(key.len() + key.place_bytes())
+    }
+
     /// What the last finished tree counted, with what was counted first.
     pub(crate) const fn last_bytes(&self) -> usize {
         self.last_bytes
@@ -185,18 +235,20 @@ impl TreeBuilder {
 
     /// Feed one event. Returns the finished tree at its closing event.
     pub(crate) fn push(&mut self, event: JsonEvent) -> Result<Option<JsonValue>, TreeError> {
-        let payload = match &event {
-            JsonEvent::Key(name) => name.len() + name.place_bytes(),
-            JsonEvent::String(text) => text.len(),
-            JsonEvent::Integer(digits) => digits.len(),
+        let text = match &event {
+            JsonEvent::String(text) | JsonEvent::Integer(text) => text.len(),
             _ => 0,
         };
-        self.bytes += JsonValue::weight(payload);
+        self.bytes += match &event {
+            JsonEvent::Key(name) => Self::weight_of_name(name),
+            _ => JsonValue::weight(text),
+        };
         if self.bytes > self.limits.max_bytes {
             return Err(TreeError::TooLarge {
                 limit: self.limits.max_bytes,
             });
         }
+        self.memory.hold(text).map_err(TreeError::TooMuchMemory)?;
         let complete = match event {
             JsonEvent::StartObject => {
                 self.scratch.stack.push(Frame::Object {
@@ -223,6 +275,11 @@ impl TreeBuilder {
             }
             JsonEvent::EndObject => match self.scratch.stack.pop() {
                 Some(Frame::Object { start, .. }) => {
+                    let count = self.scratch.members.len() - start;
+                    self.memory
+                        .hold(JsonObject::list_bytes(count))
+                        .and_then(|()| JsonObject::hold_members(count, &self.memory))
+                        .map_err(TreeError::TooMuchMemory)?;
                     let members = self.scratch.members.drain(start..).collect();
                     self.repeats.object(members).map_err(TreeError::Repeated)?
                 }
@@ -230,6 +287,10 @@ impl TreeBuilder {
             },
             JsonEvent::EndArray => match self.scratch.stack.pop() {
                 Some(Frame::Array { start }) => {
+                    let count = self.scratch.items.len() - start;
+                    self.memory
+                        .hold(count * size_of::<JsonValue>())
+                        .map_err(TreeError::TooMuchMemory)?;
                     JsonValue::array(self.scratch.items.drain(start..).collect())
                 }
                 _ => JsonValue::Null,
@@ -240,30 +301,34 @@ impl TreeBuilder {
             JsonEvent::Boolean(value) => JsonValue::Boolean(value),
             JsonEvent::Null => JsonValue::Null,
         };
-        Ok(self.attach(complete))
+        self.attach(complete).map_err(TreeError::TooMuchMemory)
     }
 
-    fn attach(&mut self, value: JsonValue) -> Option<JsonValue> {
+    fn attach(&mut self, value: JsonValue) -> Result<Option<JsonValue>, ResourceLimit> {
         match self.scratch.stack.last_mut() {
             None => {
                 self.last_bytes = std::mem::take(&mut self.bytes);
+                self.memory.release(self.scratch.held_bytes());
                 self.scratch.shrink();
-                Some(value)
+                Ok(Some(value))
             }
             Some(Frame::Array { .. }) => {
+                TreeScratch::grow(&mut self.scratch.items, &self.memory)?;
                 self.scratch.items.push(value);
-                None
+                Ok(None)
             }
             Some(Frame::Object { pending, .. }) => {
                 if let Some(key) = pending.take() {
+                    TreeScratch::grow(&mut self.scratch.members, &self.memory)?;
                     let value = if value.is_container() && key == "@context" {
+                        self.memory.hold(value.sharing_bytes())?;
                         value.into_shared_context()
                     } else {
                         value
                     };
                     self.scratch.members.push((key, value));
                 }
-                None
+                Ok(None)
             }
         }
     }

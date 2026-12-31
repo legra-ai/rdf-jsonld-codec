@@ -51,10 +51,11 @@ pub(crate) struct JsonLexer {
     /// The integers that their doubles do not equal.
     rounded: LossLog,
     keeps_integers: bool,
+    /// The most text that the next string or name may have.
+    text_room: usize,
     places_names: bool,
     places_bases: bool,
     /// Where the last token starts in the window.
-    #[cfg(feature = "document-writer")]
     token: usize,
 }
 
@@ -76,9 +77,9 @@ impl JsonLexer {
             names: buffers.names,
             rounded: LossLog::default(),
             keeps_integers: false,
+            text_room: usize::MAX,
             places_names: false,
             places_bases: false,
-            #[cfg(feature = "document-writer")]
             token: 0,
         }
     }
@@ -157,6 +158,31 @@ impl JsonLexer {
         self.window.position_of(error)
     }
 
+    /// Where the last token starts, which may be incomplete. For the last
+    /// token only while its bytes are still here.
+    pub(crate) fn token_position(&self) -> DocumentPosition {
+        self.window.place(self.token)
+    }
+
+    /// The bytes of text that the string or name has so far in which the
+    /// window ends, without its escapes. 0 if it does not end in one.
+    pub(crate) fn unfinished_text(&self) -> usize {
+        match self.window.rest() {
+            [b'"', ..] => self.partial.text,
+            _ => 0,
+        }
+    }
+
+    /// Let the next string or name have no more than `bytes` of text.
+    pub(crate) const fn limit_text(&mut self, bytes: usize) {
+        self.text_room = bytes;
+    }
+
+    /// The bytes of memory that new names took since this was last asked.
+    pub(crate) const fn take_name_bytes(&mut self) -> usize {
+        self.names.take_new_bytes()
+    }
+
     /// Make [`Self::position_of`] cheap for where this lexer has got to. After
     /// it, no earlier place can be asked for.
     pub(crate) fn count(&mut self) {
@@ -213,10 +239,7 @@ impl JsonLexer {
             let Some(&byte) = self.window.input().get(self.window.position) else {
                 return self.exhausted();
             };
-            #[cfg(feature = "document-writer")]
-            {
-                self.token = self.window.position;
-            }
+            self.token = self.window.position;
             match self.expect {
                 Expect::Done => return Err(self.invalid(JsonSyntaxReason::TrailingContent)),
                 Expect::Colon => {
@@ -354,10 +377,16 @@ impl JsonLexer {
                     None => self.names.key(name),
                 }
             }
-            StringToken::Decoded(name) if self.places(name.as_bytes()) => {
-                Key::from(name).placed(self.window.count_to(start))
+            StringToken::Decoded(name) => {
+                let place = self
+                    .places(name.as_bytes())
+                    .then(|| self.window.count_to(start));
+                let key = self.names.new_key(Key::from(name));
+                match place {
+                    Some(place) => self.names.place(key, place),
+                    None => key,
+                }
             }
-            StringToken::Decoded(name) => Key::from(name),
         };
         self.expect = Expect::Colon;
         Ok(Step::Event(JsonEvent::Key(key)))
@@ -443,9 +472,10 @@ impl JsonLexer {
         let bounded = &window[..window.len().min(most.saturating_add(1))];
         let is_cut = bounded.len() < window.len();
         match scanner(bounded, self.complete && !is_cut, &mut self.partial) {
-            Scan::Done(token, length) if length <= most => {
+            Scan::Done(token, length) if length <= most && self.partial.text <= self.text_room => {
                 self.window.position += length;
                 self.partial.seen = 0;
+                self.partial.text = 0;
                 Ok(Some(token))
             }
             Scan::Incomplete if bounded.len() <= most => Ok(None),

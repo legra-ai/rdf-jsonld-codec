@@ -18,6 +18,17 @@ pub enum JsonLiteralForm {
 }
 
 impl JsonLiteralForm {
+    /// How often [`Self::Jcs`] has the text at the same time: as it was, in the
+    /// lexer, in the values and in the result, which grows.
+    pub(crate) const TEXTS: usize = 2 + 1 + 1 + 3;
+    /// What an item of an array takes besides: a place in a list and two steps
+    /// in another, which both grow.
+    pub(crate) const ITEM_PLACES: usize =
+        2 * size_of::<JcsValue>() + 3 * 2 * size_of::<Task<'static>>();
+    /// The same for a member of an object, which has four steps.
+    pub(crate) const MEMBER_PLACES: usize =
+        2 * size_of::<(String, JcsValue)>() + 3 * 4 * size_of::<Task<'static>>();
+
     /// Apply this form to the lexical form of an RDF JSON literal. A lexical
     /// form that is not one JSON value, or that has a nonfinite number,
     /// stays unchanged.

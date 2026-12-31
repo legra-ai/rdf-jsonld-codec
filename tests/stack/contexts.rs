@@ -79,11 +79,12 @@ fn nested_contexts_that_continue_in_remote_ones() {
 /// Every term is defined by the next, so the first needs all the others.
 #[test]
 fn terms_that_build_on_one_another() {
-    let terms: Vec<String> = (0..4000)
+    let last = ReadLimits::MAX_TERM_CHAIN - 1;
+    let terms: Vec<String> = (0..last)
         .map(|index| format!(r#""t{index:04}":"t{:04}:""#, index + 1))
         .collect();
     let document = format!(
-        r#"{{"@context":{{{},"t4000":"urn:t"}},"@id":"urn:s","t0000:p":1}}"#,
+        r#"{{"@context":{{{},"t{last:04}":"urn:t"}},"@id":"urn:s","t0000:p":1}}"#,
         terms.join(",")
     );
     assert_eq!(count(document).unwrap(), 1);

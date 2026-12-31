@@ -2,6 +2,8 @@
 
 #[cfg(test)]
 mod counting;
+#[cfg(test)]
+mod memory_tests;
 
 use std::borrow::Cow;
 use std::sync::Arc;
@@ -282,6 +284,7 @@ impl<R: AsyncRead + Unpin, L: DocumentLoader> JsonLdReader<R, L> {
         );
         document.rdflib_scoped_contexts = options.rdflib_scoped_contexts;
         document.ignore_null_datatypes = options.ignore_null_datatypes;
+        document.json_literals = options.json_literals;
         if let Some(ExpandContext::Json(text)) = &options.expand_context {
             document.count_loaded(text.len());
         }

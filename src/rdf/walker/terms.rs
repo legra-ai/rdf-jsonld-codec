@@ -33,7 +33,7 @@ impl RdfWalker {
         };
         let (owner, reverse) = (*owner, *reverse);
         let graph = self.frame(owner).graph();
-        let object = self.object_term(value, graph, ids);
+        let object = self.object_term(value, graph, false, ids);
         let subject = self.subject_of(owner);
         if reverse {
             let source = match object {
@@ -52,54 +52,21 @@ impl RdfWalker {
         subject.map(|_| NodeDraft::Subject(index))
     }
 
-    /// The first item of the list task on top; the rest follows in a new
-    /// cell, walked before anything the item itself started.
-    pub(super) fn list_item(&mut self, item: JsonValue, ids: &mut Identities) {
-        let Some(Task::List(cell, items, graph)) = self.tasks.pop() else {
-            unreachable!("the top task is a list");
-        };
-        self.unlabelled -= 1;
-        let first = self.object_term(item, graph, ids);
-        let more = items.len() > 0;
-        let next = more.then(|| Node::Blank(ids.blanks.fresh()));
-        if first.is_some() {
-            let cell = Some(NodeDraft::Own(cell.clone()));
-            self.emit(cell, Some(NodeDraft::Word(Word::First)), first, graph);
-        }
-        let rest = match &next {
-            Some(next) => NodeDraft::Own(next.clone()),
-            None => NodeDraft::Word(Word::Nil),
-        };
-        self.emit(
-            Some(NodeDraft::Own(cell)),
-            Some(NodeDraft::Word(Word::Rest)),
-            Some(ObjectDraft::Node(rest)),
-            graph,
-        );
-        if let Some(next) = next {
-            self.push_list(next, items, graph);
-        }
-    }
-
-    fn push_list(&mut self, cell: Node, items: std::vec::IntoIter<JsonValue>, graph: GraphRef) {
-        self.unlabelled += 1;
-        self.tasks.push(Task::List(cell, items, graph));
-    }
-
-    fn object_term(
+    /// The term of `value`. If that is a node or a list, it is walked next, or
+    /// waits when it is an item of the list on top.
+    pub(super) fn object_term(
         &mut self,
         value: JsonValue,
         graph: GraphRef,
+        is_item: bool,
         ids: &mut Identities,
     ) -> Option<ObjectDraft> {
         let mut object = match value {
             JsonValue::Object(object) => object,
             // A type value: an IRI or blank node reference.
             text => {
-                return text
-                    .into_text()
-                    .and_then(|text| ids.owned_node(text))
-                    .map(|node| ObjectDraft::Node(NodeDraft::Own(node)));
+                let node = text.into_text().and_then(|text| ids.owned_node(text));
+                return node.map(Self::own_node);
             }
         };
         if object.contains_key("@value") {
@@ -121,17 +88,29 @@ impl RdfWalker {
             if items.is_empty() {
                 return Some(ObjectDraft::Node(NodeDraft::Word(Word::Nil)));
             }
+            if is_item {
+                return Some(self.waiting_list(items, ids));
+            }
+            self.unlabelled += 1;
             let head = Node::Blank(ids.blanks.fresh());
             self.push_list(head.clone(), items.into_iter(), graph);
-            return Some(ObjectDraft::Node(NodeDraft::Own(head)));
+            return Some(Self::own_node(head));
         }
         if self.triple_terms
             && let Some(node) = object.remove(TRIPLE)
         {
             return self.triple_term(node, ids).map(ObjectDraft::Triple);
         }
-        let frame = NodeFrame::new(object, graph, ids);
-        self.open(frame);
+        if object.is_reference()
+            && let Some(id) = object.remove("@id")
+        {
+            // A reference has nothing to walk.
+            return Self::identify(Some(id), ids).map(Self::own_node);
+        }
+        if is_item {
+            return self.waiting_node(object, ids);
+        }
+        self.open(NodeFrame::new(object, graph, ids));
         self.subject_of(self.frames.len() - 1)
             .map(ObjectDraft::Node)
     }
@@ -170,7 +149,7 @@ impl RdfWalker {
         id.into_text().and_then(|text| ids.owned_node(text))
     }
 
-    fn emit(
+    pub(super) fn emit(
         &mut self,
         subject: Option<NodeDraft>,
         predicate: Option<NodeDraft>,

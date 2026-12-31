@@ -1,5 +1,6 @@
 //! The top-level document driver: decides what to buffer and what to stream.
 
+mod held;
 mod whole;
 
 use std::sync::Arc;
@@ -7,7 +8,7 @@ use std::sync::Arc;
 use iri_rfc3987::Iri;
 use tokio::io::AsyncRead;
 
-use super::input::EventSource;
+use super::input::{EventSource, ItemRoom};
 use super::unit::{Outcome, Unit};
 use super::{DecodeError, InputForm, ResourceLimit};
 use crate::expand::context::{
@@ -16,9 +17,11 @@ use crate::expand::context::{
 };
 use crate::expand::{AddedText, Expander, Halt};
 use crate::indexes::{IgnoredIndexes, IndexTally};
+use crate::jcs::JsonLiteralForm;
 use crate::json::{JsonEvent, Key, KeyOrder, TreeBuilder, TreeError, TreeLimits, TreeScratch};
 use crate::limits::ReadLimits;
 use crate::losses::{LossLog, LossTally};
+use crate::memory::Parsed;
 use whole::Backlog;
 
 /// Where the driver is in the top-level structure.
@@ -45,6 +48,7 @@ pub(super) struct Document {
     compound_literals: bool,
     pub(super) rdflib_scoped_contexts: bool,
     pub(super) ignore_null_datatypes: bool,
+    pub(super) json_literals: JsonLiteralForm,
     /// Present if they are counted.
     indexes: Option<IgnoredIndexes>,
     base: Option<Arc<Iri<String>>>,
@@ -62,6 +66,8 @@ pub(super) struct Document {
     steps: ContextSteps,
     names: NameMemo,
     builder: TreeBuilder,
+    /// The memory of the unit that comes next, before it is expanded.
+    parsed: Parsed,
     /// Units of a top-level object that began to stream, before the next
     /// read.
     backlog: Backlog,
@@ -92,6 +98,7 @@ impl Document {
             compound_literals,
             rdflib_scoped_contexts: false,
             ignore_null_datatypes: false,
+            json_literals: JsonLiteralForm::default(),
             indexes: None,
             base: active.base.clone(),
             active: Arc::new(active),
@@ -106,6 +113,7 @@ impl Document {
             builder: TreeBuilder::with_scratch(
                 TreeLimits {
                     max_bytes: limits.max_item_bytes,
+                    max_memory: limits.max_item_memory_bytes.unwrap_or(usize::MAX),
                     repeats,
                 },
                 match form {
@@ -114,6 +122,7 @@ impl Document {
                 },
                 scratch,
             ),
+            parsed: Parsed::default(),
             backlog: Backlog::default(),
         }
     }
@@ -174,7 +183,10 @@ impl Document {
         let growth = self.limits.growth(bytes);
         let indexes = self.indexes.map(IndexTally::new);
         let max_context_bytes = self.limits.max_context_bytes.after(growth);
-        let added = AddedText::new(self.limits.max_expanded_bytes.after(growth));
+        // An earlier attempt is gone.
+        let memory = self.builder.memory();
+        memory.restart(self.parsed);
+        let added = AddedText::new(self.limits.max_expanded_bytes.after(growth), memory);
         let expander = Expander {
             in_list: false,
             contexts: ContextProcessor {
@@ -187,6 +199,8 @@ impl Document {
             },
             names: &self.names,
             added: &added,
+            memory,
+            json_literals: self.json_literals,
             compound_literals: self.compound_literals,
             rdflib_scoped_contexts: self.rdflib_scoped_contexts,
             ignore_null_datatypes: self.ignore_null_datatypes,
@@ -199,6 +213,7 @@ impl Document {
                 .map(Arc::new);
         }
         let outcome = unit.run(expander, &self.active, base)?;
+        memory.finish(self.parsed)?;
         self.indexes = indexes.map(|indexes| indexes.total());
         self.memo
             .finish_item(read.saturating_sub(self.finished), max_context_bytes);
@@ -212,11 +227,22 @@ impl Document {
         &mut self,
         source: &mut EventSource<R>,
     ) -> Result<Next, DecodeError> {
-        if let Some(unit) = self.backlog.next() {
+        self.builder.memory().restart(Parsed::default());
+        let next = self.read_unit(source).await?;
+        self.parsed = self.builder.memory().parsed();
+        Ok(next)
+    }
+
+    async fn read_unit<R: AsyncRead + Unpin>(
+        &mut self,
+        source: &mut EventSource<R>,
+    ) -> Result<Next, DecodeError> {
+        if let Some((unit, parsed)) = self.backlog.next() {
+            self.builder.memory().restart(parsed);
             return Ok(Next::Unit(unit));
         }
         loop {
-            let Some(event) = source.next().await? else {
+            let Some(event) = source.next_of_item(self.room(0)).await? else {
                 self.phase = Phase::End;
                 return Ok(Next::End);
             };
@@ -277,14 +303,14 @@ impl Document {
     ) -> Result<Option<Next>, DecodeError> {
         match &*key {
             "@context" if !context_seen => {
-                let event = Self::event(source).await?;
+                let event = Self::event(source, self.room(0)).await?;
                 let context = self.tree(source, event, None).await?;
                 self.phase = Phase::Object { context_seen: true };
                 Ok(Some(Next::Unit(Unit::Context(
                     context.into_shared_context(),
                 ))))
             }
-            "@graph" => match Self::event(source).await? {
+            "@graph" => match Self::event(source, self.room(0)).await? {
                 JsonEvent::StartArray => {
                     self.phase = Phase::Graph;
                     Ok(None)
@@ -304,10 +330,13 @@ impl Document {
         }
     }
 
+    /// The next event of an item that has no more than `room`.
     async fn event<R: AsyncRead + Unpin>(
         source: &mut EventSource<R>,
+        room: ItemRoom,
     ) -> Result<JsonEvent, DecodeError> {
-        source.next().await?.ok_or(DecodeError::Json(
+        let event = source.next_of_item(room).await?;
+        event.ok_or(DecodeError::Json(
             crate::json::JsonSyntaxError::UnexpectedEof,
         ))
     }
@@ -319,6 +348,8 @@ impl Document {
         first: JsonEvent,
         key: Option<Key>,
     ) -> Result<crate::json::JsonValue, DecodeError> {
+        // The name before it, or another one that came with it.
+        self.hold_names(source.take_name_bytes())?;
         if let Some(value) = self.builder.push(first).map_err(tree_error)? {
             return Ok(value);
         }
@@ -329,12 +360,13 @@ impl Document {
         }
         // Events already in the window are assembled without awaiting.
         loop {
-            while let Some(event) = source.buffered()? {
+            while let Some(event) = source.buffered(self.room(self.builder.bytes()))? {
+                self.hold_names(source.take_name_bytes())?;
                 if let Some(value) = self.builder.push(event).map_err(tree_error)? {
                     return Ok(value);
                 }
             }
-            source.fill().await?;
+            source.fill_item(self.room(self.builder.bytes())).await?;
         }
     }
 }
@@ -344,6 +376,7 @@ fn tree_error(error: TreeError) -> DecodeError {
         TreeError::TooLarge { limit } => {
             DecodeError::ResourceLimit(ResourceLimit::ItemBytes { limit })
         }
+        TreeError::TooMuchMemory(limit) => DecodeError::ResourceLimit(limit),
         TreeError::StreamingOrder { key } => DecodeError::StreamingOrder { key },
         TreeError::Repeated(lost) => DecodeError::DataLoss(lost),
     }
