@@ -130,6 +130,14 @@ impl ReadLimits {
     /// is being read. With more, the array streams as it does when it is larger
     /// than an item, and each node has the limit to itself.
     ///
+    /// While such an array begins to stream, the reader can hold up to 2¼ times this
+    /// limit: the nodes that waited, the node read last, and the one being
+    /// expanded.
+    ///
+    /// The reader also remembers the JSON of the context that it processed last, for
+    /// the next item may repeat it. That can take up to this limit once more, for
+    /// as long as it is remembered, so then up to 3¼ times in all.
+    ///
     /// Then nothing may follow such an array. If a `@context`, an `@id` or another
     /// member does, the document is refused with
     /// [`DecodeError::StreamingOrder`](crate::DecodeError::StreamingOrder), which

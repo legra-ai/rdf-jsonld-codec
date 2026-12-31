@@ -11,6 +11,7 @@ use super::JsonLdReader;
 use crate::{DataLoss, DecodeError, JsonLiteralForm, ReadOptions, ResourceLimit};
 
 mod kinds;
+mod streams;
 
 use self::kinds::{KINDS, Kind};
 
