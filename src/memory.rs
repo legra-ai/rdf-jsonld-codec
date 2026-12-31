@@ -3,7 +3,7 @@
 use std::cell::Cell;
 
 use crate::json::JsonValue;
-use crate::rdf::Waiting;
+use crate::rdf::{Nesting, Waiting};
 use crate::reader::ResourceLimit;
 
 /// What a parsed item takes, in bytes.
@@ -43,6 +43,8 @@ pub(crate) struct ItemMemory {
     names: Cell<usize>,
     /// The most that waits in one list while it is walked.
     waiting: Cell<Waiting>,
+    /// The nodes that are open at the same time while the item is walked.
+    nesting: Cell<Nesting>,
     /// The most that was ever held.
     #[cfg(test)]
     peak: Cell<usize>,
@@ -56,6 +58,7 @@ impl ItemMemory {
             literal: Cell::new(0),
             names: Cell::new(0),
             waiting: Cell::new(Waiting::default()),
+            nesting: Cell::new(Nesting::default()),
             #[cfg(test)]
             peak: Cell::new(0),
         }
@@ -92,6 +95,7 @@ impl ItemMemory {
         self.names.set(parsed.names);
         self.literal.set(0);
         self.waiting.set(Waiting::default());
+        self.nesting.set(Nesting::default());
     }
 
     /// Go back to `bytes`, for all that was held since is dropped: the value
@@ -119,6 +123,28 @@ impl ItemMemory {
             .set(Waiting::items_of(items).with(inner).or(other));
     }
 
+    /// Begin an object, whose members are expanded next. [`Self::end_object`] takes
+    /// the answer.
+    #[inline]
+    pub(crate) fn begin_object(&self) -> Nesting {
+        self.nesting.take()
+    }
+
+    /// End an object that expands to `expanded`, before which `other` was found.
+    #[inline]
+    pub(crate) fn end_object(&self, other: Nesting, expanded: &JsonValue) {
+        self.nesting.set(match expanded {
+            JsonValue::Object(object) => self.nesting.get().within(object, other),
+            // What was in a set is where the set was.
+            _ => self.nesting.get().or(other),
+        });
+    }
+
+    /// A term implies a graph around the value that was expanded last.
+    pub(crate) fn imply_graph(&self) {
+        self.nesting.set(self.nesting.get().in_graph());
+    }
+
     /// Fail when the expanded form of `parsed` cannot be made into statements.
     /// By then `parsed` is dropped.
     pub(crate) fn finish(&self, parsed: Parsed) -> Result<(), ResourceLimit> {
@@ -126,7 +152,8 @@ impl ItemMemory {
         self.hold(
             self.literal
                 .get()
-                .saturating_add(self.waiting.get().bytes()),
+                .saturating_add(self.waiting.get().bytes())
+                .saturating_add(self.nesting.get().bytes()),
         )
     }
 

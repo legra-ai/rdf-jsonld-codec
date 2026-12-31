@@ -91,6 +91,7 @@ impl Expander<'_> {
 
     /// The graph that the member `name` implies around `value`.
     pub(super) fn graph_object(&self, value: JsonValue, name: &Key) -> Expanded<JsonValue> {
+        self.memory.imply_graph();
         let name = Key::from("@graph").in_place_of(name);
         self.memory.hold(name.place_bytes())?;
         let items = JsonValue::array(value.into_items(self.memory)?);

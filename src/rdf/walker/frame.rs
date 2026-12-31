@@ -30,7 +30,7 @@ pub(in crate::rdf) struct NodeFrame {
 
 /// The keyword entries of a node object that few nodes have.
 #[derive(Default)]
-struct RareParts {
+pub(super) struct RareParts {
     included: Option<JsonValue>,
     members: Option<JsonValue>,
     /// The name of the member that holds `members`.
