@@ -304,7 +304,7 @@ impl LiteralPolicy {
     fn typed(&mut self, lexical: String, datatype: &str, origin: DatatypeOrigin) -> Converted {
         // The datatypes of language-tagged strings need a language.
         if matches!(datatype, RDF_LANG_STRING | RDF_DIR_LANG_STRING) {
-            return Converted::Lost(LostData::new(LossKind::InvalidLanguage, datatype));
+            return Converted::Lost(LostData::new(LossKind::MissingLanguage, lexical));
         }
         if self.recent.datatype(datatype) {
             Converted::literal(lexical, DraftKind::Typed(origin))

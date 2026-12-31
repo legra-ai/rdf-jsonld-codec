@@ -86,6 +86,7 @@ instead, or to `DataLoss::RefuseExcept(kinds)` to get it for all but some kinds:
 options.data_loss = DataLoss::RefuseExcept(LossKinds::from([LossKind::UnmappedMember]));
 ```
 
+`DataLoss::refuse_only(kinds)` is the other way round: an error for these kinds alone.
 `next_loss` then tells of the kinds that are left out. All hold the kind and the
 text of what is lost, up to 256 bytes of it:
 
@@ -97,6 +98,7 @@ text of what is lost, up to 256 bytes of it:
 | `InvalidBase` | a `@base` that does not give an IRI; relative IRIs then have no base |
 | `InvalidTerm` | a term without a valid IRI, which `ReadOptions::ignore_invalid_terms` reads as null |
 | `InvalidLanguage` | an ill-formed language tag |
+| `MissingLanguage` | a value of type `rdf:langString` or `rdf:dirLangString` without a language |
 | `Direction` | a base direction that `rdf_direction` cannot write |
 | `BlankPredicate` | a blank node as a property |
 | `FreeFloating` | a value or list that belongs to no node |

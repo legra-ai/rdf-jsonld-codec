@@ -129,6 +129,7 @@ impl LossKind {
             Self::InvalidBase => "an invalid base IRI",
             Self::InvalidTerm => "a term without a valid IRI",
             Self::InvalidLanguage => "an invalid language tag",
+            Self::MissingLanguage => "a language-tagged string without a language",
             Self::Direction => "a base direction",
             Self::BlankPredicate => "a statement with a blank node as its predicate",
             Self::FreeFloating => "a value that belongs to no property",
