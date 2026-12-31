@@ -200,6 +200,11 @@ impl JsonObject {
         self.get(key).is_some()
     }
 
+    /// Whether this is an expanded node object with only an identifier.
+    pub(crate) fn is_reference(&self) -> bool {
+        self.len() == 1 && self.contains_key("@id")
+    }
+
     /// Whether this is an expanded value, list or triple term object, which
     /// can be the object of a triple and not its subject.
     pub(crate) fn is_only_object(&self) -> bool {
