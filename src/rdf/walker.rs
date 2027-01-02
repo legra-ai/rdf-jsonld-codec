@@ -208,6 +208,9 @@ impl RdfWalker {
         if let JsonValue::Object(object) = member {
             let frame = NodeFrame::new(object, graph, ids);
             self.open(frame);
+        } else {
+            // A value in a graph takes a number, as one that is written out does.
+            ids.blanks.next_number();
         }
     }
 

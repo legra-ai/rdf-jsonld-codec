@@ -284,7 +284,7 @@ impl Expander<'_> {
         let places = expanded.place_bytes();
         for (property, items) in expanded {
             for item in items.items() {
-                if item.as_object().is_some_and(JsonObject::is_only_object) {
+                if item.is_only_object() {
                     return Err(Halt::code(
                         Code::InvalidReversePropertyValue,
                         property.as_str(),

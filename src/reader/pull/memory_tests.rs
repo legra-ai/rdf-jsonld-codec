@@ -8,6 +8,7 @@ use rdf_structural_model::DocumentPosition;
 use tokio::io::{AsyncRead, ReadBuf};
 
 use super::JsonLdReader;
+use crate::json::JsonValue;
 use crate::{DataLoss, DecodeError, JsonLiteralForm, ReadOptions, ResourceLimit};
 
 mod deep;
@@ -165,5 +166,21 @@ fn an_item_takes_the_same_in_pieces() {
                 assert_eq!(refused.failed_at, failed_at, "{what}, {limit} bytes");
             }
         }
+    }
+}
+
+/// A value without a datatype, a language or a direction takes its place in the item
+/// and in its expansion, and no object.
+#[test]
+fn a_plain_value_takes_no_object() {
+    const COUNT: usize = 1 << 15;
+    let values = vec!["1"; COUNT].join(",");
+    for list in [format!("[{values}]"), format!(r#"{{"@list":[{values}]}}"#)] {
+        let document = format!(r#"[{{"urn:p":{list}}}]"#);
+        let options = options(DataLoss::Allow, JsonLiteralForm::Engine);
+        let Cost { given, .. } = Cost::of(&document, usize::MAX, options);
+        // Beside the document, each list grows once more with both places held.
+        let most = document.len() + 3 * COUNT * size_of::<JsonValue>() + BESIDES;
+        assert!(given <= most, "{given} of {most}");
     }
 }

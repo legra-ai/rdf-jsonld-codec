@@ -160,8 +160,8 @@ impl Converted {
         Self::Literal(LiteralDraft { lexical, kind })
     }
 
-    fn free_floating() -> Self {
-        Self::Lost(LostData::new(LossKind::FreeFloating, "@value"))
+    fn free_floating() -> LostData {
+        LostData::new(LossKind::FreeFloating, "@value")
     }
 
     fn language(text: &str) -> Self {
@@ -217,7 +217,7 @@ impl LiteralPolicy {
 
     pub(crate) fn convert(&mut self, mut value: JsonObject, losses: &mut LossLog) -> Converted {
         let Some(raw) = value.remove("@value") else {
-            return Converted::free_floating();
+            return Converted::Lost(Converted::free_floating());
         };
         let Qualifiers {
             datatype,
@@ -237,27 +237,10 @@ impl LiteralPolicy {
             let lexical = self.json.apply(&lexical).unwrap_or(lexical);
             return self.typed(lexical, RDF_JSON, DatatypeOrigin::Written);
         }
-        let (lexical, default_type) = match raw {
-            JsonValue::Boolean(flag) => (flag.to_string(), NativeType::Boolean),
-            JsonValue::Number(number) if is_double(number) || datatype == Some(XSD_DOUBLE) => {
-                (canonical_double(number), NativeType::Double)
-            }
-            JsonValue::Number(number) => (canonical_integer(number), NativeType::Integer),
-            JsonValue::Integer(digits) if datatype == Some(XSD_DOUBLE) => {
-                if !JsonValue::is_exact(&digits) {
-                    if self.data_loss.refuses(LossKind::RoundedInteger) {
-                        return Converted::Lost(LostData::new(LossKind::RoundedInteger, digits));
-                    }
-                    losses.note(LossKind::RoundedInteger, &digits);
-                }
-                let number = digits.parse().unwrap_or(f64::INFINITY);
-                (canonical_double(number), NativeType::Double)
-            }
-            JsonValue::Integer(digits) => (digits, NativeType::Integer),
-            raw => match raw.into_text() {
-                Some(text) => (text, NativeType::String),
-                None => return Converted::free_floating(),
-            },
+        let (lexical, default_type) = match self.lexical(raw, datatype == Some(XSD_DOUBLE), losses)
+        {
+            Ok(lexical) => lexical,
+            Err(lost) => return Converted::Lost(lost),
         };
         if let Some(datatype) = datatype {
             return self.typed(lexical, datatype, DatatypeOrigin::Written);
@@ -299,6 +282,49 @@ impl LiteralPolicy {
             };
         }
         Converted::literal(lexical, DraftKind::Native(default_type))
+    }
+
+    /// The literal of a scalar that stands for a value object without other members.
+    pub(super) fn convert_plain(
+        &mut self,
+        value: JsonValue,
+        losses: &mut LossLog,
+    ) -> Option<LiteralDraft> {
+        let converted = self.lexical(value, false, losses);
+        let (lexical, native) = converted.map_err(|lost| losses.push(lost)).ok()?;
+        let kind = DraftKind::Native(native);
+        Some(LiteralDraft { lexical, kind })
+    }
+
+    /// The lexical form of the scalar `raw`, and the datatype that it has by default.
+    fn lexical(
+        &self,
+        raw: JsonValue,
+        is_xsd_double: bool,
+        losses: &mut LossLog,
+    ) -> Result<(String, NativeType), LostData> {
+        Ok(match raw {
+            JsonValue::Boolean(flag) => (flag.to_string(), NativeType::Boolean),
+            JsonValue::Number(number) if is_double(number) || is_xsd_double => {
+                (canonical_double(number), NativeType::Double)
+            }
+            JsonValue::Number(number) => (canonical_integer(number), NativeType::Integer),
+            JsonValue::Integer(digits) if is_xsd_double => {
+                if !JsonValue::is_exact(&digits) {
+                    if self.data_loss.refuses(LossKind::RoundedInteger) {
+                        return Err(LostData::new(LossKind::RoundedInteger, digits));
+                    }
+                    losses.note(LossKind::RoundedInteger, &digits);
+                }
+                let number = digits.parse().unwrap_or(f64::INFINITY);
+                (canonical_double(number), NativeType::Double)
+            }
+            JsonValue::Integer(digits) => (digits, NativeType::Integer),
+            raw => match raw.into_text() {
+                Some(text) => (text, NativeType::String),
+                None => return Err(Converted::free_floating()),
+            },
+        })
     }
 
     fn typed(&mut self, lexical: String, datatype: &str, origin: DatatypeOrigin) -> Converted {
