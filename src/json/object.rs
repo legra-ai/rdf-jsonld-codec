@@ -205,6 +205,15 @@ impl JsonObject {
         Some(std::mem::replace(value, JsonValue::Null))
     }
 
+    /// The last name in the order of names.
+    #[inline]
+    pub(crate) fn last_name(&self) -> Option<&str> {
+        match self.members() {
+            Members::Small(members) => members.last().map(|(name, _)| name.as_str()),
+            Members::Large(map) => map.last_key_value().map(|(name, _)| name.as_str()),
+        }
+    }
+
     pub(crate) fn contains_key(&self, key: &str) -> bool {
         self.get(key).is_some()
     }

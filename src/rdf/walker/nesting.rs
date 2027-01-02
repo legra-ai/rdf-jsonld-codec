@@ -28,9 +28,14 @@ impl Nesting {
     /// list is no node itself.
     pub(crate) fn within(self, object: &JsonObject, other: Self) -> Self {
         let mut levels = self.levels + usize::from(self.is_in_graph);
+        // In a value or a list object, that name comes after all others.
+        let is_node = || !matches!(object.last_name(), Some("@value" | "@list"));
+        debug_assert_eq!(
+            is_node(),
+            !object.contains_key("@value") && !object.contains_key("@list")
+        );
         // Most objects are beside one that nests as deep.
-        if levels >= other.levels && !object.contains_key("@value") && !object.contains_key("@list")
-        {
+        if levels >= other.levels && is_node() {
             levels += 1;
         }
         Self {
