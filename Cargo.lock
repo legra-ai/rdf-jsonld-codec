@@ -1990,7 +1990,7 @@ dependencies = [
 
 [[package]]
 name = "rdf-jsonld-codec"
-version = "0.0.66"
+version = "0.0.67"
 dependencies = [
  "allocation-counter",
  "borrow-or-share",
