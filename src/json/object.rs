@@ -225,7 +225,7 @@ impl JsonObject {
 
     /// Whether this is an expanded value, list or triple term object, which
     /// can be the object of a triple and not its subject.
-    pub(crate) fn is_only_object(&self) -> bool {
+    pub(super) fn is_only_object(&self) -> bool {
         ["@value", "@list", TRIPLE]
             .iter()
             .any(|keyword| self.contains_key(keyword))

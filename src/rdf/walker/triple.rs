@@ -23,15 +23,14 @@ impl RdfWalker {
         let JsonValue::Object(node) = node else {
             return None;
         };
-        let (mut id, mut edge) = (None, None);
+        let (mut id, mut edge, mut is_type) = (None, None, false);
         for (key, value) in node {
             match key.as_str() {
                 "@id" => id = Some(value),
                 "@type" => {
-                    edge = {
-                        let kind = self.policy.constants.vocabulary.node(Word::Type);
-                        Some((Some(kind.clone()), value))
-                    }
+                    is_type = true;
+                    let kind = self.policy.constants.vocabulary.node(Word::Type);
+                    edge = Some((Some(kind.clone()), value));
                 }
                 keyword if keyword.starts_with('@') => {}
                 blank if is_blank(blank) => edge = Some((ids.node(blank), value)),
@@ -44,6 +43,7 @@ impl RdfWalker {
         let subject = Self::identify(id, ids);
         let (predicate, values) = edge?;
         let object = match values.into_array().into_iter().next() {
+            Some(kind) if is_type => Self::type_node(kind, ids).map(ObjectTerm::Node),
             Some(value) => self.triple_object(value, ids),
             None => None,
         };
@@ -60,8 +60,11 @@ impl RdfWalker {
     fn triple_object(&mut self, value: JsonValue, ids: &mut Identities) -> Option<ObjectTerm> {
         let mut object = match value {
             JsonValue::Object(object) => object,
-            // A type value: an IRI or blank node reference.
-            text => return ids.owned_node(text.into_text()?).map(ObjectTerm::Node),
+            plain => {
+                let literal = self.policy.convert_plain(plain, &mut ids.losses)?;
+                let origin = literal.datatype_origin();
+                return Some(ObjectTerm::Literal(self.policy.own(literal), origin));
+            }
         };
         if let Some(node) = object.remove(TRIPLE) {
             return self.triple_term(node, ids).map(ObjectTerm::Triple);

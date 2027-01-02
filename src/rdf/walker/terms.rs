@@ -31,9 +31,14 @@ impl RdfWalker {
             Some(Predicate::Type) => Some(NodeDraft::Word(Word::Type)),
             None => None,
         };
+        let is_type = matches!(predicate, Some(NodeDraft::Word(Word::Type)));
         let (owner, reverse) = (*owner, *reverse);
         let graph = self.frame(owner).graph();
-        let object = self.object_term(value, graph, false, ids);
+        let object = if is_type {
+            Self::type_node(value, ids).map(Self::own_node)
+        } else {
+            self.object_term(value, graph, false, ids)
+        };
         let subject = self.subject_of(owner);
         if reverse {
             let source = match object {
@@ -52,6 +57,11 @@ impl RdfWalker {
         subject.map(|_| NodeDraft::Subject(index))
     }
 
+    /// The node of a type: an IRI or a blank node.
+    pub(super) fn type_node(value: JsonValue, ids: &mut Identities) -> Reference {
+        value.into_text().and_then(|text| ids.owned_node(text))
+    }
+
     /// The term of `value`. If that is a node or a list, it is walked next, or
     /// waits when it is an item of the list on top.
     pub(super) fn object_term(
@@ -63,10 +73,9 @@ impl RdfWalker {
     ) -> Option<ObjectDraft> {
         let mut object = match value {
             JsonValue::Object(object) => object,
-            // A type value: an IRI or blank node reference.
-            text => {
-                let node = text.into_text().and_then(|text| ids.owned_node(text));
-                return node.map(Self::own_node);
+            plain => {
+                let literal = self.policy.convert_plain(plain, &mut ids.losses);
+                return literal.map(ObjectDraft::Literal);
             }
         };
         if object.contains_key("@value") {

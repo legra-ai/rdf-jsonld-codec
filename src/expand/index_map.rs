@@ -78,8 +78,9 @@ impl Expander<'_> {
                 if container.has(Container::GRAPH) && !is_graph_object(&item) {
                     item = self.graph_object(item, index)?;
                 }
-                if let JsonValue::Object(object) = &mut item {
-                    entry.add_to(object, index_key, self.memory)?;
+                match &mut item {
+                    JsonValue::Object(object) => entry.add_to(object, index_key, self.memory)?,
+                    _ => entry.check_value(index_key)?,
                 }
                 self.memory.grow(&mut result, 1)?;
                 result.push(item);
@@ -151,6 +152,15 @@ impl Expander<'_> {
 }
 
 impl IndexEntry {
+    /// Check that this entry may be at a value, where only a property says
+    /// something.
+    fn check_value(&self, index_key: &str) -> Expanded<()> {
+        match self {
+            Self::Property(..) => Err(Halt::code(Code::InvalidValueObject, index_key)),
+            Self::Nothing | Self::Index(_) | Self::Id(_) | Self::Type(_) => Ok(()),
+        }
+    }
+
     /// Add this entry to `item`, for the key `index_key` of a property-valued
     /// index.
     fn add_to(&self, item: &mut JsonObject, index_key: &str, memory: &ItemMemory) -> Expanded<()> {
@@ -158,7 +168,7 @@ impl IndexEntry {
             Self::Nothing => {}
             Self::Property(property, value) => {
                 if item.contains_key("@value") {
-                    return Err(Halt::code(Code::InvalidValueObject, index_key));
+                    return self.check_value(index_key);
                 }
                 if item.contains_key(TRIPLE) {
                     return Err(Halt::code(Code::InvalidTripleTerm, index_key));

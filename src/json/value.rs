@@ -95,6 +95,16 @@ impl JsonValue {
         }
     }
 
+    /// Whether this item of an expanded property can be the object of a triple and
+    /// not its subject. A scalar stands for the value object that has only it as
+    /// its `@value`.
+    pub(crate) fn is_only_object(&self) -> bool {
+        match self {
+            Self::Object(object) => object.is_only_object(),
+            _ => self.is_scalar(),
+        }
+    }
+
     #[inline]
     pub(super) fn is_container(&self) -> bool {
         matches!(self, Self::Array(_) | Self::Object(_))

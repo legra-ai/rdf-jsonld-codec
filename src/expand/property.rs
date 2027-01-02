@@ -73,7 +73,7 @@ impl Expander<'_> {
                 _ => JsonObject::new(),
             };
             for item in expanded.items() {
-                if item.as_object().is_some_and(JsonObject::is_only_object) {
+                if item.is_only_object() {
                     return Err(Halt::code(Code::InvalidReversePropertyValue, key));
                 }
             }
@@ -116,8 +116,13 @@ impl Expander<'_> {
                     }
                     return Err(Halt::code(Code::InvalidLanguageMapValue, key));
                 };
-                let text = (Key::from("@value"), item.held_copy(self.memory)?);
-                let mut value = JsonObject::of([text], self.memory)?;
+                let text = item.held_copy(self.memory)?;
+                if none && direction.is_none() {
+                    self.memory.grow(&mut result, 1)?;
+                    result.push(text);
+                    continue;
+                }
+                let mut value = JsonObject::of([(Key::from("@value"), text)], self.memory)?;
                 if !none {
                     let language = JsonValue::Shared(language.clone());
                     value.put("@language".into(), language, self.memory)?;

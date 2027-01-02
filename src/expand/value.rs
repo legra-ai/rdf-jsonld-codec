@@ -27,6 +27,8 @@ impl Expander<'_> {
         Ok(JsonValue::Null)
     }
 
+    /// The value object of the scalar `value`. Without a datatype, a language or a
+    /// direction that is the scalar itself: see [`JsonValue::is_only_object`].
     pub(crate) fn value(
         &self,
         active: &ActiveContext,
@@ -66,6 +68,9 @@ impl Expander<'_> {
             + usize::from(typed.is_some())
             + usize::from(language.is_some())
             + usize::from(direction.is_some());
+        if count == 1 {
+            return Ok(value.held_copy(self.memory)?);
+        }
         self.memory.hold(JsonObject::list_bytes(count))?;
         // bounded: a value object has at most three of its four members.
         let mut members = Vec::with_capacity(count);
